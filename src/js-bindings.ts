@@ -342,7 +342,7 @@ export class Bindings {
     statements: while (true) {
       const start = this.forward(from);
       const block = this.byOpen.get(start);
-      let end = code.length;
+      let end: number;
       if (block?.kind === '{') {
         end = Math.min(block.close + 1, code.length);
       } else {
