@@ -1,6 +1,7 @@
 import {
   useState,
   useEffect,
+  useLayoutEffect,
   useCallback,
   useRef,
   useContext,
@@ -135,7 +136,7 @@ export function SaveManagerContent({
     statusTimer.current = window.setTimeout(() => setStatus(null), 3000);
   };
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;

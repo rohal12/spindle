@@ -1427,6 +1427,43 @@ describe('SaveManagerContent', () => {
   });
 
   describe('status timeout cleanup', () => {
+    it('invalidates a queued close callback as soon as the manager unmounts', async () => {
+      await createSave(
+        IFID,
+        useStoryStore.getState().playthroughId,
+        makePayload(),
+      );
+      renderSaveManager(container, onClose);
+      await flush();
+
+      const setTimer = window.setTimeout.bind(window);
+      let close!: () => void;
+      vi.spyOn(window as Window, 'setTimeout').mockImplementation(
+        (handler, delay, ...args) => {
+          if (delay === 500 && typeof handler === 'function') {
+            close = handler as () => void;
+            return setTimer(() => {}, delay);
+          }
+          return setTimer(handler, delay, ...args);
+        },
+      );
+      act(() =>
+        (
+          container.querySelector('.save-slot-action.primary') as HTMLElement
+        ).click(),
+      );
+      await flush();
+      expect(useStoryStore.getState().variables.hp).toBe(100);
+
+      // A due timer may run before Preact's passive unmount cleanup. Keep
+      // these commits outside act(), which would flush that cleanup for us.
+      render(null, container);
+      renderSaveManager(container, onClose);
+      close();
+      expect(onClose).not.toHaveBeenCalled();
+      expect(container.querySelector('.saves-header')).not.toBeNull();
+    });
+
     it('keeps a reopened manager open when an earlier load finishes (#802)', async () => {
       const save = await createSave(
         IFID,

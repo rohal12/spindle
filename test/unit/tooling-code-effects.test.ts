@@ -39,6 +39,7 @@ describe('public mutation and shape facts (#803)', () => {
     ['$a.foo += 1', ['foo'], true],
     ['++$a.foo', ['foo'], true],
     ['delete $a.foo', ['foo'], false],
+    ['delete $a?.foo', ['foo'], false],
     ['[$a.foo] = [1]', ['foo'], false],
     ['({x: $a.foo} = {x: 1})', ['foo'], false],
     ['for ($a.foo of []) {}', ['foo'], false],
@@ -74,6 +75,7 @@ describe('public mutation and shape facts (#803)', () => {
 
   it.each([
     ['Array.prototype.foo = 7', 'prototype-write'],
+    ['delete Array?.prototype.foo', 'prototype-write'],
     ['$a.__proto__.foo = 7', 'prototype-write'],
     ['alias.foo = 7', 'indirect-write'],
     ['Object.defineProperty($a, "foo", {value: 7})', 'call'],

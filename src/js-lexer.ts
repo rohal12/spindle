@@ -898,6 +898,11 @@ function walk(
       case 'TemplateElement':
         out.strings.push((node.value as { raw: string }).raw);
         return;
+      case 'ChainExpression':
+        // Optional chaining can wrap a delete target. Keep its write role
+        // so the member records the mutation and any shape uncertainty.
+        sub(node.expression, binding, shorthand, access, memberObject);
+        return;
       case 'MemberExpression':
         if (effects && escapes && !memberObject && access === 'read')
           uncertain('escape');
