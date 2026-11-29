@@ -552,6 +552,46 @@ export interface ParsedCode {
   strings: string[];
 }
 
+/** A binding write (empty path), or a member write, with the entire target span. */
+export interface CodeMutation extends Span {
+  /** Null for an indirect target; null path segments are computed keys. */
+  target: { sigil: Sigil; name: string; path: (string | null)[] } | null;
+  /** Compound assignments and updates read the target as well as writing it. */
+  read: boolean;
+}
+
+/** A reason declaration-time shapes alone cannot justify a missing-member advisory. */
+export interface CodeShapeUncertainty extends Span {
+  reason:
+    | 'computed-write'
+    | 'indirect-write'
+    | 'prototype-write'
+    | 'call'
+    | 'escape'
+    | 'dynamic-scope';
+}
+
+export interface CodeEffects {
+  mutations: CodeMutation[];
+  uncertain: CodeShapeUncertainty[];
+}
+
+/**
+ * Conservative shape effects, using the same grammar and target roles as
+ * parseCode. Includes nested functions and unreachable branches; does not
+ * attempt alias, call, control-flow or execution-order analysis.
+ */
+export function analyzeCodeEffects(
+  src: string,
+  goal: JsGoal = 'expression',
+): CodeEffects {
+  const effects: CodeEffects = { mutations: [], uncertain: [] };
+  parseWithAst(src, goal, effects);
+  effects.mutations.sort((a, b) => a.start - b.start);
+  effects.uncertain.sort((a, b) => a.start - b.start);
+  return effects;
+}
+
 /**
  * Parse `src` as `goal`, and find its variable references and string text.
  * Throws a `CodeSyntaxError` for code that is not well-formed, and for a
@@ -568,10 +608,11 @@ export function parseCode(
 function parseWithAst(
   src: string,
   goal: JsGoal,
+  effects?: CodeEffects,
 ): { out: ParsedCode; ast: AnyNode } {
   const ast = parseAst(src, goal);
   const out: ParsedCode = { refs: [], strings: [] };
-  walk(ast, src, out, false, false);
+  walk(ast, src, out, false, false, 'read', effects);
   out.refs.sort((a, b) => a.start - b.start);
   return { out, ast };
 }
@@ -718,6 +759,28 @@ function propertyName(node: unknown, src: string): void {
   }
 }
 
+/** Keep static member keys decoded; an arbitrary computed key stays unknown. */
+function mutationTarget(
+  node: AnyNode,
+  src: string,
+): { root: [Sigil, string] | null; path: (string | null)[] } {
+  const path: (string | null)[] = [];
+  while (node.type === 'MemberExpression') {
+    const property = node.property as AnyNode;
+    path.push(
+      !node.computed && property.type === 'Identifier'
+        ? (property.name as string)
+        : property.type === 'Literal' &&
+            ['string', 'number'].includes(typeof property.value)
+          ? String(property.value)
+          : null,
+    );
+    node = node.object as AnyNode;
+  }
+  const sigil = node.type === 'Identifier' ? sigilOf(node, src) : null;
+  return { root: sigil, path: path.reverse() };
+}
+
 /**
  * Collect the references and string text under `node`. `binding`: the
  * identifiers here are declared (a `let`, a parameter), where a sigil
@@ -730,13 +793,14 @@ function walk(
   binding: boolean,
   shorthand: boolean,
   access: 'read' | 'write' | 'readwrite' = 'read',
+  effects?: CodeEffects,
 ): void {
-  type Visit = [unknown, boolean, boolean, typeof access];
-  const pending: Visit[] = [[root, binding, shorthand, access]];
+  type Visit = [unknown, boolean, boolean, typeof access, boolean, boolean];
+  const pending: Visit[] = [[root, binding, shorthand, access, false, false]];
   while (pending.length) {
-    const [node, bind, short, role] = pending.pop()!;
+    const [node, bind, short, role, memberObject, escapes] = pending.pop()!;
     const children: Visit[] = [];
-    visit(node, bind, short, role, children);
+    visit(node, bind, short, role, memberObject, escapes, children);
     // Reverse only the work stack, retaining reference/string and error order.
     for (let i = children.length - 1; i >= 0; i--) pending.push(children[i]!);
   }
@@ -746,10 +810,13 @@ function walk(
     binding: boolean,
     shorthand: boolean,
     access: Visit[3],
+    memberObject: boolean,
+    escapes: boolean,
     children: Visit[],
   ): void {
     if (Array.isArray(node)) {
-      for (const n of node) children.push([n, binding, false, access]);
+      for (const n of node)
+        children.push([n, binding, false, access, false, escapes]);
       return;
     }
     if (!isNode(node)) return;
@@ -758,13 +825,39 @@ function walk(
       bind = false,
       short = false,
       role: typeof access = 'read',
+      member = false,
+      escape = escapes,
     ) => {
-      children.push([child, bind, short, role]);
+      children.push([child, bind, short, role, member, escape]);
     };
+    const uncertain = (reason: CodeShapeUncertainty['reason']) =>
+      effects?.uncertain.push({ start: node.start, end: node.end, reason });
+    if (effects) {
+      if (
+        [
+          'CallExpression',
+          'NewExpression',
+          'TaggedTemplateExpression',
+        ].includes(node.type)
+      )
+        uncertain('call');
+      if (node.type === 'WithStatement') uncertain('dynamic-scope');
+      if (escapes && node.type === 'ThisExpression') uncertain('escape');
+    }
     switch (node.type) {
       case 'Identifier': {
         const sigil = sigilOf(node, src);
-        if (!sigil) return;
+        if (!sigil) {
+          if (
+            effects &&
+            escapes &&
+            !binding &&
+            !memberObject &&
+            access === 'read'
+          )
+            uncertain('escape');
+          return;
+        }
         if (binding) {
           throw new CodeSyntaxError(
             `"${node.name as string}" is a ${NAMESPACE_NAME[sigil[0]]} variable and can't be declared`,
@@ -781,6 +874,20 @@ function walk(
           read: access !== 'write',
           write: access !== 'read',
         });
+        if (effects) {
+          if (access !== 'read') {
+            effects.mutations.push({
+              start: node.start,
+              end: node.end,
+              target: { sigil: sigil[0], name: sigil[1], path: [] },
+              read: access !== 'write',
+            });
+          } else if (!memberObject) {
+            // A bare value may escape into an alias or foreign code. Without
+            // data flow, do not claim its declaration fixes its later shape.
+            uncertain('escape');
+          }
+        }
         return;
       }
       case 'Literal':
@@ -791,8 +898,29 @@ function walk(
       case 'TemplateElement':
         out.strings.push((node.value as { raw: string }).raw);
         return;
+      case 'ChainExpression':
+        // Optional chaining can wrap a delete target. Keep its write role
+        // so the member records the mutation and any shape uncertainty.
+        sub(node.expression, binding, shorthand, access, memberObject);
+        return;
       case 'MemberExpression':
-        sub(node.object);
+        if (effects && escapes && !memberObject && access === 'read')
+          uncertain('escape');
+        if (effects && !binding && access !== 'read') {
+          const { root, path } = mutationTarget(node, src);
+          const target = root ? { sigil: root[0], name: root[1], path } : null;
+          effects.mutations.push({
+            start: node.start,
+            end: node.end,
+            target,
+            read: access !== 'write',
+          });
+          if (!target) uncertain('indirect-write');
+          if (path.includes(null)) uncertain('computed-write');
+          if (path.some((key) => key === 'prototype' || key === '__proto__'))
+            uncertain('prototype-write');
+        }
+        sub(node.object, false, false, 'read', true);
         if (node.computed) sub(node.property);
         else propertyName(node.property, src);
         return;
@@ -803,7 +931,7 @@ function walk(
           const value = node.value as AnyNode;
           if (value.type === 'AssignmentPattern') {
             sub(value.left, binding, true, access);
-            sub(value.right);
+            sub(value.right, false, false, 'read', false, true);
           } else {
             sub(value, binding, true, access);
           }
@@ -815,7 +943,14 @@ function walk(
       case 'PropertyDefinition':
         if (node.computed) sub(node.key);
         else propertyName(node.key, src);
-        sub(node.value);
+        sub(
+          node.value,
+          false,
+          false,
+          'read',
+          false,
+          node.type === 'PropertyDefinition' || escapes,
+        );
         return;
       case 'LabeledStatement':
         sub(node.body);
@@ -827,7 +962,7 @@ function walk(
         return;
       case 'VariableDeclarator':
         sub(node.id, true);
-        sub(node.init);
+        sub(node.init, false, false, 'read', false, true);
         return;
       case 'FunctionDeclaration':
       case 'FunctionExpression':
@@ -853,7 +988,12 @@ function walk(
           false,
           node.operator === '=' ? 'write' : 'readwrite',
         );
-        sub(node.right);
+        sub(node.right, false, false, 'read', false, true);
+        return;
+      case 'ReturnStatement':
+      case 'ThrowStatement':
+      case 'YieldExpression':
+        sub(node.argument, false, false, 'read', false, true);
         return;
       case 'UnaryExpression':
         sub(
@@ -869,12 +1009,12 @@ function walk(
       case 'ForInStatement':
       case 'ForOfStatement':
         sub(node.left, false, false, 'write');
-        sub(node.right);
+        sub(node.right, false, false, 'read', false, true);
         sub(node.body);
         return;
       case 'AssignmentPattern':
         sub(node.left, binding, false, access);
-        sub(node.right);
+        sub(node.right, false, false, 'read', false, true);
         return;
       case 'ObjectPattern':
       case 'ArrayPattern':

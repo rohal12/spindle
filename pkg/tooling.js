@@ -23,6 +23,7 @@ export {
   parseDeclarations,
   formatDiagnostic,
   parseCode,
+  analyzeCodeEffects,
   macroArgumentSpans,
   parseBoundVariable,
   effectiveWidgetDefinitions,

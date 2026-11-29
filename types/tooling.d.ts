@@ -1292,6 +1292,44 @@ export interface ParsedCode {
   strings: string[];
 }
 
+/** A binding write (empty path), or a member write, with the entire target span. */
+export interface CodeMutation {
+  start: number;
+  end: number;
+  /** Null for an indirect target; null path segments are computed keys. */
+  target: { sigil: Sigil; name: string; path: (string | null)[] } | null;
+  /** Compound assignments and updates read the target as well as writing it. */
+  read: boolean;
+}
+
+/** A reason declaration-time shapes alone cannot justify a missing-member advisory. */
+export interface CodeShapeUncertainty {
+  start: number;
+  end: number;
+  reason:
+    | 'computed-write'
+    | 'indirect-write'
+    | 'prototype-write'
+    | 'call'
+    | 'escape'
+    | 'dynamic-scope';
+}
+
+export interface CodeEffects {
+  mutations: CodeMutation[];
+  uncertain: CodeShapeUncertainty[];
+}
+
+/** Conservative shape effects using parseCode's grammar and target roles.
+ * Includes nested functions and unreachable branches. Offsets refer to src;
+ * map through pieceOffset when analyzing decoded passagePieces code.
+ * Throws for invalid code. No alias, call or control-flow analysis is attempted.
+ */
+export declare function analyzeCodeEffects(
+  src: string,
+  goal?: JsGoal,
+): CodeEffects;
+
 /** Parse executable code using the runtime grammar. Throws for malformed code
  * (including sigil declarations); lexJs remains available for tolerant scanning.
  * Member assignments read their root binding; only direct targets write it.

@@ -117,6 +117,16 @@ type ToolingChecks = [
   >,
   Same<typeof SourceTooling.parseCode, typeof PublishedTooling.parseCode>,
   Same<
+    typeof SourceTooling.analyzeCodeEffects,
+    typeof PublishedTooling.analyzeCodeEffects
+  >,
+  SameShape<SourceTooling.CodeEffects, PublishedTooling.CodeEffects>,
+  SameShape<SourceTooling.CodeMutation, PublishedTooling.CodeMutation>,
+  SameShape<
+    SourceTooling.CodeShapeUncertainty,
+    PublishedTooling.CodeShapeUncertainty
+  >,
+  Same<
     typeof SourceTooling.macroArgumentSpans,
     typeof PublishedTooling.macroArgumentSpans
   >,

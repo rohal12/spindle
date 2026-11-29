@@ -188,6 +188,37 @@ it('indexes distinct config identifiers without one full scan per name (#779)', 
   expect(fullScans).toBeLessThan(10);
 });
 
+it.each([false, true])(
+  'bounds declaration-list scans for distinct configs (reverse uses: %s, #801)',
+  (reverse) => {
+    const count = 1000;
+    const names = Array.from({ length: count }, (_, i) => `c${i}`);
+    const source =
+      'const ' +
+      names.map((name) => `${name}={name:"${name}"}`).join(',') +
+      ';\n' +
+      (reverse ? [...names].reverse() : names)
+        .map((name) => `Story.defineMacro(${name});`)
+        .join('\n');
+    const charAt = String.prototype.charAt;
+    let reads = 0;
+    String.prototype.charAt = function (at) {
+      if (this.length === source.length) reads++;
+      return charAt.call(this, at);
+    };
+    let found;
+    try {
+      found = discoverMacros(source);
+    } finally {
+      String.prototype.charAt = charAt;
+    }
+    expect(found?.map(({ name }) => name)).toEqual(
+      reverse ? [...names].reverse() : names,
+    );
+    expect(reads).toBeLessThan(source.length * 30);
+  },
+);
+
 it.each([
   ['arrays', '['.repeat(3000) + '0' + ']'.repeat(3000)],
   ['objects', '{extra:'.repeat(3000) + '0' + '}'.repeat(3000)],

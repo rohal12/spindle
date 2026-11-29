@@ -93,11 +93,15 @@ export {
   lexJs,
   lexTemplate,
   parseCode,
+  analyzeCodeEffects,
   scanStringLiteral,
 } from './js-lexer';
 export { indexStrictCodeEnds } from './markup/code-end';
 export type {
   ParsedCode,
+  CodeEffects,
+  CodeMutation,
+  CodeShapeUncertainty,
   VariableRef,
   FindCodeEndOptions,
   JsGoal,
