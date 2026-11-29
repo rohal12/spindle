@@ -16,7 +16,12 @@ const projectRoot = resolve(__dirname, '..');
 
 // Read the Vite build output (single HTML file with inlined JS/CSS)
 const htmlPath = resolve(projectRoot, 'dist/intermediate/template/format.html');
-const html = readFileSync(htmlPath, 'utf-8');
+// Vite replaces the entry tag and drops its custom attributes. Mark the
+// generated runtime so headless boots can retain author head scripts safely.
+const html = readFileSync(htmlPath, 'utf-8').replace(
+  '<script type="module"',
+  '<script data-spindle-runtime type="module"',
+);
 
 // Read format metadata (version comes from package.json so it stays in sync with npm)
 const packageJson = JSON.parse(
@@ -202,7 +207,7 @@ await build({
       fileName: () => 'headless.js',
     },
     rollupOptions: {
-      external: (id) => RUNTIME_DEPS.test(id),
+      external: (id) => id.startsWith('node:') || RUNTIME_DEPS.test(id),
     },
   },
 });

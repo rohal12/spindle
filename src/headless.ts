@@ -7,6 +7,7 @@
  * loading the compiled HTML alone never starts Spindle. This entry runs the
  * same boot sequence directly.
  */
+import { runInThisContext } from 'node:vm';
 import { boot } from './index';
 import { readOnlyValue } from './execute-mutation';
 import { deepClone } from './structural';
@@ -33,6 +34,91 @@ export interface BootStoryOptions {
 
 let booted = false;
 
+/** Install head content inertly, then run author scripts in the boot realm. */
+async function initializeHead(parsed: Document): Promise<void> {
+  // Older compiled formats have no marker. Recognize their Vite entry by
+  // its runtime events too, so an author's crossorigin module is retained.
+  const legacy = parsed.head.querySelector(
+    'script[type="module"][crossorigin]:not([src])',
+  );
+  const runtime =
+    parsed.querySelector('script[data-spindle-runtime]') ??
+    (legacy &&
+    ['spindle:', ':storyready', 'DOMContentLoaded'].every((marker) =>
+      legacy.textContent?.includes(marker),
+    )
+      ? legacy
+      : null);
+  runtime?.remove();
+  const scripts = [...parsed.head.querySelectorAll('script')];
+  const types = scripts.map((script) => script.getAttribute('type'));
+  for (const script of scripts) script.type = 'application/x-spindle-inert';
+  const head = document.importNode(parsed.head, true);
+  const installed = [...head.querySelectorAll('script')];
+  document.head.replaceChildren(...head.childNodes);
+
+  const deferred: (() => Promise<void>)[] = [];
+  for (const [i, script] of installed.entries()) {
+    const type = types[i] ?? '';
+    // Changing type after insertion does not execute a script; this keeps
+    // metadata and selectors intact without relying on DOM shim evaluation.
+    if (types[i] === null) script.removeAttribute('type');
+    else script.type = type;
+    const module = type.trim().toLowerCase() === 'module';
+    if (!module && script.noModule) continue;
+    if (
+      !module &&
+      !/^(?:$|(?:text|application)\/(?:x-)?(?:java|ecma)script(?:\s*;.*)?)$/i.test(
+        type.trim(),
+      )
+    )
+      continue;
+    const run = async () => {
+      if (module) {
+        const url = script.hasAttribute('src')
+          ? script.src
+          : `data:text/javascript;charset=utf-8,${encodeURIComponent(script.textContent ?? '')}#spindle-head-${i}`;
+        await import(/* @vite-ignore */ url);
+      } else {
+        let source = script.textContent ?? '';
+        if (script.hasAttribute('src')) {
+          const response = await fetch(script.src);
+          if (!response.ok)
+            throw new Error(
+              `spindle: Could not load head script ${script.src}: ${response.status}`,
+            );
+          source = await response.text();
+        }
+        // Classic scripts share global lexical bindings too (let/const),
+        // which separate eval or Function calls would discard.
+        const current = Object.getOwnPropertyDescriptor(
+          document,
+          'currentScript',
+        );
+        Object.defineProperty(document, 'currentScript', {
+          configurable: true,
+          value: script,
+        });
+        try {
+          runInThisContext(source, {
+            filename: script.src || 'spindle-head-script',
+          });
+        } finally {
+          if (current)
+            Object.defineProperty(document, 'currentScript', current);
+          else
+            delete (document as unknown as Record<string, unknown>)
+              .currentScript;
+        }
+      }
+    };
+    if (module || (script.hasAttribute('src') && script.defer))
+      deferred.push(run);
+    else await run();
+  }
+  for (const run of deferred) await run();
+}
+
 /**
  * Boot the story in the current `document` and resolve with the `Story` API
  * once the first passage is shown (`:storyready`; after `Story.ready()` if
@@ -42,8 +128,10 @@ let booted = false;
  * `<div id="root">`. Spindle keeps its state in module scope, so a module
  * instance can boot one story; use a separate test file (vitest isolates
  * modules per file) for each fresh story.
+ * Head assets are retained and author scripts initialize before boot;
+ * asset initialization failures reject.
  */
-export function bootStory(options: BootStoryOptions): Promise<StoryAPI> {
+export async function bootStory(options: BootStoryOptions): Promise<StoryAPI> {
   if (typeof document === 'undefined') {
     return Promise.reject(
       new Error(
@@ -75,6 +163,7 @@ export function bootStory(options: BootStoryOptions): Promise<StoryAPI> {
   const root = document.createElement('div');
   root.id = 'root';
   document.body.replaceChildren(document.importNode(storyData, true), root);
+  await initializeHead(parsed);
 
   return new Promise<StoryAPI>((resolve, reject) => {
     document.addEventListener(':storyready', () => resolve(window.Story), {

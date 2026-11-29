@@ -10,6 +10,7 @@ import { execFileSync } from 'child_process';
 import { existsSync, readFileSync } from 'fs';
 import { resolve } from 'path';
 import { pathToFileURL } from 'url';
+import { isBuiltin } from 'node:module';
 import { STORY_HTML } from '../headless/fixture';
 
 const projectRoot = resolve(import.meta.dirname!, '../..');
@@ -61,10 +62,11 @@ describe.skipIf(!built && !process.env.CI)('package under native Node', () => {
     ).not.toThrow();
   });
 
-  it('headless bundle only imports declared runtime dependencies', () => {
+  it('headless bundle only imports Node builtins and declared runtime dependencies', () => {
     const code = readFileSync(headlessPath, 'utf-8');
     const bare = [...code.matchAll(/^import [^'"]*["']([^'"./][^'"]*)["']/gm)]
       .map((m) => m[1]!)
+      .filter((specifier) => !isBuiltin(specifier))
       .map(packageName);
     expect(bare.length).toBeGreaterThan(0);
     const declared = Object.keys(packageJson.dependencies);

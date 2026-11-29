@@ -21,6 +21,8 @@ export interface BootStoryOptions {
  * Boot a compiled story in the current `document` (provided by happy-dom,
  * jsdom, ...) and resolve with the `Story` API once the first passage is
  * shown. One story per module instance: boot each story in its own test file.
+ * Retains head assets and initializes author scripts before boot, excluding
+ * the compiled format's runtime. Asset initialization failures reject.
  */
 export function bootStory(options: BootStoryOptions): Promise<StoryAPI>;
 

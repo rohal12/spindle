@@ -378,6 +378,19 @@ The `uncertain` entries are `{ start, end, reason }`. Reasons include unknown co
 
 For missing-member advisories, collect these facts from **all** relevant script files, script passages and `passagePieces` code, including initialization and handlers. Suppress declaration-shape conclusions for mutated bindings/paths; any uncertainty may affect other bindings or prototypes, so suppress those conclusions globally. Facts include nested functions and unreachable branches, with no execution-order or alias analysis. An empty uncertainty list describes only the supplied code, and does not prove safety in the presence of unanalysed external code. Parsing throws on invalid code: treat that as unknown rather than as evidence of safety. All spans are UTF-16 boundaries in the supplied code; map both boundaries through `pieceOffset(piece, index)` for decoded or nested code pieces.
 
+`analyzeCodeEffectsBatch(sources, bindings)` applies those same rules across a complete story while recognizing a small set of harmless operations (#805). Each source is `{ code, goal }`, so code pieces from `passagePieces` can be passed directly; results correspond to the input array and retain offsets into each piece. `bindings` maps sigils to complete declaration maps whose values are the static schemas from `parseDeclarations`:
+
+```typescript
+const variables = new Map(
+  parseDeclarations(storyVariables).declarations.map((d) => [d.name, d.schema]),
+);
+const effects = analyzeCodeEffectsBatch(allCodePieces, { $: variables });
+```
+
+Retain entries with an undefined schema: they mean an unknown initializer, whereas a missing name in a supplied map means initially unset. Omitted namespace maps are unknown. Supply only static literal schemas, not shapes inferred by evaluating arbitrary JavaScript. Include executable initializer expressions, scripts, initialization, handlers and passage code in `sources`; if code is unavailable or invalid, suppress shape advisories. Mark bindings written outside the supplied JavaScript (such as macro input bindings or host writes) with an undefined schema, and exclude them from declaration-shape advisories: this API does not discover non-JavaScript mutations.
+
+The batch analysis removes escape uncertainty for untouched primitive or initially unset bindings. It also recognizes direct `includes`, `indexOf` and `lastIndexOf` calls on untouched array-literal bindings with primitive literal or untouched primitive arguments. It accounts for mutations anywhere in the batch before classifying a call, including nested functions. Other calls, array escapes, indirect/computed/prototype writes and unknown defaults remain conservative. These facts assume ordinary standard prototypes at entry; unanalysed external code is still unknown. As with the single-piece API, **any remaining uncertainty suppresses shape conclusions globally**, and mutations suppress conclusions for their affected bindings/paths. Thus `$flags.includes("a")` and an unrelated `$missingCode` need not hide a missing `$flags.seen` or `%queue.head`, while assigning `$flags.seen`, mutating a prototype or making an unknown call still prevents a false advisory. This API does not execute code or change `analyzeCodeEffects`' existing behavior.
+
 ## Completion contexts
 
 `completionContext(source, cursor, macros?)` identifies whether a UTF-16 cursor is in executable markup, including unfinished tags, expressions, labels, attributes and code-holding strings (#632). Pass `builtinMacros` plus your project's macro and widget metadata. It inspects the prefix before the cursor with the runtime grammar and argument rules; it does not execute story code. Invalid cursor offsets throw `RangeError`.

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Tooling exports `analyzeCodeEffectsBatch` for whole-story shape checks that recognize untouched primitive/unset references and standard array search calls while keeping unknown calls and prototype changes conservative (#805).
 - Passage pieces expose decoded name boundaries through `sourceOffsets` and `pieceOffset`, including JavaScript escapes, UTF-16 surrogate pairs and line continuations. Maps compose through nested labels and attributes while whole-argument navigation/rename spans retain their existing meaning (#793).
 - Tooling exports `indexStrictCodeEnds(source)` for cached strict expression-boundary queries, pruning repeated unmatched plain-code prefixes while preserving completed inner interpolations (#785).
 - `Story.on('settingchanged', (name, value) => …)` fires after a setting's value changed and was stored, whether through the settings controls or `Story.settings.set()`, so story code can apply a setting (a theme, a text size) without polling. It does not fire when settings are registered, when persisted values are applied at startup (read those with `Story.settings.get()` from `storyinit` on), or when a value is set to what it already is.
@@ -16,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Headless boots and play sessions retain compiled head assets and initialize author scripts before story defaults, including twee-ts `modules` and `headFile` assets, while excluding the compiled runtime script (#806).
+- Widget text forms omit parsed HTML comments in labels, tooltips and observations, including forwarded children, while preserving literal comment-shaped strings (#807).
 - Modal keyboard traversal and autofocus skip generic elements with empty or invalid `tabindex` while retaining native controls and editing hosts (#795).
 - Explicit companion-named widgets and macros render outside their consuming parents, including in attributes and labels; actual branches retain their parent semantics (#796).
 - Static macro discovery walks deeply nested unbraced statement scopes without exhausting the call stack (#797).

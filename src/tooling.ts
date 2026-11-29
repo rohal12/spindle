@@ -94,12 +94,15 @@ export {
   lexTemplate,
   parseCode,
   analyzeCodeEffects,
+  analyzeCodeEffectsBatch,
   scanStringLiteral,
 } from './js-lexer';
 export { indexStrictCodeEnds } from './markup/code-end';
 export type {
   ParsedCode,
   CodeEffects,
+  CodeEffectsSource,
+  CodeShapeBindings,
   CodeMutation,
   CodeShapeUncertainty,
   VariableRef,

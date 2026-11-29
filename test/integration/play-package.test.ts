@@ -593,6 +593,118 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
     ]);
   });
 
+  it('preserves project head assets through compilation and play sessions (#806)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'spindle-head-assets-'));
+    try {
+      writeFileSync(
+        join(dir, 'twee-ts.config.json'),
+        JSON.stringify({
+          sources: ['story.twee'],
+          modules: ['lib.js', 'theme.css'],
+          headFile: 'head.html',
+        }),
+      );
+      writeFileSync(
+        join(dir, 'lib.js'),
+        'let authoredHeadValue = 70; const authoredHeadIncrement = 3; window.authoredHeadRuns = (window.authoredHeadRuns || 0) + 1; window.authoredScriptId = document.currentScript.id;',
+      );
+      writeFileSync(join(dir, 'theme.css'), '.author-hidden { display: none }');
+      writeFileSync(
+        join(dir, 'head.html'),
+        [
+          '<meta name="author-marker" content="kept">',
+          '<script>authoredHeadValue += authoredHeadIncrement;</script>',
+          '<script type="module">window.authoredModuleValue = authoredHeadValue + 1;</script>',
+          '<script type="module">window.authoredModuleRuns = (window.authoredModuleRuns || 0) + 1;</script>',
+          '<script type="module">window.authoredModuleRuns = (window.authoredModuleRuns || 0) + 1;</script>',
+          '<script type="application/json">throw new Error("data ran")</script>',
+          '<script nomodule>throw new Error("nomodule ran")</script>',
+        ].join('\n'),
+      );
+      writeFileSync(
+        join(dir, 'story.twee'),
+        [
+          ':: StoryData',
+          '{"ifid":"D674C58C-DEFA-4F70-B7A2-27742230C0FC"}',
+          ':: StoryTitle',
+          'Head assets',
+          ':: StoryVariables',
+          '$health = authoredHeadValue',
+          '$moduleValue = window.authoredModuleValue',
+          '$runs = window.authoredHeadRuns',
+          '$scriptId = window.authoredScriptId',
+          '$moduleRuns = window.authoredModuleRuns',
+          ':: Start',
+          'Health: {$health}<span class="author-hidden">Secret</span>',
+        ].join('\n'),
+      );
+      const { html: compiled } = await resolveStoryHtml({ path: dir });
+      expect(compiled.includes('data-spindle-runtime')).toBe(true);
+      // Also accept documents compiled before the runtime marker was added.
+      for (const html of [
+        compiled,
+        compiled.replace('data-spindle-runtime', ''),
+      ]) {
+        const session = await openPlaySession({ html, trusted: true });
+        try {
+          expect(
+            await session.get([
+              'health',
+              'moduleValue',
+              'runs',
+              'scriptId',
+              'moduleRuns',
+            ]),
+          ).toEqual({
+            health: 73,
+            moduleValue: 74,
+            runs: 1,
+            scriptId: 'script-module-lib',
+            moduleRuns: 2,
+          });
+          expect((await session.observe()).text).toBe('Health: 73');
+          expect((await session.observe()).errors).toEqual([]);
+        } finally {
+          await session.close();
+        }
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('retains author crossorigin modules in HTML without a format runtime (#806)', async () => {
+    const html = storyHtml({
+      StoryVariables: '$head = window.crossoriginHeadValue',
+      Start: '{$head}',
+    }).replace(
+      '<body>',
+      '<head><script type="module" crossorigin>window.crossoriginHeadValue = 73;</script></head><body>',
+    );
+    const session = await openPlaySession({ html, trusted: true });
+    try {
+      expect(await session.get(['head'])).toEqual({ head: 73 });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it.each([
+    ['<script>throw new Error("head failed")</script>', /head failed/],
+    [
+      '<script src="data:text/javascript,throw%20new%20Error(%22external%20failed%22)"></script>',
+      /external failed/,
+    ],
+  ])('reports author head initialization failures: %s', async (head, error) => {
+    const html = storyHtml({ StoryVariables: '', Start: 'Hello' }).replace(
+      '<body>',
+      `<head>${head}</head><body>`,
+    );
+    await expect(openPlaySession({ html, trusted: true })).rejects.toThrow(
+      error,
+    );
+  });
+
   it('opens a session from resolved Twee', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'spindle-play-'));
     try {
