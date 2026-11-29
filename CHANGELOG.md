@@ -16,6 +16,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Modal keyboard traversal and autofocus skip generic elements with empty or invalid `tabindex` while retaining native controls and editing hosts (#795).
+- Explicit companion-named widgets and macros render outside their consuming parents, including in attributes and labels; actual branches retain their parent semantics (#796).
+- Static macro discovery walks deeply nested unbraced statement scopes without exhausting the call stack (#797).
+- Passage formatting leaves markup beyond the supported nesting limit unchanged before recursive tree walks (#798).
+- Tolerant markup recovery shares indexed link and comment delimiters across parse attempts instead of repeatedly scanning malformed-link suffixes (#265).
+
 - HTML and MathML element names are normalized before rendering, so uppercase and mixed-case markup creates native controls and mathematical elements (#787).
 - Native form resets restore macro input defaults and synchronize their story bindings and observations, including checkbox, radio and listbox controls, while preserving newer binding writes made before reset synchronization completes (#788).
 - Adjacent macro flags are consumed independently of their declaration order, preserving positional arguments and tooling spans (#789).

@@ -336,33 +336,51 @@ export class Bindings {
    */
   private statementEnd(from: number): number {
     const { code } = this;
-    const start = this.forward(from);
-    const block = this.byOpen.get(start);
-    if (block?.kind === '{') return Math.min(block.close + 1, code.length);
-    const word = this.wordAt(start);
-    if (/^(?:if|for|while|with)$/.test(word)) {
-      let paren = this.forward(start + word.length);
-      if (word === 'for' && this.wordAt(paren) === 'await') {
-        paren = this.forward(paren + 5);
+    // Suspend enclosing statements on the heap: distributed scripts can
+    // contain arbitrarily deep unbraced bodies, even if JS cannot run them.
+    const pendingIf: boolean[] = [];
+    statements: while (true) {
+      const start = this.forward(from);
+      const block = this.byOpen.get(start);
+      let end = code.length;
+      if (block?.kind === '{') {
+        end = Math.min(block.close + 1, code.length);
+      } else {
+        const word = this.wordAt(start);
+        if (/^(?:if|for|while|with)$/.test(word)) {
+          let paren = this.forward(start + word.length);
+          if (word === 'for' && this.wordAt(paren) === 'await') {
+            paren = this.forward(paren + 5);
+          }
+          const header = this.byOpen.get(paren);
+          if (header) {
+            pendingIf.push(word === 'if');
+            from = header.close + 1;
+            continue;
+          }
+        }
+        for (end = start; end < code.length; end++) {
+          const c = code.charAt(end);
+          if (c === ';') {
+            end++;
+            break;
+          }
+          if (CLOSERS[c]) break;
+          const group = this.byOpen.get(end);
+          if (group) end = group.close;
+          else if (c === '\n' && this.startsStatement(end)) break;
+        }
       }
-      const header = this.byOpen.get(paren);
-      if (header) {
-        const end = this.statementEnd(header.close + 1);
+      while (pendingIf.length) {
+        const isIf = pendingIf.pop();
         const next = this.forward(end);
-        return word === 'if' && this.wordAt(next) === 'else'
-          ? this.statementEnd(next + 4)
-          : end;
+        if (isIf && this.wordAt(next) === 'else') {
+          from = next + 4;
+          continue statements;
+        }
       }
+      return end;
     }
-    for (let end = start; end < code.length; end++) {
-      const c = code.charAt(end);
-      if (c === ';') return end + 1;
-      if (CLOSERS[c]) return end;
-      const group = this.byOpen.get(end);
-      if (group) end = group.close;
-      else if (c === '\n' && this.startsStatement(end)) return end;
-    }
-    return code.length;
   }
 
   /** Whether the line break at `index` ends a statement, and one follows. */

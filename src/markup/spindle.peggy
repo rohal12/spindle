@@ -133,9 +133,8 @@ const textMode = options.text === true;
 // Only cursor-context parsing accepts EOF in place of an unfinished closer.
 const completionMode = options.completion === true;
 const hooks = options.hooks;
-// Unclosed comment openers are text. Reject them without rescanning each
-// remaining suffix; completion alone accepts EOF as the closer (#690).
-const lastCommentClose = input.lastIndexOf('-->');
+// Indexed by parse.ts across recovery suffixes and truncated prefixes.
+const findDelimiter = options.findDelimiter;
 /** End of the stretch a `.|n|` repetition consumes (see skipTo). */
 let skipEnd = -1;
 /** Whether the attribute whose value is being read holds code. */
@@ -252,7 +251,7 @@ TextRun
  * rendering drops it. (An unclosed `<!--` is ordinary text.)
  */
 Comment
-  = value:$("<!--" (">" / "->" / &{ return completionMode || offset() <= lastCommentClose; } (!"-->" .)* ("-->" / OpenEnd))) {
+  = value:$("<!--" (">" / "->" / &{ return completionMode || findDelimiter('-->', offset()) >= 0; } (!"-->" .)* ("-->" / OpenEnd))) {
       const node = lexeme('text', location(), { value });
       node.comment = true;
       return node;
@@ -303,8 +302,8 @@ LinkLexeme
  */
 LinkText
   = start:Here &{
-      const close = input.indexOf(']]', start);
-      const nested = input.indexOf('[[', start);
+      const close = findDelimiter(']]', start);
+      const nested = findDelimiter('[[', start);
       linkTextEnd = Math.min(close < 0 ? input.length : close, nested < 0 ? input.length : nested);
       return true;
     }

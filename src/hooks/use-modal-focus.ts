@@ -22,6 +22,17 @@ const FOCUSABLE = [
   '[tabindex]',
 ].join(',');
 
+/** Only the first summary child of a details element is its native toggle. */
+function isDetailsToggle(el: HTMLElement): boolean {
+  return (
+    el.localName === 'summary' &&
+    el.parentElement?.localName === 'details' &&
+    Array.from(el.parentElement.children).find(
+      (c) => c.localName === 'summary',
+    ) === el
+  );
+}
+
 /**
  * Whether `el` can be focused at all: shown, rendered, enabled (also by its
  * fieldset) and not inert.
@@ -38,7 +49,16 @@ function isAvailable(el: HTMLElement): boolean {
     if (at.hasAttribute('inert')) return false;
   }
   // Also covers controls disabled by a <fieldset disabled> ancestor
-  return !el.matches(':disabled');
+  if (el.matches(':disabled')) return false;
+  // [tabindex] also selects empty/invalid attributes on plain elements.
+  // Those do not make the element focusable. Editing hosts can still
+  // report tabIndex -1; negative valid tabindexes allow scripted focus.
+  return (
+    tabIndexAttr(el) !== null ||
+    el.tabIndex >= 0 ||
+    (el.isContentEditable && !el.parentElement?.isContentEditable) ||
+    isDetailsToggle(el)
+  );
 }
 
 /** The `tabindex` of `el` as an integer, or null when absent or invalid. */
@@ -92,15 +112,8 @@ function isTabStop(el: HTMLElement, radioStops: RadioStops): boolean {
     return false;
   }
   // Only a details element's first summary child is its toggle
-  if (el.localName === 'summary') {
-    const details = el.parentElement;
-    if (
-      details?.localName !== 'details' ||
-      Array.from(details.children).find((c) => c.localName === 'summary') !== el
-    ) {
-      return tabIndex !== null;
-    }
-  }
+  if (el.localName === 'summary' && !isDetailsToggle(el))
+    return tabIndex !== null;
   // localName, not instanceof: elements of an embedded document are of
   // another realm's classes
   const input = el as HTMLInputElement;

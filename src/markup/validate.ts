@@ -220,6 +220,9 @@ export function validateMarkup(
     ReturnType<typeof sourcePositions>
   >();
   const hooks = {
+    ...(options.parametersOf?.pairing?.isStandalone && {
+      isStandalone: options.parametersOf.pairing.isStandalone,
+    }),
     ...(options.isBlockMacro && { isBlock: options.isBlockMacro }),
     ...(options.branchParents && { branchParents: options.branchParents }),
     isRaw: (name: string) =>

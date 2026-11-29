@@ -24,6 +24,7 @@ export interface MarkupHooks extends CodeEnd {
   /** Whether a macro takes a body closed by `{/name}`. */
   isBlock(name: string): boolean;
   branchParents?(name: string): readonly string[];
+  isStandalone?(name: string): boolean;
   /** Whether a macro's body is JavaScript, kept verbatim (`{do}`). */
   isRaw(name: string): boolean;
   /** Whether an attribute's value is code (`onclick`), not markup. */
@@ -93,6 +94,7 @@ function run(
   startRule: 'Tokens' | 'SelectorsPrefix',
   options: ParseMarkupOptions,
   completion = false,
+  findDelimiter = indexDelimiters(source),
 ): unknown {
   const hooks = { ...defaultHooks, ...options.hooks };
   if (!options.hooks?.closeBrace) {
@@ -106,6 +108,7 @@ function run(
       text: options.text === true,
       hooks,
       completion,
+      findDelimiter,
     });
   } catch (err) {
     const { location, code } = err as {
@@ -126,6 +129,27 @@ function run(
     }
     throw err;
   }
+}
+
+/** Literal delimiter searches shared by suffix and prefix recovery attempts. */
+function indexDelimiters(source: string) {
+  const positions = new Map<string, number[]>();
+  return (delimiter: string, from: number, end = source.length): number => {
+    let offsets = positions.get(delimiter);
+    if (!offsets) {
+      offsets = [];
+      for (
+        let at = source.indexOf(delimiter);
+        at >= 0;
+        at = source.indexOf(delimiter, at + 1)
+      ) {
+        offsets.push(at);
+      }
+      positions.set(delimiter, offsets);
+    }
+    const at = offsets[upperBound(offsets, from - 1)];
+    return at !== undefined && at + delimiter.length <= end ? at : -1;
+  };
 }
 
 /** What tolerant parsing makes of markup (see analyzeMarkup). */
@@ -156,6 +180,7 @@ export function analyzeMarkup(
     isBlock: hooks.isBlock,
     isRaw: hooks.isRaw,
     branchParents: hooks.branchParents,
+    isStandalone: hooks.isStandalone,
     source,
   });
   if (errors.length === 0 && paired.errors.length === 0) {
@@ -289,6 +314,7 @@ export function scanMarkupTolerant(
   // Share the index across recovery attempts, whose inputs are suffixes or
   // truncated prefixes. Re-indexing each attempt would itself be quadratic.
   const codeEnd = indexCodeEnds(source);
+  const findDelimiter = indexDelimiters(source);
   const customCloseBrace = options.hooks?.closeBrace;
   const lastBrace = source.lastIndexOf('}');
   /** `text` shifted by `base`, tokenized: the tokens or the error. */
@@ -309,7 +335,20 @@ export function scanMarkupTolerant(
     };
     try {
       return (
-        run(text, 'Tokens', { ...options, hooks }, completion) as Token[]
+        run(
+          text,
+          'Tokens',
+          { ...options, hooks },
+          completion,
+          (delimiter, from) => {
+            const at = findDelimiter(
+              delimiter,
+              base + from,
+              base + text.length,
+            );
+            return at < 0 ? -1 : at - base;
+          },
+        ) as Token[]
       ).map((token) => shiftOffsets(token, base));
     } catch (error) {
       if (!(error instanceof MarkupError)) throw error;

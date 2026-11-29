@@ -20,6 +20,8 @@ export interface ParseOptions {
   text: boolean;
   /** What the grammar leaves to code (see parse.ts MarkupHooks). */
   hooks: unknown;
+  /** Indexed literal search, relative to this parse attempt. */
+  findDelimiter: (delimiter: string, from: number) => number;
 }
 
 /**

@@ -216,6 +216,15 @@ async function formatLf(
   }
 
   const isBlock = options.isBlock ?? defaultIsBlock(body, options.blockMacros);
+  // Pairing retains a tolerant tree beyond the runtime's nesting limit.
+  // Leave unsupported passages intact before any recursive formatter walks.
+  if (
+    analyzeMarkup(body, { hooks: { isBlock } }).errors.some(
+      (error) => error.code === 'nesting-limit',
+    )
+  ) {
+    return text;
+  }
   const isDedenting =
     options.isDedentingSubMacro ??
     ((name: string) => DEFAULT_DEDENTING.has(name.toLowerCase()));

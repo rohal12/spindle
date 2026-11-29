@@ -1071,6 +1071,8 @@ export interface PairMarkupOptions {
   isRaw?(name: string): boolean;
   /** Parents declaring a branching sub-macro (default: registered metadata). */
   branchParents?(name: string): readonly string[];
+  /** Whether a companion name also has a standalone macro/widget implementation. */
+  isStandalone?(name: string): boolean;
   /**
    * The markup the tokens are of: lets a message say at which line and column
    * an element was opened (else it says at which offset).
