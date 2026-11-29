@@ -12,7 +12,7 @@
  */
 import { branchParents, getMacroParameters } from '../registry';
 import { sourcePositions } from './line-column';
-import { isBlockMacro, isRawMacro } from './ast';
+import { isBlockMacro, isRawMacro, isStandaloneMacro } from './ast';
 import type { HtmlToken, MacroToken, Span, Token } from './tokens';
 
 /** What is wrong with the pairing, by kind. */
@@ -82,6 +82,8 @@ export interface PairMarkupOptions {
   isRaw?(name: string): boolean;
   /** Parents declaring a branching sub-macro (default: registered metadata). */
   branchParents?(name: string): readonly string[];
+  /** Whether a companion name also has a standalone macro/widget implementation. */
+  isStandalone?(name: string): boolean;
   /**
    * The markup the tokens are of: lets a message say at which line and column
    * an element was opened (else it says at which offset).
@@ -152,6 +154,7 @@ export function pairMarkup(
 ): PairedMarkup {
   const isBlock = options.isBlock ?? isBlockMacro;
   const isRaw = options.isRaw ?? isRawMacro;
+  const isStandalone = options.isStandalone ?? isStandaloneMacro;
   const parentsOf = (name: string): readonly string[] => {
     if (options.branchParents) return options.branchParents(name);
     const registered = branchParents(name);
@@ -291,7 +294,12 @@ export function pairMarkup(
     if (
       token.type === 'macro' &&
       !token.isClose &&
-      parentsOf(token.name).length > 0
+      parentsOf(token.name).length > 0 &&
+      (!isStandalone(token.name) ||
+        (last(stack)?.node.token.type === 'macro' &&
+          parentsOf(token.name).includes(
+            lowerName(last(stack)!.node.token as MacroToken),
+          )))
     ) {
       const tag = token as MacroToken;
       const frame = last(stack);

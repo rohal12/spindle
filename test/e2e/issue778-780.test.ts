@@ -45,6 +45,34 @@ async function boot(passages: Record<string, string>) {
   await page.evaluate(() => Story.waitForActions());
 }
 
+it.each(['', 'junk'])(
+  'skips unfocusable tabindex=%j while retaining native and editing stops (#795)',
+  async (tabindex) => {
+    await boot({
+      Start: '{dialog "Open" noclose}Panel{/dialog}',
+      Panel:
+        `<div id="skip-auto" tabindex="${tabindex}" autofocus>Decoration</div>` +
+        '<button id="first">First</button>' +
+        `<div tabindex="${tabindex}">Decoration</div>` +
+        `<button id="native" tabindex="${tabindex}">Native</button>` +
+        `<a id="link" href="#" tabindex="${tabindex}">Link</a>` +
+        `<div id="edit" contenteditable="true" tabindex="${tabindex}">Edit</div>` +
+        '<button id="last">Last</button>',
+    });
+    await page.getByRole('button', { name: 'Open', exact: true }).click();
+    await page.locator('.dialog-panel').waitFor();
+    expect(await page.evaluate(() => document.activeElement?.id)).toBe('first');
+    for (const id of ['native', 'link', 'edit', 'last', 'first']) {
+      await page.keyboard.press('Tab');
+      expect(await page.evaluate(() => document.activeElement?.id)).toBe(id);
+    }
+    for (const id of ['last', 'edit', 'link', 'native', 'first']) {
+      await page.keyboard.press('Shift+Tab');
+      expect(await page.evaluate(() => document.activeElement?.id)).toBe(id);
+    }
+  },
+);
+
 it.each(['object', 'primitive'])(
   'remounts rows replaced by an input-triggered watcher (%s, #778)',
   async (kind) => {

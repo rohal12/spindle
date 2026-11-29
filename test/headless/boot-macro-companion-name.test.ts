@@ -5,22 +5,24 @@ import { storyHtml } from './story-html';
 import { defineMacro } from '../../src/define-macro';
 import { interpolateText } from '../../src/interpolation';
 
-it('dispatches companion-named macros while retaining built-in option clauses (#689)', async () => {
+it('dispatches companion-named macros while retaining built-in clauses (#689 #796)', async () => {
+  const names = ['option', 'next', 'case', 'else', 'elseif', 'default'];
   const Story = await bootStory({
     html: storyHtml({
       StoryVariables: '$answer = "Red"',
       StoryInit: `{do}
-Story.defineMacro({ name: 'option', render() { return 'CUSTOM'; }, text() { return 'CUSTOM'; } });
+${names.map((name) => `Story.defineMacro({ name: '${name}', render() { return 'CUSTOM'; }, text() { return 'CUSTOM'; } });`).join('\n')}
 {/do}`,
-      Start: `Before {option} after
-<span title="{OPTION}">hover</span> [[{option}->Hall]]
+      Start: `${names.map((name) => `Before {${name}} after\n<span title="{${name.toUpperCase()}}">hover</span> [[{${name}}->Hall]]`).join('\n')}
 {cycle $answer}{option "Red"}{option "Green"}{/cycle}
 {listbox $answer}{option "Red"}{option "Green"}{/listbox}`,
       Hall: 'Hall',
     }),
   });
   const passage = document.querySelector('.passage')!;
-  expect(passage.textContent).toContain('Before CUSTOM after');
+  expect(passage.textContent?.match(/Before CUSTOM after/g)).toHaveLength(
+    names.length,
+  );
   expect(passage.querySelector('[title]')?.getAttribute('title')).toBe(
     'CUSTOM',
   );

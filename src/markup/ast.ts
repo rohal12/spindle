@@ -5,7 +5,7 @@
 import { withSelectors, type Selectors, type VariableScope } from './tokens';
 import type { PairedBranch, PairedNode } from './pair';
 import { NameSet } from '../utils/macro-names';
-import { getMacroParameters } from '../registry';
+import { getMacro, getMacroParameters } from '../registry';
 
 export interface TextNode {
   type: 'text';
@@ -106,6 +106,11 @@ export function isBlockMacro(name: string): boolean {
   if (WIDGETS.has(name)) return BLOCK_WIDGETS.has(name);
   if (DEFINED_MACROS.has(name)) return DEFINED_BLOCK_MACROS.has(name);
   return isBuiltinBlockMacro(name);
+}
+
+/** Explicit implementations can also be invoked outside a companion owner. */
+export function isStandaloneMacro(name: string): boolean {
+  return WIDGETS.has(name) || getMacro(name) !== undefined;
 }
 
 /** Built-in defaults without any process-global registrations or widgets. */

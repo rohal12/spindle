@@ -249,6 +249,7 @@ function tokenizationOptions(
         isRawMacro(name, parametersOf.widget?.(name) !== undefined),
       isBlock: blockLookup(macros),
       branchParents: branchParentLookup(macros),
+      isStandalone: parametersOf.pairing!.isStandalone,
       ...options.hooks,
     },
   };

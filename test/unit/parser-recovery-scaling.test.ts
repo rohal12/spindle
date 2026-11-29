@@ -14,6 +14,45 @@ import {
   validateStoryMarkup,
 } from '../../src/tooling';
 
+it.each(['', '[[End]] <!-- comment -->'])(
+  'bounds delimiter scans during malformed-link recovery before %j (#265)',
+  (suffix) => {
+    const count = 2000;
+    const source = '[[x\n'.repeat(count) + suffix;
+    const indexOf = String.prototype.indexOf;
+    const lastIndexOf = String.prototype.lastIndexOf;
+    let scanned = 0;
+    String.prototype.indexOf = function (needle, from = 0) {
+      const result = indexOf.call(this, needle, from);
+      if (['[[', ']]', '-->'].includes(needle)) {
+        scanned += (result < 0 ? this.length : result + needle.length) - from;
+      }
+      return result;
+    };
+    String.prototype.lastIndexOf = function (needle, from) {
+      if (needle === '-->') scanned += this.length;
+      return lastIndexOf.call(this, needle, from);
+    };
+    let result;
+    try {
+      result = tokenizeMarkupTolerant(source);
+    } finally {
+      String.prototype.indexOf = indexOf;
+      String.prototype.lastIndexOf = lastIndexOf;
+    }
+    expect(result.errors).toHaveLength(count);
+    expect(result.tokens.filter((t) => t.type === 'link')).toHaveLength(
+      suffix ? 1 : 0,
+    );
+    expect(result.tokens[0]!.start).toBe(0);
+    expect(result.tokens[result.tokens.length - 1]!.end).toBe(source.length);
+    for (let i = 1; i < result.tokens.length; i++) {
+      expect(result.tokens[i]!.start).toBe(result.tokens[i - 1]!.end);
+    }
+    expect(scanned).toBeLessThan(source.length * 12);
+  },
+);
+
 it.each(['', '}', '{$ok}'])(
   'bounds strict code-attribute scans before %j (#641)',
   (suffix) => {

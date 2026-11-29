@@ -15,6 +15,17 @@ const nameOf = (node: PairedNode) =>
       : node.token.type;
 
 describe('pairMarkup (#448)', () => {
+  it('keeps explicit companions standalone except under a consuming parent (#796)', () => {
+    const source = '{next}<div>{next}</div>{timed 1s}a{next 1s}b{/timed}';
+    const { nodes, errors } = pairMarkup(tokenizeMarkup(source), {
+      isStandalone: (name) => name === 'next',
+    });
+    expect(errors).toEqual([]);
+    expect(nodes.map(nameOf)).toEqual(['next', 'div', 'timed']);
+    expect(nodes[1]!.body!.children.map(nameOf)).toEqual(['next']);
+    expect(nodes[2]!.body!.branches.map((b) => b.tag.name)).toEqual(['next']);
+  });
+
   it('bounds opener searches for absent closers (#639)', () => {
     const n = 1000;
     let reads = 0;
