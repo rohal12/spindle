@@ -42,6 +42,9 @@ export const checks: [
   Resolved<ReturnType<typeof Tooling.macroCalls>>,
   Resolved<Tooling.MacroCall>,
   Resolved<ReturnType<typeof Tooling.indexStrictCodeEnds>>,
+  Resolved<ReturnType<typeof Tooling.analyzeCodeEffects>>,
+  Resolved<Tooling.CodeMutation['target']>,
+  Resolved<Tooling.CodeShapeUncertainty['reason']>,
 ] = [] as never;
 
 export const widgetMacro: Tooling.ToolingMacro = {

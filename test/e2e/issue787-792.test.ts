@@ -128,6 +128,39 @@ async function values() {
   );
 }
 
+it.each(['button', 'programmatic'])(
+  'commits a %s form reset atomically for cross-field watchers (#800)',
+  async (method) => {
+    await boot({
+      StoryVariables: '$spend = 100\n$budget = 100\n$fines = 0',
+      StoryInit: "{watch '$spend > $budget' run '$fines += 1'}",
+      Start:
+        '<form id="controls">{#spend numberbox $spend}{#budget numberbox $budget}' +
+        '<button type="reset" id="reset-button">Reset</button></form>',
+    });
+    await page.locator('#spend').fill('50');
+    await page.locator('#budget').fill('50');
+    expect(await page.evaluate(() => Story.get('fines'))).toBe(0);
+
+    if (method === 'button') await page.locator('#reset-button').click();
+    else
+      await page.evaluate(() =>
+        (document.querySelector('#controls') as HTMLFormElement).reset(),
+      );
+
+    await expect.poll(() => page.evaluate(() => Story.get('budget'))).toBe(100);
+    expect(
+      await page.evaluate(() => [
+        Story.get('spend'),
+        Story.get('budget'),
+        Story.get('fines'),
+      ]),
+    ).toEqual([100, 100, 0]);
+    expect(await page.locator('#spend').inputValue()).toBe('100');
+    expect(await page.locator('#budget').inputValue()).toBe('100');
+  },
+);
+
 it.each([
   'button',
   'programmatic',

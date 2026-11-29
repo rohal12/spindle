@@ -12,11 +12,7 @@ import {
   useMemo,
 } from 'preact/hooks';
 import { useInterpolate } from './hooks/use-interpolate';
-import {
-  ItemEditContext,
-  runAsControlEdit,
-  runAsItemEdit,
-} from './utils/control-edits';
+import { ItemEditContext, runAsItemEdit } from './utils/control-edits';
 import { useMergedLocals } from './hooks/use-merged-locals';
 import { useRenderOptions } from './hooks/use-render-options';
 import {
@@ -25,10 +21,10 @@ import {
   renderInlineNodes,
 } from './markup/render';
 import type { ASTNode } from './markup/ast';
-import { executeMutation, mutateState, readState } from './execute-mutation';
+import { executeMutation, readState } from './execute-mutation';
 import { evaluateDisplay } from './expression';
 import { useStoryFields } from './hooks/use-story-fields';
-import { getByPath, setByPath } from './utils/object-path';
+import { getByPath } from './utils/object-path';
 import { useAction } from './hooks/use-action';
 import type { UseActionOptions } from './hooks/use-action';
 import { collectText } from './utils/extract-text';
@@ -47,7 +43,7 @@ import {
   displayOnlyError,
 } from './display-only';
 import { NameSet } from './utils/macro-names';
-import { notifyVariableWrite } from './utils/variable-writes';
+import { setControlValue } from './utils/control-bindings';
 import {
   checkParameterTypes,
   registerMacro,
@@ -254,19 +250,7 @@ export function defineMacro<const P extends readonly ParameterDef[] = []>(
       ctx.getValue = () => getByPath(readState().variables, segments);
       ctx.setValue = displayOnly
         ? refuse
-        : (value: unknown) => {
-            notifyVariableWrite(segments);
-            // The commit mutation code uses, which keeps the references among
-            // variables: a write to a draft copies only the path written, and
-            // other variables sharing the object would keep the old one.
-            runAsControlEdit(segments, () => {
-              mutateState((work, adopt) => {
-                setByPath(work.variables, segments, adopt(value), {
-                  createMissing: true,
-                });
-              });
-            });
-          };
+        : (value: unknown) => setControlValue(segments, value);
     }
 
     try {

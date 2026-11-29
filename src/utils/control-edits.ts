@@ -65,7 +65,18 @@ export function runAsControlEdit(
   segments: readonly string[],
   run: () => void,
 ): void {
-  withEdits([['variables', ...segments]], run);
+  runAsControlEdits([segments], run);
+}
+
+/** Attribute every binding of an atomic form reset to its own path. */
+export function runAsControlEdits(
+  paths: readonly (readonly string[])[],
+  run: () => void,
+): void {
+  withEdits(
+    paths.map((segments) => ['variables', ...segments]),
+    run,
+  );
 }
 
 /** Whether mutation code runs inside a {for} iteration. */

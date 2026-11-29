@@ -3,6 +3,7 @@ import { useCallback, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { defineMacro, type MacroContext } from '../../define-macro';
 import { useStoryStore } from '../../store';
 import { subscribeVariableWrites } from '../../utils/variable-writes';
+import { batchControlValues } from '../../utils/control-bindings';
 import {
   actionAttributes,
   useControlAction,
@@ -65,7 +66,9 @@ function subscribeFormReset(
         });
         restoreDefaults();
         const commits = controls.map(({ read, element }) => read(element));
-        for (const commit of commits) commit();
+        batchControlValues(() => {
+          for (const commit of commits) commit();
+        });
       }, 0);
     };
     subscription = { readers, reset };

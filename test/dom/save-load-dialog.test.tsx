@@ -1427,6 +1427,49 @@ describe('SaveManagerContent', () => {
   });
 
   describe('status timeout cleanup', () => {
+    it('keeps a reopened manager open when an earlier load finishes (#802)', async () => {
+      const save = await createSave(
+        IFID,
+        useStoryStore.getState().playthroughId,
+        makePayload(),
+      );
+      renderSaveManager(container, onClose);
+      await flush();
+
+      const backend = await getBackend();
+      const getSave = backend.getSave.bind(backend);
+      let release!: () => void;
+      const pending = new Promise<void>((resolve) => (release = resolve));
+      let started!: () => void;
+      const reading = new Promise<void>((resolve) => (started = resolve));
+      vi.spyOn(backend, 'getSave').mockImplementationOnce(async (id) => {
+        started();
+        await pending;
+        return getSave(id);
+      });
+      const loadBtn = container.querySelector(
+        '.save-slot-action.primary',
+      ) as HTMLElement;
+      act(() => loadBtn.click());
+      await reading;
+      act(() => render(null, container));
+      // The callback belongs to the persistent opener, shared by both mounts.
+      renderSaveManager(container, onClose);
+      release();
+      await flush();
+
+      expect(useStoryStore.getState().variables.hp).toBe(100);
+      expect(useStoryStore.getState().playthroughId).toBe(
+        save.meta.playthroughId,
+      );
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 600));
+      });
+      expect(onClose).not.toHaveBeenCalled();
+      expect(container.querySelector('.saves-header')).not.toBeNull();
+      expect(container.querySelector('.saves-status')).toBeNull();
+    });
+
     it('clears status timeout on unmount', async () => {
       const clearSpy = vi.spyOn(globalThis, 'clearTimeout');
 

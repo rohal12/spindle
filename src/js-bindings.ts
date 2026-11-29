@@ -119,6 +119,10 @@ export class Bindings {
   private readonly byClose = new Map<number, Group>();
   private readonly functions = new Map<Group, boolean>();
   private readonly functionStarts = new Map<number, number>();
+  private readonly listKeywords = new Map<
+    number,
+    { floor: number; word: { text: string; start: number } | undefined }
+  >();
   private readonly facts = new Map<
     ReadonlySet<string>,
     Map<string, Binding[]>
@@ -508,9 +512,19 @@ export class Bindings {
   ): { text: string; start: number } | undefined {
     const { code } = this;
     const floor = this.innermost(comma)?.open ?? -1;
-    for (let i = comma - 1; i > floor; i--) {
+    const visited: number[] = [];
+    let result: { text: string; start: number } | undefined;
+    for (let i = comma; i > floor; i--) {
       const c = code.charAt(i);
-      if (c === ';') return undefined;
+      if (c === ';') break;
+      if (c === ',') {
+        const cached = this.listKeywords.get(i);
+        if (cached?.floor === floor) {
+          result = cached.word;
+          break;
+        }
+        visited.push(i);
+      }
       const group = CLOSERS[c] ? this.byClose.get(i) : undefined;
       if (group) i = group.open;
       else if (isWordChar(c)) {
@@ -519,12 +533,17 @@ export class Bindings {
           DECLARATIONS.has(word.text) &&
           code.charAt(word.start - 1) !== '.'
         ) {
-          return word;
+          result = word;
+          break;
         }
         i = word.start;
       }
     }
-    return undefined;
+    // Cache every traversed prefix, including misses, so lookup order does
+    // not matter. Retain the bracket floor for tolerant recovery contexts.
+    for (const at of visited)
+      this.listKeywords.set(at, { floor, word: result });
+    return result;
   }
 
   private nameEnd(at: number): number {

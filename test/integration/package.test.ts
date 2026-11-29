@@ -163,6 +163,7 @@ describe('@rohal12/spindle/tooling', async () => {
       'lexJs',
       'lexTemplate',
       'parseCode',
+      'analyzeCodeEffects',
       'macroArgumentSpans',
       'effectiveWidgetDefinitions',
       'completionContext',

@@ -243,8 +243,11 @@ export function SaveManagerContent({
         replacement,
       );
       showStatus('Game loaded');
-      if (closeDialog) {
-        closeTimer.current = window.setTimeout(closeDialog, 500);
+      if (closeDialog && mounted.current) {
+        clearTimeout(closeTimer.current);
+        closeTimer.current = window.setTimeout(() => {
+          if (mounted.current) closeDialog();
+        }, 500);
       }
       // A playthrough deleted since the list was read is recorded again
       await refresh();
