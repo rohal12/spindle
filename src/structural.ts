@@ -32,6 +32,17 @@ export { isAtomic };
 
 // --- Value kinds ---
 
+/** Symbol fields preserved by copying, alongside Object.keys' string fields. */
+function enumerableSymbols(value: object): symbol[] {
+  return Object.getOwnPropertySymbols(value).filter((key) =>
+    Object.prototype.propertyIsEnumerable.call(value, key),
+  );
+}
+
+function enumerableKeys(value: object): (string | symbol)[] {
+  return [...Object.keys(value), ...enumerableSymbols(value)];
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null) return false;
   const proto = Object.getPrototypeOf(value);
@@ -101,12 +112,12 @@ export function deepClone<T>(value: T, options: DeepCloneOptions = {}): T {
    * save refuses them, which a copy must not hide.
    */
   function copyKeys(obj: object, copy: object): object {
-    for (const key of Object.keys(obj)) {
-      defineData(copy, key, clone((obj as Record<string, unknown>)[key]));
-    }
-    for (const sym of Object.getOwnPropertySymbols(obj)) {
-      if (!Object.prototype.propertyIsEnumerable.call(obj, sym)) continue;
-      defineData(copy, sym, clone((obj as Record<symbol, unknown>)[sym]));
+    for (const key of enumerableKeys(obj)) {
+      defineData(
+        copy,
+        key,
+        clone((obj as Record<string | symbol, unknown>)[key]),
+      );
     }
     return copy;
   }
@@ -341,10 +352,10 @@ export function shareEqual<T>(prev: unknown, curr: T): T {
     if (placed !== undefined) return placed;
     if (!isObjectValue(p)) return fresh(c);
     if (reuse(p, c)) return p;
-    const pr = p as Record<string, unknown>;
-    const cr = c as Record<string, unknown>;
+    const pr = p as Record<string | symbol, unknown>;
+    const cr = c as Record<string | symbol, unknown>;
     /** What the result holds at `key` of `c`. */
-    const shareKey = (key: string) =>
+    const shareKey = (key: string | symbol) =>
       share(hasOwn(pr, key) ? pr[key] : undefined, cr[key]);
     /** `empty`, made the result for the collection `c` (see builtinLike). */
     const collection = <C extends object>(empty: C): C =>
@@ -364,7 +375,7 @@ export function shareEqual<T>(prev: unknown, curr: T): T {
     if (mergesWith(p, c, false)) {
       const out = Object.create(Object.getPrototypeOf(c) as object | null);
       done.set(c, out);
-      for (const key of Object.keys(cr)) defineData(out, key, shareKey(key));
+      for (const key of enumerableKeys(cr)) defineData(out, key, shareKey(key));
       return out;
     }
     return fresh(c);
@@ -445,10 +456,10 @@ function equalKeys(
   a: object,
   b: object,
   assumed: Pairs,
-  keysOf: (o: object) => string[] = Object.keys,
+  keysOf: (o: object) => (string | symbol)[] = enumerableKeys,
 ): boolean {
-  const ao = a as Record<string, unknown>;
-  const bo = b as Record<string, unknown>;
+  const ao = a as Record<string | symbol, unknown>;
+  const bo = b as Record<string | symbol, unknown>;
   const keys = keysOf(ao);
   if (keys.length !== keysOf(bo).length) return false;
   for (const key of keys) {
@@ -605,7 +616,12 @@ export function keyChanges(
   const changes: KeyChange[] = [];
   const compare = (key: string, b: unknown, a: unknown): void => {
     if (Object.is(b, a)) return;
-    if (mergesWith(b, a, arrays)) {
+    // Paths hold string keys only. A changed symbol field therefore writes
+    // its containing value, including additions and removal of the last key.
+    if (
+      mergesWith(b, a, arrays) &&
+      equalKeys(b, a as object, loosePairs(), enumerableSymbols)
+    ) {
       changes.push({
         key,
         kind: 'nested',

@@ -727,6 +727,22 @@ describe('sigils only where an identifier starts (property tests)', () => {
 });
 
 describe('object literal keys and class members (property tests)', () => {
+  it.each(['010', '01', '1x', '1e3', '1_0'])(
+    'preserves the exact shorthand key for digit-leading name %s (#809)',
+    (name) => {
+      for (const sigil of ['$', '_', '@']) {
+        const ns: Record<string, unknown> = { [name]: 42 };
+        expect(evaluate(`({${sigil}${name}})`, ns, ns, ns, ns)).toEqual({
+          [name]: 42,
+        });
+        execute(`({${sigil}${name}} = {"${name}": 17})`, ns, ns, ns, ns);
+        expect(ns[name]).toBe(17);
+        execute(`({${sigil}${name} = 23} = {})`, ns, ns, ns, ns);
+        expect(ns[name]).toBe(23);
+      }
+    },
+  );
+
   it('leaves sigil-like object keys alone', () => {
     expect(evaluate('{ _id: 1, $k: 2 }', {}, {})).toEqual({ _id: 1, $k: 2 });
     expect(evaluate('({ _m() { return 3 } })._m()', {}, {})).toBe(3);

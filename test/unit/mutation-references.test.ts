@@ -34,6 +34,85 @@ function init(variables: Record<string, unknown>) {
 }
 
 describe('references kept by mutation commits', () => {
+  describe('symbol-keyed mutations (#810)', () => {
+    const score = Symbol.for('score');
+    const extra = Symbol.for('extra');
+    const operations = [
+      ['update', '[Symbol.for("score")] = 2', { [score]: 2 }],
+      ['add', '[Symbol.for("extra")] = 3', { [score]: 0, [extra]: 3 }],
+      ['delete', '', {}],
+    ] as const;
+
+    it.each(operations)(
+      'commits symbol %s in every mutable scope',
+      (_, op, expected) => {
+        for (const sigil of ['%', '_', '@']) {
+          useStoryStore.getState().init(
+            storyData,
+            {},
+            {
+              cache: { label: 'before', [score]: 0 },
+            },
+          );
+          useStoryStore.getState().setTemporary('cache', {
+            label: 'before',
+            [score]: 0,
+          });
+          const locals = { cache: { label: 'before', [score]: 0 } };
+          const code = op
+            ? `${sigil}cache${op}`
+            : `delete ${sigil}cache[Symbol.for("score")]`;
+          executeMutation(code, locals, (key, value) => {
+            Object.assign(locals, { [key]: value });
+          });
+          const after =
+            sigil === '@'
+              ? locals.cache
+              : useStoryStore.getState()[
+                  sigil === '%' ? 'transient' : 'temporary'
+                ].cache;
+          expect(after).toEqual({ label: 'before', ...expected });
+        }
+      },
+    );
+
+    it('keeps symbol fields while committing mixed and nested changes', () => {
+      useStoryStore.getState().init(
+        storyData,
+        {},
+        {
+          cache: { label: 'before', child: { [score]: { n: 0 } } },
+        },
+      );
+      run('%cache.label = "after"; %cache.child[Symbol.for("score")].n = 2');
+      expect(useStoryStore.getState().transient.cache).toEqual({
+        label: 'after',
+        child: { [score]: { n: 2 } },
+      });
+    });
+
+    it('preserves symbol changes across interleaved Story.set commits', () => {
+      useStoryStore.getState().init(
+        storyData,
+        {},
+        {
+          cache: { label: 'before', [score]: 0 },
+        },
+      );
+      installStoryAPI();
+      run(
+        '%cache[Symbol.for("score")] = 2; ' +
+          'Story.set("%cache.label", "after"); ' +
+          '%cache[Symbol.for("extra")] = 3; ' +
+          'delete %cache[Symbol.for("score")]',
+      );
+      expect(useStoryStore.getState().transient.cache).toEqual({
+        label: 'after',
+        [extra]: 3,
+      });
+    });
+  });
+
   it('commits a deep shared graph through pending writes (#568)', () => {
     let graph: Record<string, any> = { n: 1, other: 0 };
     for (let i = 0; i < 16; i++) graph = { left: graph, right: graph };

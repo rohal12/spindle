@@ -57,7 +57,7 @@ export function transform(expr: string, goal: JsGoal = 'expression'): string {
     const error = variableNameError(ref.name, ref.sigil + ref.name);
     if (error) throw new SyntaxError(`spindle: ${error}`);
     result += expr.slice(at, ref.start);
-    if (ref.shorthand) result += `${ref.name}: `;
+    if (ref.shorthand) result += `${JSON.stringify(ref.name)}: `;
     // `typeof%x` needs a space once `%x` turns into an identifier.
     else if (IDENT_END_RE.test(result.slice(-2))) result += ' ';
     result += `${BINDINGS[ref.sigil]}["${ref.name}"]`;
