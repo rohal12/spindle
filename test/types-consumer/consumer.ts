@@ -43,6 +43,9 @@ export const checks: [
   Resolved<Tooling.MacroCall>,
   Resolved<ReturnType<typeof Tooling.indexStrictCodeEnds>>,
   Resolved<ReturnType<typeof Tooling.analyzeCodeEffects>>,
+  Resolved<ReturnType<typeof Tooling.analyzeCodeEffectsBatch>>,
+  Resolved<Tooling.CodeEffectsSource>,
+  Resolved<Tooling.CodeShapeBindings>,
   Resolved<Tooling.CodeMutation['target']>,
   Resolved<Tooling.CodeShapeUncertainty['reason']>,
 ] = [] as never;

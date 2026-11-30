@@ -44,6 +44,40 @@ async function boot(passages: Record<string, string>) {
   await page.evaluate(() => Story.waitForActions());
 }
 
+it('omits parsed widget comments from labels, tooltips and observations (#807)', async () => {
+  await boot({
+    StoryVariables: '$literal = "<" + "!-- literal --" + ">"',
+    StoryInit: [
+      '{widget "caption"}Hello <!-- secret answer --> world{/widget}',
+      '{widget "inner"}{@children}{/widget}',
+      '{widget "outer"}{inner}{@children}{/inner}{/widget}',
+      '{widget "forwarded"}{outer}Forward <!-- hidden --> children{/outer}{/widget}',
+      '{widget "literal"}{$literal}{/widget}',
+    ].join('\n'),
+    Start: [
+      '{caption}',
+      '{button "{caption}"}{/button}',
+      '<span id="tip" title="{caption}">Hover</span>',
+      '{button "{forwarded}"}{/button}',
+      '{button "{literal}"}{/button}',
+    ].join('\n'),
+  });
+  expect(await page.locator('#tip').getAttribute('title')).toBe('Hello  world');
+  expect(await page.locator('.passage button').allTextContents()).toEqual([
+    'Hello  world',
+    'Forward  children',
+    '<!-- literal -->',
+  ]);
+  const observation = await page.evaluate(() => Story.observe());
+  expect(observation.actions.map((action) => action.label)).toEqual([
+    'Hello  world',
+    'Forward  children',
+    '<!-- literal -->',
+  ]);
+  expect(observation.text).not.toMatch(/secret answer|hidden/);
+  expect(observation.errors).toEqual([]);
+});
+
 it('normalizes uppercase and mixed-case HTML and MathML like native parsing (#787)', async () => {
   const source =
     '<FORM><INPUT id="text" value="Text"><BuTtOn id="button" type="button">Go</BuTtOn></FORM>' +

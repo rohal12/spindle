@@ -4,7 +4,24 @@ import {
   interpolate,
   interpolateExpression,
   interpolateText,
+  mapTextNodes,
+  renderText,
 } from '../../src/interpolation';
+import { parseMarkup } from '../../src/markup/parse';
+
+it('keeps parsed comments invisible when text nodes are transformed (#807)', () => {
+  const nodes = mapTextNodes(
+    parseMarkup('Before <!-- secret --> after'),
+    (value) => value.toUpperCase(),
+  );
+  const result = renderText(nodes, {
+    variables: {},
+    temporary: {},
+    locals: {},
+    transient: {},
+  });
+  expect(result).toEqual({ text: 'BEFORE  AFTER', errors: [] });
+});
 
 describe('hasInterpolation', () => {
   it('returns false for plain text', () => {

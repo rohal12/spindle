@@ -1330,6 +1330,29 @@ export declare function analyzeCodeEffects(
   goal?: JsGoal,
 ): CodeEffects;
 
+/** One code piece; results retain this order and offsets into its code. */
+export interface CodeEffectsSource {
+  code: string;
+  goal: JsGoal;
+}
+
+/** Complete static declarations for each supplied namespace. Missing maps
+ * are unknown; missing names in a supplied map are initially unset.
+ * Use parseDeclarations' schemas; undefined entries are unknown defaults.
+ */
+export type CodeShapeBindings = Partial<
+  Record<Sigil, ReadonlyMap<string, FieldSchema | undefined>>
+>;
+
+/** Whole-story effects with narrowly proven harmless uncertainties removed.
+ * Supply all executable code and complete static declaration maps. Unknown
+ * effects still invalidate shape conclusions globally. No code is executed.
+ */
+export declare function analyzeCodeEffectsBatch(
+  sources: readonly CodeEffectsSource[],
+  bindings: CodeShapeBindings,
+): CodeEffects[];
+
 /** Parse executable code using the runtime grammar. Throws for malformed code
  * (including sigil declarations); lexJs remains available for tolerant scanning.
  * Member assignments read their root binding; only direct targets write it.

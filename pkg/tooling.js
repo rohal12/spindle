@@ -24,6 +24,7 @@ export {
   formatDiagnostic,
   parseCode,
   analyzeCodeEffects,
+  analyzeCodeEffectsBatch,
   macroArgumentSpans,
   parseBoundVariable,
   effectiveWidgetDefinitions,

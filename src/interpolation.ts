@@ -113,7 +113,7 @@ export function mapTextNodes(
   return nodes.map((node): ASTNode => {
     switch (node.type) {
       case 'text':
-        return { type: 'text', value: fn(node.value) } satisfies TextNode;
+        return { ...node, value: fn(node.value) } satisfies TextNode;
       case 'html':
         return { ...node, children: mapTextNodes(node.children, fn) };
       case 'macro': {
@@ -191,7 +191,7 @@ class TextEvaluator {
   private node(node: ASTNode, scope: TextScope, depth: number): string {
     switch (node.type) {
       case 'text':
-        return node.value;
+        return node.comment ? '' : node.value;
       case 'variable':
         if (node.scope === 'local' && node.name === 'children') {
           // As {@children} in a widget body: the invocation's children, in

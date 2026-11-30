@@ -27,6 +27,7 @@
  * code must be valid modern JavaScript (a non-strict script).
  */
 import type { Span } from './markup/tokens';
+import type { FieldSchema } from './story-variables';
 import {
   Parser,
   tokTypes as tt,
@@ -576,6 +577,12 @@ export interface CodeEffects {
   uncertain: CodeShapeUncertainty[];
 }
 
+function orderedEffects(effects: CodeEffects): CodeEffects {
+  effects.mutations.sort((a, b) => a.start - b.start);
+  effects.uncertain.sort((a, b) => a.start - b.start);
+  return effects;
+}
+
 /**
  * Conservative shape effects, using the same grammar and target roles as
  * parseCode. Includes nested functions and unreachable branches; does not
@@ -587,9 +594,103 @@ export function analyzeCodeEffects(
 ): CodeEffects {
   const effects: CodeEffects = { mutations: [], uncertain: [] };
   parseWithAst(src, goal, effects);
-  effects.mutations.sort((a, b) => a.start - b.start);
-  effects.uncertain.sort((a, b) => a.start - b.start);
-  return effects;
+  return orderedEffects(effects);
+}
+
+/** One code piece; results retain this order and offsets into its code. */
+export interface CodeEffectsSource {
+  code: string;
+  goal: JsGoal;
+}
+
+/** Complete static declarations for each supplied namespace. Missing maps
+ * are unknown; missing names in a supplied map are initially unset.
+ * Use parseDeclarations' schemas; undefined entries are unknown defaults.
+ */
+export type CodeShapeBindings = Partial<
+  Record<Sigil, ReadonlyMap<string, FieldSchema | undefined>>
+>;
+
+/** Whole-story effects with narrowly proven harmless uncertainties removed.
+ * Supply all executable code and complete static declaration maps. Unknown
+ * effects still invalidate shape conclusions globally. No code is executed.
+ */
+export function analyzeCodeEffectsBatch(
+  sources: readonly CodeEffectsSource[],
+  bindings: CodeShapeBindings,
+): CodeEffects[] {
+  const parsed = sources.map(({ code, goal }) => {
+    const effects: CodeEffects = { mutations: [], uncertain: [] };
+    return { ...parseWithAst(code, goal, effects), effects };
+  });
+  const changed = new Set<string>();
+  for (const { effects } of parsed) {
+    for (const { target } of effects.mutations) {
+      if (target) changed.add(target.sigil + target.name);
+    }
+  }
+  return parsed.map(({ ast }, i) => {
+    const src = sources[i]!.code;
+    const stableBinding = (node: AnyNode) => {
+      if (node.type !== 'Identifier') return null;
+      const ref = sigilOf(node, src);
+      if (!ref || changed.has(ref[0] + ref[1])) return null;
+      const declarations = bindings[ref[0]];
+      if (!declarations) return null;
+      return {
+        type: declarations.has(ref[1])
+          ? declarations.get(ref[1])?.type
+          : 'unset',
+      };
+    };
+    const primitive = (node: AnyNode): boolean => {
+      if (node.type === 'Literal')
+        return (
+          node.value === null ||
+          ['string', 'number', 'boolean', 'bigint'].includes(typeof node.value)
+        );
+      const binding = stableBinding(node);
+      return (
+        !!binding &&
+        ['string', 'number', 'boolean', 'null', 'unset'].includes(
+          binding.type ?? '',
+        )
+      );
+    };
+    const harmlessCall = (node: AnyNode): boolean => {
+      if (node.type !== 'CallExpression') return false;
+      const callee = node.callee as AnyNode;
+      if (callee.type !== 'MemberExpression') return false;
+      const { root, path } = mutationTarget(callee, src);
+      return (
+        !!root &&
+        path.length === 1 &&
+        ['includes', 'indexOf', 'lastIndexOf'].includes(path[0] ?? '') &&
+        stableBinding(callee.object as AnyNode)?.type === 'array' &&
+        (node.arguments as AnyNode[]).every(primitive)
+      );
+    };
+    const effects: CodeEffects = { mutations: [], uncertain: [] };
+    // A safe call's callee is consumed, even when its result is assigned.
+    const consumed = new Set<AnyNode>();
+    walk(
+      ast,
+      src,
+      { refs: [], strings: [] },
+      false,
+      false,
+      'read',
+      effects,
+      (node, reason) => {
+        if (reason === 'call' && harmlessCall(node)) {
+          consumed.add(node.callee as AnyNode);
+          return true;
+        }
+        return reason === 'escape' && (primitive(node) || consumed.has(node));
+      },
+    );
+    return orderedEffects(effects);
+  });
 }
 
 /**
@@ -794,6 +895,10 @@ function walk(
   shorthand: boolean,
   access: 'read' | 'write' | 'readwrite' = 'read',
   effects?: CodeEffects,
+  ignoreUncertainty?: (
+    node: AnyNode,
+    reason: CodeShapeUncertainty['reason'],
+  ) => boolean,
 ): void {
   type Visit = [unknown, boolean, boolean, typeof access, boolean, boolean];
   const pending: Visit[] = [[root, binding, shorthand, access, false, false]];
@@ -830,8 +935,10 @@ function walk(
     ) => {
       children.push([child, bind, short, role, member, escape]);
     };
-    const uncertain = (reason: CodeShapeUncertainty['reason']) =>
-      effects?.uncertain.push({ start: node.start, end: node.end, reason });
+    const uncertain = (reason: CodeShapeUncertainty['reason']) => {
+      if (!ignoreUncertainty?.(node, reason))
+        effects?.uncertain.push({ start: node.start, end: node.end, reason });
+    };
     if (effects) {
       if (
         [
