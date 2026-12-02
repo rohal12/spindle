@@ -34,6 +34,195 @@ function init(variables: Record<string, unknown>) {
 }
 
 describe('references kept by mutation commits', () => {
+  describe('symbol-keyed mutations (#810)', () => {
+    const score = Symbol.for('score');
+    const extra = Symbol.for('extra');
+    const operations = [
+      ['update', '[Symbol.for("score")] = 2', { [score]: 2 }],
+      ['add', '[Symbol.for("extra")] = 3', { [score]: 0, [extra]: 3 }],
+      ['delete', '', {}],
+    ] as const;
+
+    it.each(operations)(
+      'commits symbol %s in every mutable scope',
+      (_, op, expected) => {
+        for (const sigil of ['%', '_', '@']) {
+          useStoryStore.getState().init(
+            storyData,
+            {},
+            {
+              cache: { label: 'before', [score]: 0 },
+            },
+          );
+          useStoryStore.getState().setTemporary('cache', {
+            label: 'before',
+            [score]: 0,
+          });
+          const locals = { cache: { label: 'before', [score]: 0 } };
+          const code = op
+            ? `${sigil}cache${op}`
+            : `delete ${sigil}cache[Symbol.for("score")]`;
+          executeMutation(code, locals, (key, value) => {
+            Object.assign(locals, { [key]: value });
+          });
+          const after =
+            sigil === '@'
+              ? locals.cache
+              : useStoryStore.getState()[
+                  sigil === '%' ? 'transient' : 'temporary'
+                ].cache;
+          expect(after).toEqual({ label: 'before', ...expected });
+        }
+      },
+    );
+
+    it('keeps symbol fields while committing mixed and nested changes', () => {
+      useStoryStore.getState().init(
+        storyData,
+        {},
+        {
+          cache: { label: 'before', child: { [score]: { n: 0 } } },
+        },
+      );
+      run('%cache.label = "after"; %cache.child[Symbol.for("score")].n = 2');
+      expect(useStoryStore.getState().transient.cache).toEqual({
+        label: 'after',
+        child: { [score]: { n: 2 } },
+      });
+    });
+
+    it('preserves symbol changes across interleaved Story.set commits', () => {
+      useStoryStore.getState().init(
+        storyData,
+        {},
+        {
+          cache: { label: 'before', [score]: 0 },
+        },
+      );
+      installStoryAPI();
+      run(
+        '%cache[Symbol.for("score")] = 2; ' +
+          'Story.set("%cache.label", "after"); ' +
+          '%cache[Symbol.for("extra")] = 3; ' +
+          'delete %cache[Symbol.for("score")]',
+      );
+      expect(useStoryStore.getState().transient.cache).toEqual({
+        label: 'after',
+        [extra]: 3,
+      });
+    });
+
+    it.each(['%', '_', '@'])(
+      'commits equal-content symbol reference assignments in %s scope',
+      (sigil) => {
+        const initial = () => ({
+          other: { n: 0 },
+          cache: { [score]: { n: 0 } },
+        });
+        useStoryStore.getState().init(storyData, {}, initial());
+        for (const [key, value] of Object.entries(initial()))
+          useStoryStore.getState().setTemporary(key, value);
+        const locals = initial();
+        executeMutation(
+          `${sigil}cache[Symbol.for("score")] = ${sigil}other`,
+          locals,
+          (key, value) => Object.assign(locals, { [key]: value }),
+        );
+        const after =
+          sigil === '@'
+            ? locals
+            : useStoryStore.getState()[
+                sigil === '%' ? 'transient' : 'temporary'
+              ];
+        expect((after.cache as typeof locals.cache)[score]).toBe(after.other);
+      },
+    );
+
+    it('relinks symbol references when their object changes through a string path', () => {
+      const child = { n: 0 };
+      useStoryStore.getState().init(
+        storyData,
+        {},
+        {
+          cache: { child, [score]: child },
+          other: { [extra]: child },
+        },
+      );
+      run('%cache.child.n = 2');
+      const { cache, other } = useStoryStore.getState().transient as {
+        cache: { child: { n: number }; [score]: { n: number } };
+        other: { [extra]: { n: number } };
+      };
+      expect(cache.child.n).toBe(2);
+      expect(cache[score]).toBe(cache.child);
+      expect(other[extra]).toBe(cache.child);
+    });
+
+    it('commits reference changes between fields held only by symbols', () => {
+      useStoryStore.getState().init(
+        storyData,
+        {},
+        {
+          cache: { [score]: { n: 0 }, [extra]: { n: 0 } },
+        },
+      );
+      run('%cache[Symbol.for("extra")] = %cache[Symbol.for("score")]');
+      const cache = useStoryStore.getState().transient.cache as Record<
+        symbol,
+        unknown
+      >;
+      expect(cache[extra]).toBe(cache[score]);
+    });
+
+    it('retains symbol fields when an alias commit also writes a child path', () => {
+      const first = { n: 0 };
+      useStoryStore.getState().init(
+        storyData,
+        {},
+        {
+          a: first,
+          cache: { child: { n: 1 }, [score]: first },
+        },
+      );
+      run('%cache.child = %cache[Symbol.for("score")]');
+      const { a, cache } = useStoryStore.getState().transient as {
+        a: { n: number };
+        cache: Record<string | symbol, unknown>;
+      };
+      expect(Object.getOwnPropertySymbols(cache)).toEqual([score]);
+      expect(cache.child).toBe(a);
+      expect(cache[score]).toBe(a);
+    });
+
+    it('commits equal-content reference swaps when symbol keys are reordered', () => {
+      const a = { n: 0 };
+      const b = { n: 0 };
+      useStoryStore.getState().init(
+        storyData,
+        {},
+        {
+          a,
+          b,
+          cache: { [score]: a, [extra]: b },
+        },
+      );
+      run(
+        'delete %cache[Symbol.for("score")]; ' +
+          'delete %cache[Symbol.for("extra")]; ' +
+          '%cache[Symbol.for("extra")] = %a; ' +
+          '%cache[Symbol.for("score")] = %b',
+      );
+      const after = useStoryStore.getState().transient as {
+        a: { n: number };
+        b: { n: number };
+        cache: Record<symbol, unknown>;
+      };
+      expect(after.cache[score]).toBe(after.b);
+      expect(after.cache[extra]).toBe(after.a);
+      expect(Object.getOwnPropertySymbols(after.cache)).toEqual([extra, score]);
+    });
+  });
+
   it('commits a deep shared graph through pending writes (#568)', () => {
     let graph: Record<string, any> = { n: 1, other: 0 };
     for (let i = 0; i < 16; i++) graph = { left: graph, right: graph };

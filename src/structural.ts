@@ -32,6 +32,17 @@ export { isAtomic };
 
 // --- Value kinds ---
 
+/** Symbol fields preserved by copying, alongside Object.keys' string fields. */
+function enumerableSymbols(value: object): symbol[] {
+  return Object.getOwnPropertySymbols(value).filter((key) =>
+    Object.prototype.propertyIsEnumerable.call(value, key),
+  );
+}
+
+function enumerableKeys(value: object): (string | symbol)[] {
+  return [...Object.keys(value), ...enumerableSymbols(value)];
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null) return false;
   const proto = Object.getPrototypeOf(value);
@@ -101,12 +112,12 @@ export function deepClone<T>(value: T, options: DeepCloneOptions = {}): T {
    * save refuses them, which a copy must not hide.
    */
   function copyKeys(obj: object, copy: object): object {
-    for (const key of Object.keys(obj)) {
-      defineData(copy, key, clone((obj as Record<string, unknown>)[key]));
-    }
-    for (const sym of Object.getOwnPropertySymbols(obj)) {
-      if (!Object.prototype.propertyIsEnumerable.call(obj, sym)) continue;
-      defineData(copy, sym, clone((obj as Record<symbol, unknown>)[sym]));
+    for (const key of enumerableKeys(obj)) {
+      defineData(
+        copy,
+        key,
+        clone((obj as Record<string | symbol, unknown>)[key]),
+      );
     }
     return copy;
   }
@@ -341,10 +352,10 @@ export function shareEqual<T>(prev: unknown, curr: T): T {
     if (placed !== undefined) return placed;
     if (!isObjectValue(p)) return fresh(c);
     if (reuse(p, c)) return p;
-    const pr = p as Record<string, unknown>;
-    const cr = c as Record<string, unknown>;
+    const pr = p as Record<string | symbol, unknown>;
+    const cr = c as Record<string | symbol, unknown>;
     /** What the result holds at `key` of `c`. */
-    const shareKey = (key: string) =>
+    const shareKey = (key: string | symbol) =>
       share(hasOwn(pr, key) ? pr[key] : undefined, cr[key]);
     /** `empty`, made the result for the collection `c` (see builtinLike). */
     const collection = <C extends object>(empty: C): C =>
@@ -364,7 +375,7 @@ export function shareEqual<T>(prev: unknown, curr: T): T {
     if (mergesWith(p, c, false)) {
       const out = Object.create(Object.getPrototypeOf(c) as object | null);
       done.set(c, out);
-      for (const key of Object.keys(cr)) defineData(out, key, shareKey(key));
+      for (const key of enumerableKeys(cr)) defineData(out, key, shareKey(key));
       return out;
     }
     return fresh(c);
@@ -445,14 +456,15 @@ function equalKeys(
   a: object,
   b: object,
   assumed: Pairs,
-  keysOf: (o: object) => string[] = Object.keys,
+  keysOf: (o: object) => (string | symbol)[] = enumerableKeys,
 ): boolean {
-  const ao = a as Record<string, unknown>;
-  const bo = b as Record<string, unknown>;
+  const ao = a as Record<string | symbol, unknown>;
+  const bo = b as Record<string | symbol, unknown>;
   const keys = keysOf(ao);
-  if (keys.length !== keysOf(bo).length) return false;
+  const otherKeys = new Set(keysOf(bo));
+  if (keys.length !== otherKeys.size) return false;
   for (const key of keys) {
-    if (!hasOwn(bo, key) || !equal(ao[key], bo[key], assumed)) return false;
+    if (!otherKeys.has(key) || !equal(ao[key], bo[key], assumed)) return false;
   }
   return true;
 }
@@ -605,7 +617,12 @@ export function keyChanges(
   const changes: KeyChange[] = [];
   const compare = (key: string, b: unknown, a: unknown): void => {
     if (Object.is(b, a)) return;
-    if (mergesWith(b, a, arrays)) {
+    // Paths hold string keys only. A changed symbol field therefore writes
+    // its containing value, including additions and removal of the last key.
+    if (
+      mergesWith(b, a, arrays) &&
+      equalKeys(b, a as object, loosePairs(), enumerableSymbols)
+    ) {
       changes.push({
         key,
         kind: 'nested',
@@ -826,10 +843,11 @@ export function underChange(
 /**
  * The segment standing for the entry `index` of a Map or Set in a path, or
  * for the `message`, `cause` or `errors` of an Error ('m', 'c', 'e'), or for
- * the buffer a typed array or DataView views ('b').
+ * the buffer a typed array or DataView views ('b'), or an enumerable symbol
+ * property in its own-key order ('p').
  */
 interface EntrySegment {
-  kind: 'k' | 'v' | 's' | 'm' | 'c' | 'e' | 'b';
+  kind: 'k' | 'v' | 's' | 'm' | 'c' | 'e' | 'b' | 'p';
   index: number;
 }
 
@@ -849,10 +867,14 @@ export const isEntryKey = (
 /**
  * What a Map, Set, Error or view holds in place of properties (keys and
  * values, members, `message`, `cause` and `errors`, the buffer), each with
- * the segment standing for it in a path (see entryKey); undefined for any
- * other value.
+ * the segment standing for it in a path (see entryKey). Symbol fields
+ * copied by deepClone are included too; undefined for a value with neither.
  */
 function entryChildren(value: object): [EntrySegment, unknown][] | undefined {
+  const symbols =
+    isMergeable(value) || value instanceof Error
+      ? enumerableSymbols(value)
+      : [];
   const children: [EntrySegment, unknown][] = [];
   if (value instanceof Map) {
     let index = 0;
@@ -877,15 +899,22 @@ function entryChildren(value: object): [EntrySegment, unknown][] | undefined {
   } else if (ArrayBuffer.isView(value)) {
     // Views of one buffer share it, which an alias of the buffer changes
     children.push([entryKey('b', 0), value.buffer]);
-  } else {
+  } else if (symbols.length === 0) {
     return undefined;
   }
+  symbols.forEach((key, index) => {
+    children.push([
+      entryKey('p', index),
+      (value as Record<symbol, unknown>)[key],
+    ]);
+  });
   return children;
 }
 
 /**
  * The value at `path` below `root`, where a path may go through the entries
- * of Maps, Sets and Errors (see objectPaths) as well as properties.
+ * of Maps, Sets and Errors (see objectPaths) as well as string and symbol
+ * properties.
  */
 export function getByEntryPath(
   root: object,
@@ -904,8 +933,8 @@ export function getByEntryPath(
 }
 
 /**
- * Write `value` at the path of an object a Map holds as a value (see
- * objectPaths); other entries are not replaced, as a key or member cannot
+ * Write `value` at a property or Map-value path through graph entries
+ * (see objectPaths). Keys and members are not replaced, as they cannot
  * change without the entry moving. Returns whether it wrote.
  */
 function setEntryValue(
@@ -915,8 +944,18 @@ function setEntryValue(
 ): boolean {
   const holder = getByEntryPath(root, path.slice(0, -1));
   const segment = path[path.length - 1]!;
-  if (!(holder instanceof Map) || !isEntryKey(segment) || segment.kind !== 'v')
-    return false;
+  if (!isObjectValue(holder)) return false;
+  if (!isEntryKey(segment)) {
+    setByPath(holder as Record<string, unknown>, [segment], value);
+    return true;
+  }
+  if (segment.kind === 'p') {
+    const key = enumerableSymbols(holder)[segment.index];
+    if (key === undefined) return false;
+    (holder as Record<symbol, unknown>)[key] = value;
+    return true;
+  }
+  if (!(holder instanceof Map) || segment.kind !== 'v') return false;
   const entry = [...mapEntries(holder)][segment.index];
   if (!entry) return false;
   mapSet(holder, entry[0], value);
@@ -962,7 +1001,8 @@ function sameBuiltin(x: object, y: object): boolean {
  * are placed too, after everything else: one met nowhere else is at the path
  * of its Map or Set and the entry's segment (see entryKey), which is no path
  * a value can be read at (see getByEntryPath), so only to tell where an
- * object is from; so are the `message`, `cause` and `errors` of an Error.
+ * object is from; so are the `message`, `cause` and `errors` of an Error,
+ * and enumerable symbol fields. String paths are preferred where available.
  */
 function objectPaths(
   root: object,
@@ -982,8 +1022,8 @@ function objectPaths(
       walk(value as Record<string, unknown>, at);
     } else {
       walk(value as Record<string, unknown>, at, builtinFields(value));
-      if (entries && entryChildren(value)) collections.push([value, at]);
     }
+    if (entries && entryChildren(value)) collections.push([value, at]);
   }
   function walk(
     node: Record<string, unknown>,
@@ -1050,10 +1090,10 @@ export function sharedPaths(root: object): ObjectPath[][] {
 /**
  * Whether `y`, which takes the place of `x` at `at` (the first appearance of
  * both), holds an object elsewhere than `x` did, below an entry of a Map, Set
- * or Error (see aliasChanges): `$map.set("k", $a)` over an equal object, or
- * `$map.get("k").child = $a`. Entries are compared by position, and only
- * where both hold as many; other differences are changes of content. Below
- * an entry, objects that merge are compared key by key.
+ * or Error, or a symbol field (see aliasChanges): `$map.set("k", $a)` over
+ * an equal object, or `$map.get("k").child = $a`. Entries are compared by
+ * position, and only where both hold as many; other differences are changes
+ * of content. Below an entry, objects that merge are compared key by key.
  */
 function aliasMoved(
   x: object,
@@ -1062,6 +1102,18 @@ function aliasMoved(
   earlier: ReadonlyMap<object, ObjectPath>,
   later: ReadonlyMap<object, ObjectPath>,
 ): boolean {
+  // Symbol graph segments are positional. If their key order changes,
+  // replace the container before comparing or adopting objects by position.
+  if (isMergeable(x) || x instanceof Error) {
+    const before = enumerableSymbols(x);
+    const after = enumerableSymbols(y);
+    if (
+      before.length !== after.length ||
+      before.some((key, index) => key !== after[index])
+    ) {
+      return true;
+    }
+  }
   const pairs: [ObjectPathSegment, unknown, unknown][] = [];
   const xs = entryChildren(x);
   const ys = entryChildren(y);
