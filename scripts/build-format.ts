@@ -214,6 +214,11 @@ await build({
 
 console.log('Built dist/pkg/headless.js (headless)');
 
+copyFileSync(
+  resolve(projectRoot, 'src/headless-module-hooks.js'),
+  resolve(pkgDir, 'headless-module-hooks.js'),
+);
+
 // Bundle the play entry point (`@rohal12/spindle/play`) and its worker. Both
 // are emitted flat in dist/pkg/: they find the worker, headless.js, the format
 // and package.json by URLs relative to themselves. happy-dom and twee-ts are

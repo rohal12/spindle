@@ -38,6 +38,39 @@ async function boot(passages: Record<string, string>) {
   return page;
 }
 
+it('refreshes loop locals after symbol-keyed transient fields change (#814)', async () => {
+  const page = await boot({
+    StoryVariables: '',
+    StoryTransients: '%items = [{ [Symbol.for("score")]: 1 }]',
+    Start: `{for @item of %items}
+{set @copied = String(@item[Symbol.for("score")])}
+<span id="row">{@copied} / {print String(@item[Symbol.for("score")])}</span>
+{/for}
+{button "Update"}{set %items[0][Symbol.for("score")] = 2}{/button}
+{button "Delete"}{set delete %items[0][Symbol.for("score")]}{/button}
+{button "Add"}{set %items[0][Symbol.for("score")] = 3}{/button}`,
+  });
+  try {
+    await page.waitForSelector('#row');
+    expect(await page.locator('#row').textContent()).toBe('1 / 1');
+    for (const [label, expected] of [
+      ['Update', '2 / 2'],
+      ['Delete', 'undefined / undefined'],
+      ['Add', '3 / 3'],
+    ]) {
+      await page.getByRole('button', { name: label, exact: true }).click();
+      await page.waitForFunction(
+        (expected) => document.querySelector('#row')?.textContent === expected,
+        expected,
+      );
+      expect(await page.locator('#row').textContent()).toBe(expected);
+    }
+    expect(await page.locator('.error').count()).toBe(0);
+  } finally {
+    await page.close();
+  }
+});
+
 it('constructs and destructures digit-leading shorthand keys in passage code (#809)', async () => {
   const page = await boot({
     StoryVariables: '$010 = 42\n$1x = 17\n$result = {}',

@@ -47,6 +47,7 @@
     "dist/pkg/format.js",
     "dist/pkg/tooling.js",
     "dist/pkg/headless.js",
+    "dist/pkg/headless-module-hooks.js",
     "dist/pkg/play.js",
     "dist/pkg/play-worker.js",
     "dist/pkg/story-variables.js",

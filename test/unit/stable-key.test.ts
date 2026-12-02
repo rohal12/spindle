@@ -31,6 +31,36 @@ describe('stableKey', () => {
     );
   });
 
+  it('includes enumerable symbol fields and their identities (#814)', () => {
+    const score = Symbol('score');
+    const other = Symbol('score');
+    expect(stableKey({ [score]: 1 })).not.toBe(stableKey({ [score]: 2 }));
+    expect(stableKey({ [score]: undefined })).not.toBe(stableKey({}));
+    expect(stableKey({ [score]: 1 })).not.toBe(stableKey({ [other]: 1 }));
+    expect(stableKey({ [score]: 1 })).toBe(stableKey({ [score]: 1 }));
+    expect(stableKey({ [score]: 1 })).not.toBe(stableKey({ score: 1 }));
+    const hidden = Object.defineProperty({}, score, { value: 1 });
+    expect(stableKey(hidden)).toBe(stableKey({}));
+  });
+
+  it('tracks nested symbol fields, cycles and shared references (#814)', () => {
+    const key = Symbol();
+    const shared = { n: 1 };
+    expect(stableKey({ a: shared, [key]: shared })).not.toBe(
+      stableKey({ a: { n: 1 }, [key]: { n: 1 } }),
+    );
+    expect(stableKey({ nested: { [key]: 1 } })).not.toBe(
+      stableKey({ nested: { [key]: 2 } }),
+    );
+    const cycle: Record<symbol, unknown> = {};
+    cycle[key] = cycle;
+    const copy: Record<symbol, unknown> = {};
+    copy[key] = copy;
+    expect(stableKey(cycle)).toBe(stableKey(copy));
+    expect(stableKey(cycle)).not.toBe('<unkeyable>');
+    expect(stableKey(cycle)).not.toBe(stableKey({ [key]: {} }));
+  });
+
   // ── Map / Set ─────────────────────────────────────────────────────
 
   it('distinguishes Maps with different contents', () => {

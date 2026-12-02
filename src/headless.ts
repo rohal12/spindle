@@ -8,6 +8,8 @@
  * same boot sequence directly.
  */
 import { runInThisContext } from 'node:vm';
+import { register } from 'node:module';
+import { randomUUID } from 'node:crypto';
 import { boot } from './index';
 import { readOnlyValue } from './execute-mutation';
 import { deepClone } from './structural';
@@ -34,6 +36,12 @@ export interface BootStoryOptions {
 
 let booted = false;
 
+/** Resolve explicitly: some DOM shims ignore <base> in script.src. */
+function headScriptUrl(script: HTMLScriptElement): string | undefined {
+  const src = script.getAttribute('src');
+  return src === null ? undefined : new URL(src, document.baseURI).href;
+}
+
 /** Install head content inertly, then run author scripts in the boot realm. */
 async function initializeHead(parsed: Document): Promise<void> {
   // Older compiled formats have no marker. Recognize their Vite entry by
@@ -57,6 +65,25 @@ async function initializeHead(parsed: Document): Promise<void> {
   const installed = [...head.querySelectorAll('script')];
   document.head.replaceChildren(...head.childNodes);
 
+  const moduleUrls = new Map<HTMLScriptElement, string>();
+  const inline: [string, { source: string; base: string; url: string }][] = [];
+  for (const [i, script] of installed.entries()) {
+    if (types[i]?.trim().toLowerCase() !== 'module') continue;
+    let url = headScriptUrl(script);
+    if (url === undefined) {
+      const source = script.textContent ?? '';
+      url = `data:text/javascript;charset=utf-8,${encodeURIComponent(source)}#spindle-head-${randomUUID()}-${i}`;
+      inline.push([url, { source, base: document.baseURI, url: document.URL }]);
+    }
+    moduleUrls.set(script, url);
+  }
+  if (moduleUrls.size) {
+    // Keep the hook as a separate Node module; Vite must not turn this path
+    // into a browser asset URL. The package build copies it beside this entry.
+    const hooksFile = './headless-module-hooks.js';
+    register(new URL(hooksFile, import.meta.url), { data: { inline } });
+  }
+
   const deferred: (() => Promise<void>)[] = [];
   for (const [i, script] of installed.entries()) {
     const type = types[i] ?? '';
@@ -75,17 +102,15 @@ async function initializeHead(parsed: Document): Promise<void> {
       continue;
     const run = async () => {
       if (module) {
-        const url = script.hasAttribute('src')
-          ? script.src
-          : `data:text/javascript;charset=utf-8,${encodeURIComponent(script.textContent ?? '')}#spindle-head-${i}`;
-        await import(/* @vite-ignore */ url);
+        await import(/* @vite-ignore */ moduleUrls.get(script)!);
       } else {
         let source = script.textContent ?? '';
-        if (script.hasAttribute('src')) {
-          const response = await fetch(script.src);
+        const sourceUrl = headScriptUrl(script);
+        if (sourceUrl !== undefined) {
+          const response = await fetch(sourceUrl);
           if (!response.ok)
             throw new Error(
-              `spindle: Could not load head script ${script.src}: ${response.status}`,
+              `spindle: Could not load head script ${sourceUrl}: ${response.status}`,
             );
           source = await response.text();
         }
@@ -101,7 +126,7 @@ async function initializeHead(parsed: Document): Promise<void> {
         });
         try {
           runInThisContext(source, {
-            filename: script.src || 'spindle-head-script',
+            filename: sourceUrl ?? 'spindle-head-script',
           });
         } finally {
           if (current)

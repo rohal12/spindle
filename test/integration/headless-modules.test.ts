@@ -1,0 +1,186 @@
+// @vitest-environment node
+import { afterAll, beforeAll, expect, it } from 'vitest';
+import { createServer } from 'node:http';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import type * as Play from '../../types/play';
+import { storyHtml } from '../headless/story-html';
+
+const playUrl = pathToFileURL(resolve('dist/pkg/play.js')).href;
+const { openPlaySession } = (await import(playUrl)) as typeof Play;
+let base: string;
+const requests: string[] = [];
+const sources: Record<string, string> = {
+  '/assets/main.js': `import { value } from './value.js';
+    globalThis.headValue = value;
+    globalThis.moduleUrl = import.meta.url;`,
+  '/assets/value.js': `globalThis.valueRuns = (globalThis.valueRuns || 0) + 1;
+    export const value = 73;`,
+  '/assets/dynamic.js': `export const value = 9;`,
+  '/assets/cycle-a.js': `import { b } from './cycle-b.js';
+    export const a = 1; export function sum() { return a + b; }`,
+  '/assets/cycle-b.js': `import { a } from './cycle-a.js';
+    export const b = 2; export function read() { return a; }`,
+  '/assets/throws.js': `throw new Error('author module failed');`,
+  '/assets/classic.js': `globalThis.headValue = 10;`,
+};
+const server = createServer((req, res) => {
+  const url = req.url!;
+  requests.push(url);
+  if (url === '/redirect.js') {
+    res.writeHead(302, { location: '/assets/main.js' }).end();
+    return;
+  }
+  const source = sources[url];
+  res.writeHead(source === undefined ? 404 : 200, {
+    'Content-Type': 'text/javascript',
+  });
+  res.end(source ?? 'Missing module');
+});
+
+beforeAll(async () => {
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('No port');
+  base = `http://127.0.0.1:${address.port}`;
+});
+afterAll(() => new Promise<void>((done) => server.close(() => done())));
+
+function html(head: string): string {
+  return storyHtml({
+    StoryVariables: '$health = globalThis.headValue || 0',
+    Start: 'Health: {$health}',
+  }).replace(
+    '<body>',
+    `<head><base href="${base}/assets/">${head}</head><body>`,
+  );
+}
+
+it.each(['main.js', '../redirect.js'])(
+  'boots an HTTP module and its relative dependency: %s (#815)',
+  async (src) => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: html(`<script type="module" src="${src}"></script>`),
+    });
+    try {
+      expect((await session.observe()).text).toBe('Health: 73');
+    } finally {
+      await session.close();
+    }
+  },
+);
+
+it('resolves inline, dynamic and cyclic imports against their original URLs (#815)', async () => {
+  const start = requests.length;
+  const session = await openPlaySession({
+    trusted: true,
+    html: html(`
+      <script type="module" src="main.js"></script>
+      <script type="module">
+        import { value } from './value.js';
+        import { sum } from './cycle-a.js';
+        const dynamic = await import('./dynamic.js');
+        if (globalThis.valueRuns !== 1) throw new Error('dependency reran');
+        if (globalThis.moduleUrl !== '${base}/assets/main.js') throw new Error('wrong module URL');
+        globalThis.headValue = value + dynamic.value + sum();
+      </script>`),
+  });
+  try {
+    expect((await session.observe()).text).toBe('Health: 85');
+    expect(
+      requests.slice(start).filter((url) => url === '/assets/value.js'),
+    ).toHaveLength(1);
+  } finally {
+    await session.close();
+  }
+});
+
+it('normalizes HTTP scheme case and shares the dependency identity (#815)', async () => {
+  const upper = base.replace('http:', 'HTTP:');
+  const session = await openPlaySession({
+    trusted: true,
+    html: html(`<script type="module">
+      import '${upper}/redirect.js';
+      await import('${base}/assets/main.js');
+      if (globalThis.valueRuns !== 1) throw new Error('dependency reran');
+      if (globalThis.moduleUrl !== '${base}/assets/main.js') throw new Error('wrong module URL');
+    </script>`),
+  });
+  try {
+    expect((await session.observe()).text).toBe('Health: 73');
+  } finally {
+    await session.close();
+  }
+});
+
+it('runs distinct inline modules even when their sources match (#815)', async () => {
+  const inline =
+    '<script type="module">globalThis.headValue = (globalThis.headValue || 0) + 1;</script>';
+  const session = await openPlaySession({
+    trusted: true,
+    html: html(inline + inline),
+  });
+  try {
+    expect((await session.observe()).text).toBe('Health: 2');
+  } finally {
+    await session.close();
+  }
+});
+
+it('keeps native file and data modules working (#815)', async () => {
+  const directory = mkdtempSync(resolve(tmpdir(), 'spindle-head-modules-'));
+  try {
+    writeFileSync(
+      resolve(directory, 'dependency.mjs'),
+      'export const value = 70;',
+    );
+    writeFileSync(
+      resolve(directory, 'main.mjs'),
+      `import { value } from './dependency.mjs'; globalThis.headValue = value;`,
+    );
+    const fileUrl = pathToFileURL(resolve(directory, 'main.mjs')).href;
+    const session = await openPlaySession({
+      trusted: true,
+      html: html(`<script type="module" src="${fileUrl}"></script>
+        <script type="module" src="data:text/javascript,globalThis.headValue%20%2B%3D%203"></script>`),
+    });
+    try {
+      expect((await session.observe()).text).toBe('Health: 73');
+    } finally {
+      await session.close();
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it('retains classic script order and document bases (#815)', async () => {
+  const session = await openPlaySession({
+    trusted: true,
+    html: html(`<script type="module">globalThis.headValue *= 3;</script>
+      <script src="classic.js"></script><script>globalThis.headValue += 2;</script>`),
+  });
+  try {
+    expect((await session.observe()).text).toBe('Health: 36');
+  } finally {
+    await session.close();
+  }
+});
+
+it.each([
+  ['missing.js', /Could not load head module .*missing.js: 404/],
+  ['throws.js', /author module failed/],
+] as const)(
+  'rejects module loading failures: %s (#815)',
+  async (src, error) => {
+    await expect(
+      openPlaySession({
+        trusted: true,
+        html: html(`<script type="module" src="${src}"></script>`),
+      }),
+    ).rejects.toThrow(error);
+  },
+);

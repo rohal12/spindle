@@ -16,6 +16,8 @@ import {
   ERROR_HIDDEN_KEYS,
   arrayIndices,
   collectionSize,
+  enumerableKeys,
+  enumerableSymbols,
   extraKeys,
   isAtomic,
   isBoxed,
@@ -31,17 +33,6 @@ import {
 export { isAtomic };
 
 // --- Value kinds ---
-
-/** Symbol fields preserved by copying, alongside Object.keys' string fields. */
-function enumerableSymbols(value: object): symbol[] {
-  return Object.getOwnPropertySymbols(value).filter((key) =>
-    Object.prototype.propertyIsEnumerable.call(value, key),
-  );
-}
-
-function enumerableKeys(value: object): (string | symbol)[] {
-  return [...Object.keys(value), ...enumerableSymbols(value)];
-}
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null) return false;

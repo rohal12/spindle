@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Loop item identities include enumerable symbol-keyed fields, so external transient updates, additions and deletions refresh mount-time locals (#814).
+- Headless boots and play sessions load HTTP(S) author modules and resolve inline and external dependencies against their document/module URLs, including redirects, cycles and dynamic imports (#815).
 - Shorthand object properties and destructuring retain the exact keys of digit-leading variable names instead of interpreting them as JavaScript numbers or invalid tokens (#809).
 - Mutation commits preserve enumerable symbol-keyed additions, updates and deletions in transient, temporary and local objects, including nested values, mixed string keys and shared references (#810).
 - Headless boots and play sessions retain compiled head assets and initialize author scripts before story defaults, including twee-ts `modules` and `headFile` assets, while excluding the compiled runtime script (#806).
