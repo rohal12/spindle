@@ -55,8 +55,9 @@ export function shallowCopy(value: object): Record<string, unknown> {
     : (Object.create(Object.getPrototypeOf(value) as object | null) as object);
   // Define rather than assign (Object.assign), so that a "__proto__" key
   // stays a key instead of replacing the copy's prototype
-  for (const key of Object.keys(value)) {
-    defineData(copy, key, (value as Record<string, unknown>)[key]);
+  for (const key of Reflect.ownKeys(value)) {
+    if (!Object.prototype.propertyIsEnumerable.call(value, key)) continue;
+    defineData(copy, key, (value as Record<string | symbol, unknown>)[key]);
   }
   return copy as Record<string, unknown>;
 }

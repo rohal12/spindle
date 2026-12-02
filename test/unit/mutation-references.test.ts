@@ -173,6 +173,26 @@ describe('references kept by mutation commits', () => {
       >;
       expect(cache[extra]).toBe(cache[score]);
     });
+
+    it('retains symbol fields when an alias commit also writes a child path', () => {
+      const first = { n: 0 };
+      useStoryStore.getState().init(
+        storyData,
+        {},
+        {
+          a: first,
+          cache: { child: { n: 1 }, [score]: first },
+        },
+      );
+      run('%cache.child = %cache[Symbol.for("score")]');
+      const { a, cache } = useStoryStore.getState().transient as Record<
+        string,
+        Record<string | symbol, unknown>
+      >;
+      expect(Object.getOwnPropertySymbols(cache)).toEqual([score]);
+      expect(cache.child).toBe(a);
+      expect(cache[score]).toBe(a);
+    });
   });
 
   it('commits a deep shared graph through pending writes (#568)', () => {
