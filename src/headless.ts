@@ -67,23 +67,6 @@ async function initializeHead(parsed: Document): Promise<void> {
 
   const moduleUrls = new Map<HTMLScriptElement, string>();
   const inline: [string, { source: string; base: string; url: string }][] = [];
-  for (const [i, script] of installed.entries()) {
-    if (types[i]?.trim().toLowerCase() !== 'module') continue;
-    let url = headScriptUrl(script);
-    if (url === undefined) {
-      const source = script.textContent ?? '';
-      url = `data:text/javascript;charset=utf-8,${encodeURIComponent(source)}#spindle-head-${randomUUID()}-${i}`;
-      inline.push([url, { source, base: document.baseURI, url: document.URL }]);
-    }
-    moduleUrls.set(script, url);
-  }
-  if (moduleUrls.size) {
-    // Keep the hook as a separate Node module; Vite must not turn this path
-    // into a browser asset URL. The package build copies it beside this entry.
-    const hooksFile = './headless-module-hooks.js';
-    register(new URL(hooksFile, import.meta.url), { data: { inline } });
-  }
-
   const deferred: (() => Promise<void>)[] = [];
   for (const [i, script] of installed.entries()) {
     const type = types[i] ?? '';
@@ -100,6 +83,18 @@ async function initializeHead(parsed: Document): Promise<void> {
       )
     )
       continue;
+    if (module) {
+      // Capture the base in script order: preceding classic scripts may
+      // change it, while later scripts must not change this module's base.
+      let url = headScriptUrl(script);
+      if (url === undefined) {
+        const source = script.textContent ?? '';
+        const base = document.baseURI;
+        url = `data:text/javascript;charset=utf-8,${encodeURIComponent(source)}#spindle-head-${randomUUID()}-${i}`;
+        inline.push([url, { source, base, url: base }]);
+      }
+      moduleUrls.set(script, url);
+    }
     const run = async () => {
       if (module) {
         await import(/* @vite-ignore */ moduleUrls.get(script)!);
@@ -140,6 +135,12 @@ async function initializeHead(parsed: Document): Promise<void> {
     if (module || (script.hasAttribute('src') && script.defer))
       deferred.push(run);
     else await run();
+  }
+  if (moduleUrls.size) {
+    // Keep the hook as a separate Node module; Vite must not turn this path
+    // into a browser asset URL. The package build copies it beside this entry.
+    const hooksFile = './headless-module-hooks.js';
+    register(new URL(hooksFile, import.meta.url), { data: { inline } });
   }
   for (const run of deferred) await run();
 }

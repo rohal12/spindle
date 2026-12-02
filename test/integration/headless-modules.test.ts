@@ -25,6 +25,8 @@ const sources: Record<string, string> = {
     export const b = 2; export function read() { return a; }`,
   '/assets/throws.js': `throw new Error('author module failed');`,
   '/assets/classic.js': `globalThis.headValue = 10;`,
+  '/selected/main.js': `import { value } from './value.js'; globalThis.headValue = value;`,
+  '/selected/value.js': `export const value = 91;`,
 };
 const server = createServer((req, res) => {
   const url = req.url!;
@@ -107,6 +109,47 @@ it('normalizes HTTP scheme case and shares the dependency identity (#815)', asyn
       await import('${base}/assets/main.js');
       if (globalThis.valueRuns !== 1) throw new Error('dependency reran');
       if (globalThis.moduleUrl !== '${base}/assets/main.js') throw new Error('wrong module URL');
+    </script>`),
+  });
+  try {
+    expect((await session.observe()).text).toBe('Health: 73');
+  } finally {
+    await session.close();
+  }
+});
+
+it.each([
+  ['external', '<script type="module" src="main.js"></script>'],
+  [
+    'inline',
+    `<script type="module">import { value } from './value.js'; globalThis.headValue = value;</script>`,
+  ],
+])(
+  'captures the base at each %s module in script order (#815)',
+  async (_kind, module) => {
+    const classic = `<script>document.querySelector('base').href = '${base}/selected/';</script>`;
+    for (const [head, expected] of [
+      [classic + module, 'Health: 91'],
+      [module + classic, 'Health: 73'],
+    ] as const) {
+      const session = await openPlaySession({
+        trusted: true,
+        html: html(head),
+      });
+      try {
+        expect((await session.observe()).text).toBe(expected);
+      } finally {
+        await session.close();
+      }
+    }
+  },
+);
+
+it('uses the document base for inline import.meta.url (#815)', async () => {
+  const session = await openPlaySession({
+    trusted: true,
+    html: html(`<script type="module">
+      globalThis.headValue = import.meta.url === '${base}/assets/' ? 73 : 0;
     </script>`),
   });
   try {
