@@ -47,3 +47,21 @@ it('ignores non-enumerable symbol fields consistently with cloning', () => {
   expect(deepEqualStrict(before, deepClone(before))).toBe(true);
   expect(changesBetween({ cache: before }, { cache: after })).toEqual([]);
 });
+
+it('distinguishes enumerable symbol keys from hidden keys on the other value', () => {
+  const first = Symbol('key');
+  const second = Symbol('key');
+  const before = Object.defineProperty({ [first]: 1 }, second, { value: 2 });
+  const after = Object.defineProperty({ [second]: 2 }, first, { value: 1 });
+  for (const [a, b] of [
+    [before, after],
+    [after, before],
+  ]) {
+    expect(deepEqual(a, b)).toBe(false);
+    expect(deepEqualStrict(a, b)).toBe(false);
+    expect(shareEqual(a, b)).toEqual(deepClone(b));
+    expect(changesBetween({ cache: a }, { cache: b })).toEqual([
+      { path: ['cache'], deleted: false, value: b },
+    ]);
+  }
+});

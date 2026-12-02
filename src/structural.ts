@@ -461,9 +461,10 @@ function equalKeys(
   const ao = a as Record<string | symbol, unknown>;
   const bo = b as Record<string | symbol, unknown>;
   const keys = keysOf(ao);
-  if (keys.length !== keysOf(bo).length) return false;
+  const otherKeys = new Set(keysOf(bo));
+  if (keys.length !== otherKeys.size) return false;
   for (const key of keys) {
-    if (!hasOwn(bo, key) || !equal(ao[key], bo[key], assumed)) return false;
+    if (!otherKeys.has(key) || !equal(ao[key], bo[key], assumed)) return false;
   }
   return true;
 }
