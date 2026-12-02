@@ -193,6 +193,34 @@ describe('references kept by mutation commits', () => {
       expect(cache.child).toBe(a);
       expect(cache[score]).toBe(a);
     });
+
+    it('commits equal-content reference swaps when symbol keys are reordered', () => {
+      const a = { n: 0 };
+      const b = { n: 0 };
+      useStoryStore.getState().init(
+        storyData,
+        {},
+        {
+          a,
+          b,
+          cache: { [score]: a, [extra]: b },
+        },
+      );
+      run(
+        'delete %cache[Symbol.for("score")]; ' +
+          'delete %cache[Symbol.for("extra")]; ' +
+          '%cache[Symbol.for("extra")] = %a; ' +
+          '%cache[Symbol.for("score")] = %b',
+      );
+      const after = useStoryStore.getState().transient as {
+        a: { n: number };
+        b: { n: number };
+        cache: Record<symbol, unknown>;
+      };
+      expect(after.cache[score]).toBe(after.b);
+      expect(after.cache[extra]).toBe(after.a);
+      expect(Object.getOwnPropertySymbols(after.cache)).toEqual([extra, score]);
+    });
   });
 
   it('commits a deep shared graph through pending writes (#568)', () => {

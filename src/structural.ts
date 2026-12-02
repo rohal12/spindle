@@ -1102,6 +1102,18 @@ function aliasMoved(
   earlier: ReadonlyMap<object, ObjectPath>,
   later: ReadonlyMap<object, ObjectPath>,
 ): boolean {
+  // Symbol graph segments are positional. If their key order changes,
+  // replace the container before comparing or adopting objects by position.
+  if (isMergeable(x) || x instanceof Error) {
+    const before = enumerableSymbols(x);
+    const after = enumerableSymbols(y);
+    if (
+      before.length !== after.length ||
+      before.some((key, index) => key !== after[index])
+    ) {
+      return true;
+    }
+  }
   const pairs: [ObjectPathSegment, unknown, unknown][] = [];
   const xs = entryChildren(x);
   const ys = entryChildren(y);
