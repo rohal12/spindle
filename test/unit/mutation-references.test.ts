@@ -185,10 +185,10 @@ describe('references kept by mutation commits', () => {
         },
       );
       run('%cache.child = %cache[Symbol.for("score")]');
-      const { a, cache } = useStoryStore.getState().transient as Record<
-        string,
-        Record<string | symbol, unknown>
-      >;
+      const { a, cache } = useStoryStore.getState().transient as {
+        a: { n: number };
+        cache: Record<string | symbol, unknown>;
+      };
       expect(Object.getOwnPropertySymbols(cache)).toEqual([score]);
       expect(cache.child).toBe(a);
       expect(cache[score]).toBe(a);
