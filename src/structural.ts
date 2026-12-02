@@ -842,10 +842,11 @@ export function underChange(
 /**
  * The segment standing for the entry `index` of a Map or Set in a path, or
  * for the `message`, `cause` or `errors` of an Error ('m', 'c', 'e'), or for
- * the buffer a typed array or DataView views ('b').
+ * the buffer a typed array or DataView views ('b'), or an enumerable symbol
+ * property in its own-key order ('p').
  */
 interface EntrySegment {
-  kind: 'k' | 'v' | 's' | 'm' | 'c' | 'e' | 'b';
+  kind: 'k' | 'v' | 's' | 'm' | 'c' | 'e' | 'b' | 'p';
   index: number;
 }
 
@@ -865,10 +866,14 @@ export const isEntryKey = (
 /**
  * What a Map, Set, Error or view holds in place of properties (keys and
  * values, members, `message`, `cause` and `errors`, the buffer), each with
- * the segment standing for it in a path (see entryKey); undefined for any
- * other value.
+ * the segment standing for it in a path (see entryKey). Symbol fields
+ * copied by deepClone are included too; undefined for a value with neither.
  */
 function entryChildren(value: object): [EntrySegment, unknown][] | undefined {
+  const symbols =
+    isMergeable(value) || value instanceof Error
+      ? enumerableSymbols(value)
+      : [];
   const children: [EntrySegment, unknown][] = [];
   if (value instanceof Map) {
     let index = 0;
@@ -893,15 +898,22 @@ function entryChildren(value: object): [EntrySegment, unknown][] | undefined {
   } else if (ArrayBuffer.isView(value)) {
     // Views of one buffer share it, which an alias of the buffer changes
     children.push([entryKey('b', 0), value.buffer]);
-  } else {
+  } else if (symbols.length === 0) {
     return undefined;
   }
+  symbols.forEach((key, index) => {
+    children.push([
+      entryKey('p', index),
+      (value as Record<symbol, unknown>)[key],
+    ]);
+  });
   return children;
 }
 
 /**
  * The value at `path` below `root`, where a path may go through the entries
- * of Maps, Sets and Errors (see objectPaths) as well as properties.
+ * of Maps, Sets and Errors (see objectPaths) as well as string and symbol
+ * properties.
  */
 export function getByEntryPath(
   root: object,
@@ -920,8 +932,8 @@ export function getByEntryPath(
 }
 
 /**
- * Write `value` at the path of an object a Map holds as a value (see
- * objectPaths); other entries are not replaced, as a key or member cannot
+ * Write `value` at a property or Map-value path through graph entries
+ * (see objectPaths). Keys and members are not replaced, as they cannot
  * change without the entry moving. Returns whether it wrote.
  */
 function setEntryValue(
@@ -931,8 +943,18 @@ function setEntryValue(
 ): boolean {
   const holder = getByEntryPath(root, path.slice(0, -1));
   const segment = path[path.length - 1]!;
-  if (!(holder instanceof Map) || !isEntryKey(segment) || segment.kind !== 'v')
-    return false;
+  if (!isObjectValue(holder)) return false;
+  if (!isEntryKey(segment)) {
+    setByPath(holder as Record<string, unknown>, [segment], value);
+    return true;
+  }
+  if (segment.kind === 'p') {
+    const key = enumerableSymbols(holder)[segment.index];
+    if (key === undefined) return false;
+    (holder as Record<symbol, unknown>)[key] = value;
+    return true;
+  }
+  if (!(holder instanceof Map) || segment.kind !== 'v') return false;
   const entry = [...mapEntries(holder)][segment.index];
   if (!entry) return false;
   mapSet(holder, entry[0], value);
@@ -978,7 +1000,8 @@ function sameBuiltin(x: object, y: object): boolean {
  * are placed too, after everything else: one met nowhere else is at the path
  * of its Map or Set and the entry's segment (see entryKey), which is no path
  * a value can be read at (see getByEntryPath), so only to tell where an
- * object is from; so are the `message`, `cause` and `errors` of an Error.
+ * object is from; so are the `message`, `cause` and `errors` of an Error,
+ * and enumerable symbol fields. String paths are preferred where available.
  */
 function objectPaths(
   root: object,
@@ -998,8 +1021,8 @@ function objectPaths(
       walk(value as Record<string, unknown>, at);
     } else {
       walk(value as Record<string, unknown>, at, builtinFields(value));
-      if (entries && entryChildren(value)) collections.push([value, at]);
     }
+    if (entries && entryChildren(value)) collections.push([value, at]);
   }
   function walk(
     node: Record<string, unknown>,
@@ -1066,10 +1089,10 @@ export function sharedPaths(root: object): ObjectPath[][] {
 /**
  * Whether `y`, which takes the place of `x` at `at` (the first appearance of
  * both), holds an object elsewhere than `x` did, below an entry of a Map, Set
- * or Error (see aliasChanges): `$map.set("k", $a)` over an equal object, or
- * `$map.get("k").child = $a`. Entries are compared by position, and only
- * where both hold as many; other differences are changes of content. Below
- * an entry, objects that merge are compared key by key.
+ * or Error, or a symbol field (see aliasChanges): `$map.set("k", $a)` over
+ * an equal object, or `$map.get("k").child = $a`. Entries are compared by
+ * position, and only where both hold as many; other differences are changes
+ * of content. Below an entry, objects that merge are compared key by key.
  */
 function aliasMoved(
   x: object,

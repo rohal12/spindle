@@ -111,6 +111,68 @@ describe('references kept by mutation commits', () => {
         [extra]: 3,
       });
     });
+
+    it.each(['%', '_', '@'])(
+      'commits equal-content symbol reference assignments in %s scope',
+      (sigil) => {
+        const initial = () => ({
+          other: { n: 0 },
+          cache: { [score]: { n: 0 } },
+        });
+        useStoryStore.getState().init(storyData, {}, initial());
+        for (const [key, value] of Object.entries(initial()))
+          useStoryStore.getState().setTemporary(key, value);
+        const locals = initial();
+        executeMutation(
+          `${sigil}cache[Symbol.for("score")] = ${sigil}other`,
+          locals,
+          (key, value) => Object.assign(locals, { [key]: value }),
+        );
+        const after =
+          sigil === '@'
+            ? locals
+            : useStoryStore.getState()[
+                sigil === '%' ? 'transient' : 'temporary'
+              ];
+        expect((after.cache as typeof locals.cache)[score]).toBe(after.other);
+      },
+    );
+
+    it('relinks symbol references when their object changes through a string path', () => {
+      const child = { n: 0 };
+      useStoryStore.getState().init(
+        storyData,
+        {},
+        {
+          cache: { child, [score]: child },
+          other: { [extra]: child },
+        },
+      );
+      run('%cache.child.n = 2');
+      const { cache, other } = useStoryStore.getState().transient as {
+        cache: { child: { n: number }; [score]: { n: number } };
+        other: { [extra]: { n: number } };
+      };
+      expect(cache.child.n).toBe(2);
+      expect(cache[score]).toBe(cache.child);
+      expect(other[extra]).toBe(cache.child);
+    });
+
+    it('commits reference changes between fields held only by symbols', () => {
+      useStoryStore.getState().init(
+        storyData,
+        {},
+        {
+          cache: { [score]: { n: 0 }, [extra]: { n: 0 } },
+        },
+      );
+      run('%cache[Symbol.for("extra")] = %cache[Symbol.for("score")]');
+      const cache = useStoryStore.getState().transient.cache as Record<
+        symbol,
+        unknown
+      >;
+      expect(cache[extra]).toBe(cache[score]);
+    });
   });
 
   it('commits a deep shared graph through pending writes (#568)', () => {

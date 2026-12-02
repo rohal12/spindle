@@ -57,9 +57,12 @@ it('constructs and destructures digit-leading shorthand keys in passage code (#8
 it('commits symbol updates, additions and deletions from macros and buttons (#810)', async () => {
   const page = await boot({
     StoryVariables: '',
-    StoryTransients: '%cache = {label: "before", [Symbol.for("score")]: 0}',
+    StoryTransients:
+      '%other = {n: 0}\n' +
+      '%cache = {label: "before", [Symbol.for("score")]: 0, [Symbol.for("ref")]: {n: 0}}',
     Start:
       '{set %cache[Symbol.for("score")] = 2}' +
+      '{set %cache[Symbol.for("ref")] = %other}' +
       '<span id="score">{print %cache[Symbol.for("score")]}</span>' +
       '{button "Add"}{set %cache[Symbol.for("extra")] = 3; %cache.label = "after"}{/button}' +
       '{button "Delete"}{set delete %cache[Symbol.for("score")]}{/button}',
@@ -78,9 +81,15 @@ it('commits symbol updates, additions and deletions from macros and buttons (#81
           cache,
           Symbol.for('score'),
         ),
+        sameReference: cache[Symbol.for('ref')] === Story.get('%other'),
       };
     }),
-  ).toEqual({ label: 'after', extra: 3, hasScore: false });
+  ).toEqual({
+    label: 'after',
+    extra: 3,
+    hasScore: false,
+    sameReference: true,
+  });
   expect(await page.locator('.error').count()).toBe(0);
   await page.close();
 });
