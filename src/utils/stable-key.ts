@@ -3,6 +3,8 @@ import { registeredClassName } from '../class-registry';
 import {
   ERROR_HIDDEN_KEYS,
   arrayIndices,
+  enumerableKeys,
+  enumerableSymbols,
   extraKeys,
   isBoxed,
   isTemporal,
@@ -11,6 +13,20 @@ import {
   setMembers,
   toStringTag,
 } from './value-kinds';
+
+// A property symbol identifies a field even when another symbol has the
+// same description. Keep its ID across key computations and object copies.
+const symbolKeys = new Map<symbol, number>();
+
+function fieldKey(key: string | symbol): string {
+  if (typeof key === 'string') return JSON.stringify(key);
+  let id = symbolKeys.get(key);
+  if (id === undefined) {
+    id = symbolKeys.size;
+    symbolKeys.set(key, id);
+  }
+  return `SymbolKey(${id})`;
+}
 
 /**
  * Content-derived string key for a value, used to remount components when
@@ -21,7 +37,8 @@ import {
  * output. Other values get distinct, unambiguous markers so their contents
  * are reflected too: Map and Set entries (nested at any depth), Date,
  * RegExp, BigInt, undefined, NaN/±Infinity, symbols (by description),
- * functions (by name) and registered class instances, with the class name
+ * functions (by name) and enumerable symbol fields (by symbol identity).
+ * Registered class instances include the class name
  * and, for a subclass of a built-in, its own fields (#407). The atomic
  * built-ins (see isAtomic) have their contents in the key: the bytes of a
  * buffer, the place of a view in its buffer, the text of a URL or
@@ -82,7 +99,10 @@ function keyOf(val: unknown, seen: Map<object, number>): string {
   // The own fields of a registered subclass of a built-in, which clones and
   // saves keep with its contents
   const withFields = (key: string) => {
-    const keys = className === undefined ? [] : extraKeys(obj);
+    const keys =
+      className === undefined
+        ? []
+        : [...extraKeys(obj), ...enumerableSymbols(obj)];
     return named(keys.length ? `${key}${fieldsOf(obj, keys, seen)}` : key);
   };
 
@@ -126,7 +146,7 @@ function keyOf(val: unknown, seen: Map<object, number>): string {
     const members = Array.from(setMembers(val), (v) => keyOf(v, seen));
     return withFields(`Set[${members.join(',')}]`);
   }
-  return named(fieldsOf(obj, Object.keys(obj), seen));
+  return named(fieldsOf(obj, enumerableKeys(obj), seen));
 }
 
 /**
@@ -165,19 +185,17 @@ function atomicKey(obj: object, seen: Map<object, number>): string | undefined {
   } else {
     return undefined;
   }
-  const keys = Object.keys(obj);
+  const keys = enumerableKeys(obj);
   return keys.length ? `${key}${fieldsOf(obj, keys, seen)}` : key;
 }
 
 /** `{"key":value,...}` for the `keys` of `obj`. */
 function fieldsOf(
   obj: object,
-  keys: readonly string[],
+  keys: readonly (string | symbol)[],
   seen: Map<object, number>,
 ): string {
-  const record = obj as Record<string, unknown>;
-  const body = keys.map(
-    (k) => `${JSON.stringify(k)}:${keyOf(record[k], seen)}`,
-  );
+  const record = obj as Record<string | symbol, unknown>;
+  const body = keys.map((k) => `${fieldKey(k)}:${keyOf(record[k], seen)}`);
   return `{${body.join(',')}}`;
 }

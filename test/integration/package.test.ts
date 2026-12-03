@@ -59,6 +59,10 @@ describe('npm package', () => {
   it('ships the play worker next to the play entry', () => {
     expect(files.has('dist/pkg/play-worker.js')).toBe(true);
   });
+
+  it('ships the Node module hooks next to the headless entry (#815)', () => {
+    expect(files.has('dist/pkg/headless-module-hooks.js')).toBe(true);
+  });
 });
 
 describe('@rohal12/spindle/tooling', async () => {

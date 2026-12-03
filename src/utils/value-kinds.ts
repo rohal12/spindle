@@ -49,6 +49,18 @@ export function atomicName(value: object): string | undefined {
 /** Own keys of an error that are not enumerable but are data. */
 export const ERROR_HIDDEN_KEYS = ['message', 'cause', 'errors'] as const;
 
+/** Symbol fields preserved by copying, alongside Object.keys' string fields. */
+export function enumerableSymbols(value: object): symbol[] {
+  return Object.getOwnPropertySymbols(value).filter((key) =>
+    Object.prototype.propertyIsEnumerable.call(value, key),
+  );
+}
+
+/** All own enumerable fields, including symbol-keyed transient data. */
+export function enumerableKeys(value: object): (string | symbol)[] {
+  return [...Object.keys(value), ...enumerableSymbols(value)];
+}
+
 /** Whether `key` is an index of an array element. */
 export const isIndexKey = (key: string): boolean =>
   key !== '4294967295' && String(Number(key) >>> 0) === key;

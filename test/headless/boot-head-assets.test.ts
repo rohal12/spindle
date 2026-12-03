@@ -11,6 +11,7 @@ it('initializes head assets once before story defaults and skips the format runt
     <script>var headValue = 70; window.headRuns = (window.headRuns || 0) + 1;</script>
     <script>headValue += 3;</script>
     <script type="application/json">throw new Error('data ran');</script>
+    <script type="application/json" src="http://[invalid">inert metadata</script>
   </head>`;
   const Story = await bootStory({
     html: storyHtml({
