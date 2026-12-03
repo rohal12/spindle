@@ -92,7 +92,9 @@ async function initializeStylesheets(
         .split(';')[0]!
         .trim()
         .toLowerCase();
+      const href = original.getAttribute('href')!;
       if (
+        /^[\t\n\f\r ]*$/.test(href) ||
         !rel.includes('stylesheet') ||
         rel.includes('alternate') ||
         (type && type !== 'text/css') ||
@@ -106,10 +108,7 @@ async function initializeStylesheets(
       for (const { name, value } of original.attributes)
         link.setAttribute(name, value);
       link.rel = 'stylesheet';
-      link.href = new URL(
-        original.getAttribute('href')!,
-        document.baseURI,
-      ).href;
+      link.href = new URL(href, document.baseURI).href;
       loaded.add(link);
       await new Promise<void>((resolve, reject) => {
         link.addEventListener('load', () => resolve(), { once: true });

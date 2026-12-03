@@ -92,6 +92,23 @@ it('rejects a failed author stylesheet instead of booting with missing styles (#
   ).rejects.toThrow(/stylesheet.*missing\.css/i);
 });
 
+it.each(['', ' \t\n '])(
+  'ignores an empty stylesheet URL instead of loading the document base: %j (#819)',
+  async (href) => {
+    const start = requests.length;
+    const session = await openPlaySession({
+      trusted: true,
+      html: html(`<link rel="stylesheet" href="${href}">`),
+    });
+    try {
+      expect((await session.observe()).text).toBe('Score: 0 / 0SECRET');
+      expect(requests.slice(start)).toEqual([]);
+    } finally {
+      await session.close();
+    }
+  },
+);
+
 it('resolves a stylesheet after preceding classic scripts change the base (#819)', async () => {
   const start = requests.length;
   const session = await openPlaySession({
