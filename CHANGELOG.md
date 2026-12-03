@@ -17,6 +17,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Native input values containing literal, escaped or entity-encoded braces keep reader edits across unrelated updates and restore authored defaults on form reset (#818).
+- Headless boots and play sessions await external author stylesheets before dependent head scripts and story defaults, resolve their URLs against the document base, ignore empty stylesheet URLs, and report loading failures (#819).
+- Loop rows refresh mount-time locals when same-description symbols or same-name callbacks are replaced, including nested values, while observations retain portable descriptions (#820).
+- Cached passage bodies, attributes and labels reparse when macro pairing metadata or widget block classification changes; ordinary state updates retain parsed node identities (#821).
+- MathML attribute names follow HTML foreign-content normalization, including `definitionURL`, so mixed-case `ENCODING` selects native HTML children in `annotation-xml` (#822).
+
 - Loop item identities include enumerable symbol-keyed fields, so external transient updates, additions and deletions refresh mount-time locals (#814).
 - Headless boots and play sessions load HTTP(S) author modules and resolve inline and external dependencies against their document/module URLs, including redirects, cycles, dynamic imports and base changes by preceding classic scripts; inline `import.meta.url` uses the document base (#815).
 - Shorthand object properties and destructuring retain the exact keys of digit-leading variable names instead of interpreting them as JavaScript numbers or invalid tokens (#809).

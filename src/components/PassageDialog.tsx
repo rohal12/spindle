@@ -6,6 +6,7 @@ import {
   useRef,
 } from 'preact/hooks';
 import { parseMarkup } from '../markup/parse';
+import { parseGeneration } from '../markup/parse-generation';
 import {
   renderNodes,
   NobrContext,
@@ -115,7 +116,7 @@ export function PassageDialog({
     } catch (err) {
       return <div class="error">Error in dialog: {errorMessage(err)}</div>;
     }
-  }, [markup, nobr]);
+  }, [markup, nobr, parseGeneration()]);
 
   const panelRef = useRef<HTMLDivElement>(null);
   const labelId = useId();

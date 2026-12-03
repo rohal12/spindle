@@ -1,0 +1,128 @@
+// @vitest-environment node
+import { afterAll, beforeAll, expect, it } from 'vitest';
+import { createServer } from 'node:http';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import type * as Play from '../../types/play';
+import { storyHtml } from '../headless/story-html';
+
+const { openPlaySession } = (await import(
+  pathToFileURL(resolve('dist/pkg/play.js')).href
+)) as typeof Play;
+let base: string;
+const requests: string[] = [];
+const server = createServer((req, res) => {
+  requests.push(req.url!);
+  if (req.url !== '/assets/theme.css') {
+    res.writeHead(404).end('Missing stylesheet');
+    return;
+  }
+  // A delayed sheet must apply before both head scripts and story defaults.
+  setTimeout(() => {
+    res.writeHead(200, { 'Content-Type': 'text/css' });
+    res.end(':root { --initial-score: 7; } .secret { display: none; }');
+  }, 50);
+});
+beforeAll(async () => {
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('No port');
+  base = `http://127.0.0.1:${address.port}`;
+});
+afterAll(() => new Promise<void>((done) => server.close(() => done())));
+
+function html(head: string): string {
+  return storyHtml({
+    StoryVariables:
+      '$score = Number(getComputedStyle(document.documentElement).getPropertyValue("--initial-score") || 0)\n$headScore = globalThis.headScore || 0',
+    Start: 'Score: {$score} / {$headScore}<span class="secret">SECRET</span>',
+  }).replace(
+    '<body>',
+    `<head><base href="${base}/assets/">${head}
+    <script>globalThis.headScore = Number(getComputedStyle(document.documentElement).getPropertyValue('--initial-score') || 0);</script>
+    </head><body>`,
+  );
+}
+
+it.each(['theme.css', () => `${base}/assets/theme.css`])(
+  'awaits an external stylesheet before head scripts, defaults and observation: %s (#819)',
+  async (href) => {
+    const start = requests.length;
+    const session = await openPlaySession({
+      trusted: true,
+      html: html(
+        `<link rel="stylesheet" href="${typeof href === 'function' ? href() : href}">`,
+      ),
+    });
+    try {
+      expect((await session.observe()).text).toBe('Score: 7 / 7');
+      expect(requests.slice(start)).toEqual(['/assets/theme.css']);
+    } finally {
+      await session.close();
+    }
+  },
+);
+
+it('preserves stylesheet order and skips disabled, alternate and unrelated links (#819)', async () => {
+  const start = requests.length;
+  const session = await openPlaySession({
+    trusted: true,
+    html: html(`<link rel="stylesheet" href="theme.css">
+      <style>:root { --initial-score: 9; }</style>
+      <link rel="icon" href="missing.ico">
+      <link rel="stylesheet" type="text/less" href="author.less">
+      <link rel="stylesheet" href="disabled.css" disabled>
+      <link rel="alternate stylesheet" href="alternate.css" title="Alternate">
+      <link rel="stylesheet" href="print.css" media="print">`),
+  });
+  try {
+    expect((await session.observe()).text).toBe('Score: 9 / 9');
+    expect(requests.slice(start)).toEqual(['/assets/theme.css']);
+  } finally {
+    await session.close();
+  }
+});
+
+it('rejects a failed author stylesheet instead of booting with missing styles (#819)', async () => {
+  await expect(
+    openPlaySession({
+      trusted: true,
+      html: html('<link rel="stylesheet" href="missing.css">'),
+    }),
+  ).rejects.toThrow(/stylesheet.*missing\.css/i);
+});
+
+it.each(['', ' \t\n '])(
+  'ignores an empty stylesheet URL instead of loading the document base: %j (#819)',
+  async (href) => {
+    const start = requests.length;
+    const session = await openPlaySession({
+      trusted: true,
+      html: html(`<link rel="stylesheet" href="${href}">`),
+    });
+    try {
+      expect((await session.observe()).text).toBe('Score: 0 / 0SECRET');
+      expect(requests.slice(start)).toEqual([]);
+    } finally {
+      await session.close();
+    }
+  },
+);
+
+it('resolves a stylesheet after preceding classic scripts change the base (#819)', async () => {
+  const start = requests.length;
+  const session = await openPlaySession({
+    trusted: true,
+    html: html(`<script>document.querySelector('base').href = '${base}/assets/';</script>
+      <link rel="stylesheet" href="theme.css">`).replace(
+      `${base}/assets/`,
+      `${base}/wrong/`,
+    ),
+  });
+  try {
+    expect((await session.observe()).text).toBe('Score: 7 / 7');
+    expect(requests.slice(start)).toEqual(['/assets/theme.css']);
+  } finally {
+    await session.close();
+  }
+});

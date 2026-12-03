@@ -2,6 +2,7 @@ import { DisplayOnlyContext } from '../../display-only';
 import { useStoryStore } from '../../store';
 import { LateMountContext, useStoryFields } from '../../hooks/use-story-fields';
 import { parseMarkup } from '../../markup/parse';
+import { parseGeneration } from '../../markup/parse-generation';
 import { NobrContext } from '../../markup/render';
 import { defineMacro } from '../../define-macro';
 import { evaluatePassageName } from './macro-args';
@@ -40,7 +41,7 @@ defineMacro({
     // its macros mounted (#175).
     const ast = ctx.hooks.useMemo(
       () => (passage ? parseMarkup(passage.content) : null),
-      [passage],
+      [passage, passage?.content, parseGeneration()],
     );
 
     // Count the inclusion when its content mounts or the passage changes,

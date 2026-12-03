@@ -1,5 +1,6 @@
 import type { ComponentType } from 'preact';
 import type { ASTNode, Branch } from './markup/ast';
+import { invalidateParsedMarkup } from './markup/parse-generation';
 import { consumesOptionClauses } from './components/macros/option-clauses';
 import {
   effectiveNamedDefinitions,
@@ -21,6 +22,7 @@ export function registerMacro(
   name: string,
   component: ComponentType<MacroProps>,
 ): void {
+  if (!registry.has(name)) invalidateParsedMarkup();
   registry.set(name, component);
 }
 
@@ -240,6 +242,14 @@ export function registerMacroMetadata(
   metadata: MacroMetadata,
 ): void {
   const previous = metadataRegistry.get(name);
+  if (
+    previous?.source !== metadata.source ||
+    previous?.block !== metadata.block ||
+    JSON.stringify(previous?.subMacros.map((s) => s.toLowerCase()).sort()) !==
+      JSON.stringify(metadata.subMacros.map((s) => s.toLowerCase()).sort())
+  ) {
+    invalidateParsedMarkup();
+  }
   if (previous) {
     for (const sub of previous.subMacros) {
       const parents = companionParents.get(sub);
@@ -309,6 +319,7 @@ export function getMacroRegistry(): MacroMetadata[] {
 }
 
 export function clearMetadataRegistry(): void {
+  if (metadataRegistry.size) invalidateParsedMarkup();
   metadataRegistry.clear();
   companionParents.clear();
 }

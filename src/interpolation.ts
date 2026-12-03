@@ -21,6 +21,7 @@ import {
 } from './markup/tokens';
 import type { Sigil } from './js-lexer';
 import { parseMarkup } from './markup/parse';
+import { parseGeneration } from './markup/parse-generation';
 import type { ASTNode, MacroNode, TextNode } from './markup/ast';
 import { getMacro, getMacroText, isSubMacro } from './registry';
 import type { MacroTextContext } from './registry';
@@ -86,12 +87,18 @@ export type ParsedText = { nodes: ASTNode[] } | { error: unknown };
 
 const parseCache = new Map<string, ParsedText>();
 const PARSE_CACHE_LIMIT = 2000;
+let cachedGeneration = -1;
 
 /**
  * Parse text-only markup into AST nodes, or the error the AST builder
  * reports for it (an unclosed or mismatched macro). Results are cached.
  */
 export function parseText(template: string): ParsedText {
+  const generation = parseGeneration();
+  if (cachedGeneration !== generation) {
+    parseCache.clear();
+    cachedGeneration = generation;
+  }
   let parsed = parseCache.get(template);
   if (parsed === undefined) {
     try {

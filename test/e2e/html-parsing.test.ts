@@ -793,3 +793,81 @@ describe('native form defaults and edits (#528)', () => {
     );
   });
 });
+
+it.each([
+  ['empty braces', '{}', '{}'],
+  ['escaped braces', String.raw`\{literal\}`, '{literal}'],
+  ['opening brace', '{', '{'],
+  ['closing brace', '}', '}'],
+  ['encoded binding lookalike', '&#123;$name}', '{$name}'],
+])(
+  'preserves native defaults and reader edits for %s (#818)',
+  async (_kind, source, value) => {
+    await boot({
+      passages: {
+        Start: encode(
+          `<form><input id="literal" value="${source}"><button type="reset">Reset</button></form>`,
+        ),
+        StoryVariables: '$name = "Ann"',
+      },
+    });
+    const input = page.locator('#literal');
+    expect(await input.inputValue()).toBe(value);
+    expect(
+      await input.evaluate((el: HTMLInputElement) => el.defaultValue),
+    ).toBe(value);
+    await input.fill('Reader edit');
+    await page.evaluate(async () => {
+      Story.set('name', 'Bob');
+      await Story.waitForActions();
+    });
+    expect(await input.inputValue()).toBe('Reader edit');
+    await page.click('button[type="reset"]');
+    expect(await input.inputValue()).toBe(value);
+  },
+);
+
+it.each(['ENCODING', 'EnCoDiNg'])(
+  'normalizes MathML attributes and %s integration points (#822)',
+  async (encoding) => {
+    await boot({
+      passages: {
+        Start: encode(
+          `<math DISPLAY="block"><mi MATHVARIANT="bold" DEFINITIONURL="https://example.test/term">x</mi></math><math><annotation-xml ${encoding}="{$encoding}"><input id="math-input" value="hello"></annotation-xml></math>`,
+        ),
+        StoryVariables: '$encoding = "text/html"',
+      },
+    });
+    expect(await page.locator('math').first().getAttribute('display')).toBe(
+      'block',
+    );
+    expect(await page.locator('mi').getAttribute('mathvariant')).toBe('bold');
+    expect(await page.locator('mi').getAttribute('definitionURL')).toBe(
+      'https://example.test/term',
+    );
+    expect(
+      await page
+        .locator('#math-input')
+        .evaluate((el) => el instanceof HTMLInputElement),
+    ).toBe(true);
+    // MathML annotations are non-presentational; exercise the native input API.
+    expect(
+      await page.locator('#math-input').evaluate((el: HTMLInputElement) => {
+        el.value = 'Reader edit';
+        el.setSelectionRange(1, 3);
+        return [el.value, el.selectionStart, el.selectionEnd];
+      }),
+    ).toEqual(['Reader edit', 1, 3]);
+    await page.evaluate(async () => {
+      Story.set('encoding', 'application/xhtml+xml');
+      await Story.waitForActions();
+    });
+    expect(await page.locator('annotation-xml').getAttribute('encoding')).toBe(
+      'application/xhtml+xml',
+    );
+    expect(
+      await page.locator('#math-input').evaluate((el) => el.namespaceURI),
+    ).toBe('http://www.w3.org/1999/xhtml');
+    expect(await page.locator('.error').count()).toBe(0);
+  },
+);

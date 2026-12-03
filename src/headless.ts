@@ -17,6 +17,7 @@ import { isSpecialPassage, useStoryStore } from './store';
 import { noPassageError, specialPassageError } from './runtime-errors';
 import type { StoryAPI } from './story-api';
 import type { Observation } from './observe/observe';
+import type { Window as HappyDomWindow } from 'happy-dom';
 
 export interface BootStoryOptions {
   /**
@@ -42,6 +43,89 @@ function headScriptUrl(script: HTMLScriptElement): string | undefined {
   return src === null ? undefined : new URL(src, document.baseURI).href;
 }
 
+function happyDomSettings() {
+  return (document.defaultView as unknown as HappyDomWindow | null)?.happyDOM
+    ?.settings;
+}
+
+/** Happy DOM starts link loads even in DOMParser documents; defer them. */
+function withoutStylesheetLoading<T>(install: () => T): T {
+  const settings = happyDomSettings();
+  if (!settings) return install();
+  const { disableCSSFileLoading, handleDisabledFileLoadingAsSuccess } =
+    settings;
+  settings.disableCSSFileLoading = true;
+  settings.handleDisabledFileLoadingAsSuccess = true;
+  try {
+    return install();
+  } finally {
+    settings.disableCSSFileLoading = disableCSSFileLoading;
+    settings.handleDisabledFileLoadingAsSuccess =
+      handleDisabledFileLoadingAsSuccess;
+  }
+}
+
+/** Load author sheets through the DOM so links retain their native sheets. */
+async function initializeStylesheets(
+  loaded: WeakSet<Element>,
+  before?: HTMLScriptElement,
+): Promise<void> {
+  const view = document.defaultView;
+  const settings = happyDomSettings();
+  if (settings) settings.enableCSSFileLoading = true;
+  await Promise.all(
+    [...document.head.querySelectorAll('link[href]')].map(async (original) => {
+      if (
+        loaded.has(original) ||
+        (before &&
+          !(
+            original.compareDocumentPosition(before) &
+            Node.DOCUMENT_POSITION_FOLLOWING
+          ))
+      )
+        return;
+      const rel = (original.getAttribute('rel') ?? '')
+        .toLowerCase()
+        .split(/\s+/);
+      const media = original.getAttribute('media');
+      const type = (original.getAttribute('type') ?? '')
+        .split(';')[0]!
+        .trim()
+        .toLowerCase();
+      const href = original.getAttribute('href')!;
+      if (
+        /^[\t\n\f\r ]*$/.test(href) ||
+        !rel.includes('stylesheet') ||
+        rel.includes('alternate') ||
+        (type && type !== 'text/css') ||
+        original.hasAttribute('disabled') ||
+        (media && view && !view.matchMedia(media).matches)
+      )
+        return;
+      // Initial installation deferred loading. A fresh link starts the native
+      // loader; resolving explicitly also handles shims ignoring <base>.
+      const link = document.createElement('link');
+      for (const { name, value } of original.attributes)
+        link.setAttribute(name, value);
+      link.rel = 'stylesheet';
+      link.href = new URL(href, document.baseURI).href;
+      loaded.add(link);
+      await new Promise<void>((resolve, reject) => {
+        link.addEventListener('load', () => resolve(), { once: true });
+        link.addEventListener(
+          'error',
+          () =>
+            reject(
+              new Error(`spindle: Could not load head stylesheet ${link.href}`),
+            ),
+          { once: true },
+        );
+        original.replaceWith(link);
+      });
+    }),
+  );
+}
+
 /** Install head content inertly, then run author scripts in the boot realm. */
 async function initializeHead(parsed: Document): Promise<void> {
   // Older compiled formats have no marker. Recognize their Vite entry by
@@ -63,12 +147,18 @@ async function initializeHead(parsed: Document): Promise<void> {
   for (const script of scripts) script.type = 'application/x-spindle-inert';
   const head = document.importNode(parsed.head, true);
   const installed = [...head.querySelectorAll('script')];
-  document.head.replaceChildren(...head.childNodes);
+  withoutStylesheetLoading(() =>
+    document.head.replaceChildren(...head.childNodes),
+  );
+  const stylesheets = new WeakSet<Element>();
 
   const moduleUrls = new Map<HTMLScriptElement, string>();
   const inline: [string, { source: string; base: string; url: string }][] = [];
   const deferred: (() => Promise<void>)[] = [];
   for (const [i, script] of installed.entries()) {
+    // Scripts wait for earlier sheets. Later sheets resolve their URLs only
+    // after preceding classic scripts have had a chance to change <base>.
+    await initializeStylesheets(stylesheets, script);
     const type = types[i] ?? '';
     // Changing type after insertion does not execute a script; this keeps
     // metadata and selectors intact without relying on DOM shim evaluation.
@@ -136,6 +226,7 @@ async function initializeHead(parsed: Document): Promise<void> {
       deferred.push(run);
     else await run();
   }
+  await initializeStylesheets(stylesheets);
   if (moduleUrls.size) {
     // Keep the hook as a separate Node module; Vite must not turn this path
     // into a browser asset URL. The package build copies it beside this entry.
@@ -154,8 +245,10 @@ async function initializeHead(parsed: Document): Promise<void> {
  * `<div id="root">`. Spindle keeps its state in module scope, so a module
  * instance can boot one story; use a separate test file (vitest isolates
  * modules per file) for each fresh story.
- * Head assets are retained and author scripts initialize before boot;
- * asset initialization failures reject.
+ * Head assets are retained; applicable external stylesheets finish loading
+ * before following author scripts and story defaults. Happy DOM CSS loading is enabled;
+ * other DOM hosts must provide a stylesheet resource loader. Asset loading
+ * and author script initialization failures reject.
  */
 export async function bootStory(options: BootStoryOptions): Promise<StoryAPI> {
   if (typeof document === 'undefined') {
@@ -173,7 +266,9 @@ export async function bootStory(options: BootStoryOptions): Promise<StoryAPI> {
     );
   }
 
-  const parsed = new DOMParser().parseFromString(options.html, 'text/html');
+  const parsed = withoutStylesheetLoading(() =>
+    new DOMParser().parseFromString(options.html, 'text/html'),
+  );
   const storyData = parsed.querySelector('tw-storydata');
   if (!storyData) {
     return Promise.reject(

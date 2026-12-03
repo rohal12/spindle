@@ -7,6 +7,7 @@ import {
   useState,
 } from 'preact/hooks';
 import { parseMarkup } from '../markup/parse';
+import { parseGeneration } from '../markup/parse-generation';
 import type { ASTNode } from '../markup/ast';
 import {
   renderNodes,
@@ -40,14 +41,20 @@ import { errorMessage } from '../utils/error-message';
  */
 const astCache = new WeakMap<
   PassageData,
-  { content: string; ast: ASTNode[] }
+  { content: string; generation: number; ast: ASTNode[] }
 >();
 
 function parsePassage(passage: PassageData): ASTNode[] {
   const cached = astCache.get(passage);
-  if (cached && cached.content === passage.content) return cached.ast;
+  const generation = parseGeneration();
+  if (
+    cached &&
+    cached.content === passage.content &&
+    cached.generation === generation
+  )
+    return cached.ast;
   const ast = parseMarkup(passage.content);
-  astCache.set(passage, { content: passage.content, ast });
+  astCache.set(passage, { content: passage.content, generation, ast });
   return ast;
 }
 

@@ -6,6 +6,7 @@ import { withSelectors, type Selectors, type VariableScope } from './tokens';
 import type { PairedBranch, PairedNode } from './pair';
 import { NameSet } from '../utils/macro-names';
 import { getMacro, getMacroParameters } from '../registry';
+import { invalidateParsedMarkup } from './parse-generation';
 
 export interface TextNode {
   type: 'text';
@@ -82,14 +83,20 @@ const DEFINED_MACROS = new NameSet();
 const REGISTERED_BLOCK_MACROS = new NameSet();
 
 export function setDefinedBlockMacro(name: string, isBlock: boolean): void {
-  DEFINED_MACROS.add(name);
-  setClassification(DEFINED_BLOCK_MACROS, name, isBlock);
+  setClassification(DEFINED_MACROS, DEFINED_BLOCK_MACROS, name, isBlock);
 }
 
 /** Update the classification owned by one registration source. */
-function setClassification(names: NameSet, name: string, block: boolean): void {
-  if (block) names.add(name);
-  else names.delete(name);
+function setClassification(
+  names: NameSet,
+  blocks: NameSet,
+  name: string,
+  block: boolean,
+): void {
+  if (!names.has(name) || blocks.has(name) !== block) invalidateParsedMarkup();
+  names.add(name);
+  if (block) blocks.add(name);
+  else blocks.delete(name);
 }
 
 /** Macros whose body is JavaScript source, kept verbatim. */
@@ -125,6 +132,7 @@ export function isRegisteredBlockMacro(name: string): boolean {
 
 /** Register a custom macro as a block macro so the parser nests children. */
 export function registerBlockMacro(name: string): void {
+  if (!REGISTERED_BLOCK_MACROS.has(name)) invalidateParsedMarkup();
   REGISTERED_BLOCK_MACROS.add(name);
 }
 
@@ -133,18 +141,20 @@ export function registerBlockMacro(name: string): void {
  * does. A block macro registered under the same name stays a block.
  */
 export function setBlockWidget(name: string, isBlock: boolean): void {
-  WIDGETS.add(name);
-  setClassification(BLOCK_WIDGETS, name, isBlock);
+  setClassification(WIDGETS, BLOCK_WIDGETS, name, isBlock);
 }
 
 /** Forget which widgets take a body (see clearWidgets). */
 export function clearBlockWidgets(): void {
+  invalidateParsedMarkup();
   BLOCK_WIDGETS.clear();
   WIDGETS.clear();
 }
 
 /** Unregister a custom block macro (for test cleanup). */
 export function unregisterBlockMacro(name: string): void {
+  if (REGISTERED_BLOCK_MACROS.has(name) || DEFINED_MACROS.has(name))
+    invalidateParsedMarkup();
   REGISTERED_BLOCK_MACROS.delete(name);
   DEFINED_BLOCK_MACROS.delete(name);
   DEFINED_MACROS.delete(name);

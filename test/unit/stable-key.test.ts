@@ -355,3 +355,28 @@ describe('stableKey', () => {
     });
   });
 });
+
+it('distinguishes symbol and callback identities for loop keys, preserving descriptions (#820)', () => {
+  const symbol = Symbol('key');
+  const otherSymbol = Symbol('key');
+  const callback = () => 1;
+  const otherCallback = () => 2;
+  Object.defineProperty(otherCallback, 'name', { value: callback.name });
+  for (const [value, other] of [
+    [symbol, otherSymbol],
+    [callback, otherCallback],
+  ]) {
+    expect(stableKey(value)).toBe(stableKey(other));
+    expect(stableKey(value, true)).toBe(stableKey(value, true));
+    expect(stableKey(value, true)).not.toBe(stableKey(other, true));
+    expect(stableKey({ nested: [value] }, true)).not.toBe(
+      stableKey({ nested: [other] }, true),
+    );
+    expect(stableKey(new Map([[value, value]]), true)).not.toBe(
+      stableKey(new Map([[other, other]]), true),
+    );
+    expect(stableKey(new Set([value]), true)).not.toBe(
+      stableKey(new Set([other]), true),
+    );
+  }
+});
