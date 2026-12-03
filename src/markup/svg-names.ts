@@ -67,3 +67,9 @@ export function svgAttributeName(name: string): string {
     attributes.get(lower) ?? (/^(?:aria-|data-)/.test(lower) ? lower : name)
   );
 }
+
+/** HTML lowercases MathML attributes, then adjusts definitionURL. */
+export function mathAttributeName(name: string): string {
+  const lower = name.toLowerCase();
+  return lower === 'definitionurl' ? 'definitionURL' : lower;
+}

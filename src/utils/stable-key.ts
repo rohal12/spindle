@@ -17,15 +17,27 @@ import {
 // A property symbol identifies a field even when another symbol has the
 // same description. Keep its ID across key computations and object copies.
 const symbolKeys = new Map<symbol, number>();
+const functionKeys = new WeakMap<object, number>();
+let nextFunctionKey = 0;
 
-function fieldKey(key: string | symbol): string {
-  if (typeof key === 'string') return JSON.stringify(key);
+function symbolId(key: symbol): number {
   let id = symbolKeys.get(key);
   if (id === undefined) {
     id = symbolKeys.size;
     symbolKeys.set(key, id);
   }
-  return `SymbolKey(${id})`;
+  return id;
+}
+
+function fieldKey(key: string | symbol): string {
+  return typeof key === 'string'
+    ? JSON.stringify(key)
+    : `SymbolKey(${symbolId(key)})`;
+}
+
+interface KeyContext {
+  objects: Map<object, number>;
+  identity: boolean;
 }
 
 /**
@@ -50,11 +62,13 @@ function fieldKey(key: string | symbol): string {
  * An object met again, through a cycle or a second reference to it, is a
  * marker naming where it was first met rather than another copy of its
  * contents, so the key grows with the objects a value holds, not with the
- * paths to them (#406). The function never throws.
+ * paths to them (#406). With `identity`, symbols and functions use reference
+ * identities too, for loop invalidation; the default keeps portable display
+ * descriptions for observations. The function never throws.
  */
-export function stableKey(value: unknown): string {
+export function stableKey(value: unknown, identity = false): string {
   try {
-    return keyOf(value, new Map());
+    return keyOf(value, { objects: new Map(), identity });
   } catch {
     return '<unkeyable>';
   }
@@ -64,7 +78,7 @@ export function stableKey(value: unknown): string {
  * The key of `val`. `seen` numbers the objects keyed so far, in the order
  * they were first met.
  */
-function keyOf(val: unknown, seen: Map<object, number>): string {
+function keyOf(val: unknown, seen: KeyContext): string {
   switch (typeof val) {
     case 'string':
       return JSON.stringify(val);
@@ -79,18 +93,27 @@ function keyOf(val: unknown, seen: Map<object, number>): string {
     case 'undefined':
       return 'undefined';
     case 'symbol':
+      if (seen.identity) return `SymbolValue(${symbolId(val)})`;
       // Quote the description: `Symbol('a),Symbol(b')` must not read like
       // two symbols.
       return val.description === undefined
         ? 'Symbol()'
         : `Symbol(${JSON.stringify(val.description)})`;
     case 'function':
+      if (seen.identity) {
+        let id = functionKeys.get(val);
+        if (id === undefined) {
+          id = nextFunctionKey++;
+          functionKeys.set(val, id);
+        }
+        return `<function identity ${id}>`;
+      }
       return `<function ${JSON.stringify(val.name)}>`;
   }
   if (val === null) return 'null';
 
   const obj = val as object;
-  const first = seen.get(obj);
+  const first = seen.objects.get(obj);
   if (first !== undefined) return `<ref ${first}>`;
 
   const className = registeredClassName(obj);
@@ -108,7 +131,7 @@ function keyOf(val: unknown, seen: Map<object, number>): string {
 
   // Every object participates in the graph, including Date/RegExp leaves
   // whose aliases can affect mount-initialized locals (#704).
-  seen.set(obj, seen.size);
+  seen.objects.set(obj, seen.objects.size);
 
   // Read with the built-in methods: a subclass may override them.
   if (val instanceof Date || val instanceof RegExp) {
@@ -154,7 +177,7 @@ function keyOf(val: unknown, seen: Map<object, number>): string {
  * isAtomic), or undefined for any other object. Read with the built-in
  * methods, as a subclass may override them.
  */
-function atomicKey(obj: object, seen: Map<object, number>): string | undefined {
+function atomicKey(obj: object, seen: KeyContext): string | undefined {
   if (obj instanceof ArrayBuffer) {
     return `ArrayBuffer[${new Uint8Array(obj).join(',')}]`;
   }
@@ -193,7 +216,7 @@ function atomicKey(obj: object, seen: Map<object, number>): string | undefined {
 function fieldsOf(
   obj: object,
   keys: readonly (string | symbol)[],
-  seen: Map<object, number>,
+  seen: KeyContext,
 ): string {
   const record = obj as Record<string | symbol, unknown>;
   const body = keys.map((k) => `${fieldKey(k)}:${keyOf(record[k], seen)}`);

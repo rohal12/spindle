@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo } from 'preact/hooks';
 import { useStoryFields } from '../hooks/use-story-fields';
 import { MarkupError, parseMarkup, tokenizeMarkup } from '../markup/parse';
+import { parseGeneration } from '../markup/parse-generation';
 import {
   renderInlineNodes,
   InterfaceContext,
@@ -53,7 +54,7 @@ export function StoryInterface() {
         <span class="error">Error in StoryInterface: {errorMessage(err)}</span>
       );
     }
-  }, [markup]);
+  }, [markup, parseGeneration()]);
 
   useLayoutEffect(declareInterfaceMounted, []);
 

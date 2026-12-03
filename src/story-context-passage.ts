@@ -2,6 +2,7 @@ import { h, render, type ComponentChild } from 'preact';
 import { useErrorBoundary } from 'preact/hooks';
 import { useStoryStore } from './store';
 import { MarkupError, parseMarkup, tokenizeMarkup } from './markup/parse';
+import { parseGeneration } from './markup/parse-generation';
 import type { ASTNode } from './markup/ast';
 import { renderNodes } from './markup/render';
 import { errorMessage } from './utils/error-message';
@@ -61,6 +62,7 @@ export function storyContextErrors(
 let container: HTMLElement | null = null;
 /** The hidden element the container was put in. */
 let wrapper: HTMLElement | null = null;
+let contextGeneration = -1;
 
 /** What shows in place of a StoryContext that can't be rendered. */
 function contextError(err: unknown) {
@@ -84,7 +86,9 @@ function StoryContextView({ ast }: { ast: ASTNode[] }) {
  * throws.
  */
 export function storyContextElement(): Element | null {
-  if (container?.isConnected) return container;
+  const generation = parseGeneration();
+  if (container?.isConnected && contextGeneration === generation)
+    return container;
   // The page lost it: the old tree must not keep following the store
   if (container) {
     render(null, container);
@@ -103,6 +107,7 @@ export function storyContextElement(): Element | null {
   document.body.appendChild(hidden);
   container = el;
   wrapper = hidden;
+  contextGeneration = generation;
 
   let view: ComponentChild;
   try {

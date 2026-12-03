@@ -160,7 +160,7 @@ defineMacro({
     const edited = editedItems(keys.edits, readState());
     keys.edits = controlEditVersion();
     const generations = list.map((item, i) => {
-      const contents = stableKey(item);
+      const contents = stableKey(item, true);
       if (
         keys.generations[i] === undefined ||
         (contents !== keys.contents[i] && !edited(list, item, i))

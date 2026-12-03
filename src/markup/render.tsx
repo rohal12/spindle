@@ -27,7 +27,7 @@ import { isCodeAttribute } from './code-attributes';
 import { errorMessage } from '../utils/error-message';
 import { EMPTY_NAMESPACE } from '../utils/namespace';
 import { authorElement, isHtmlEncoding } from './html-integration';
-import { svgTagName, svgAttributeName } from './svg-names';
+import { svgTagName, svgAttributeName, mathAttributeName } from './svg-names';
 import { parseMarkup } from './parse';
 import { useStoryStore } from '../store';
 import { passageTarget } from '../components/macros/macro-args';
@@ -692,8 +692,9 @@ function decodeText(text: string): string {
 /** A `{` and a sigil starting a reference, in a code attribute. */
 const SIGIL_REFERENCE = /\{[$_@%][\w\\]/;
 
-const attributeNodes = new Map<string, ParsedText>();
-const ATTRIBUTE_CACHE_LIMIT = 2000;
+// Key by the shared parse result: registration changes invalidate decoded
+// attributes along with parseText, and obsolete results can be collected.
+const attributeNodes = new WeakMap<ParsedText, ParsedText>();
 
 /**
  * Parse an author-written attribute value as text-only markup, with the
@@ -702,16 +703,23 @@ const ATTRIBUTE_CACHE_LIMIT = 2000;
  * (`&#123;$x}`) stays literal, and a variable's value is never decoded.
  */
 function parseAttributeValue(value: string): ParsedText {
-  let parsed = attributeNodes.get(value);
+  const source = parseText(value);
+  let parsed = attributeNodes.get(source);
   if (parsed === undefined) {
-    parsed = parseText(value);
+    parsed = source;
     if ('nodes' in parsed && value.includes('&')) {
       parsed = { nodes: mapTextNodes(parsed.nodes, decodeAttributeText) };
     }
-    if (attributeNodes.size >= ATTRIBUTE_CACHE_LIMIT) attributeNodes.clear();
-    attributeNodes.set(value, parsed);
+    attributeNodes.set(source, parsed);
   }
   return parsed;
+}
+
+/** Literal braces need parsing/decoding, but do not bind a native property. */
+function isAttributeBound(value: string): boolean {
+  if (!hasInterpolation(value)) return false;
+  const parsed = parseAttributeValue(value);
+  return 'nodes' in parsed && parsed.nodes.some((node) => node.type !== 'text');
 }
 
 /**
@@ -872,10 +880,14 @@ function HtmlNodeRenderer({ node }: { node: HtmlNode }) {
   const namespace = tag === 'svg' || tag === 'math' ? tag : parentNamespace;
   const errors: AttributeError[] = [];
   const resolved = Object.entries(node.attributes).map(([k, v]): Attribute => [
-    namespace === 'svg' ? svgAttributeName(k) : k,
+    namespace === 'svg'
+      ? svgAttributeName(k)
+      : namespace === 'math'
+        ? mathAttributeName(k)
+        : k,
     resolveAttributeValue(k, v, scope, errors),
     v,
-    hasInterpolation(v),
+    isAttributeBound(v),
   ]);
   const htmlAnnotation =
     namespace === 'math' &&
