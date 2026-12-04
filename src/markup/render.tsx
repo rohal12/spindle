@@ -494,6 +494,25 @@ const BLOCK_ELEMENTS = new Set(
   ).split(' '),
 );
 
+/** Transparent HTML containers can wrap either phrasing or block content. */
+const TRANSPARENT_ELEMENTS = new Set(
+  'a audio canvas del ins map noscript object slot video'.split(' '),
+);
+const blockHtml = new WeakMap<HtmlNode, boolean>();
+
+function isBlockHtml(node: ASTNode): boolean {
+  if (node.type !== 'html') return false;
+  let block = blockHtml.get(node);
+  if (block === undefined) {
+    const tag = node.tag.toLowerCase();
+    block =
+      BLOCK_ELEMENTS.has(tag) ||
+      (TRANSPARENT_ELEMENTS.has(tag) && node.children.some(isBlockHtml));
+    blockHtml.set(node, block);
+  }
+  return block;
+}
+
 /** Split a generated paragraph at literal blocks, shared by both render paths. */
 function paragraphVnodes(
   children: preact.ComponentChildren[],
@@ -1325,8 +1344,7 @@ export function renderNodes(
     }
     const phIdx = components.length;
     components.push(renderSingleNode(node));
-    if (node.type === 'html' && BLOCK_ELEMENTS.has(node.tag.toLowerCase()))
-      ph.blocks.add(components[phIdx]);
+    if (isBlockHtml(node)) ph.blocks.add(components[phIdx]);
     ph.nodes.push(node);
     if (trailingBackslash) chunks.push(ESCAPE_GUARD);
     chunks.push(placeholderHtml(ph.nonce, phIdx));

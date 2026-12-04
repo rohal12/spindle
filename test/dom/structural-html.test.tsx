@@ -11,6 +11,22 @@ function renderMarkup(markup: string): HTMLElement {
 }
 
 describe('structural HTML containers (#423)', () => {
+  it.each(['Caption', '**Caption**'])(
+    'keeps authored links with block content outside paragraphs after %j (#825)',
+    (caption) => {
+      const el = renderMarkup(
+        `<div id="layout">${caption} <a href="https://example.test/"><div id="card">**Card**</div></a></div>`,
+      );
+      const layout = el.querySelector('#layout')!;
+      expect(el.querySelector('a')!.parentElement).toBe(layout);
+      expect(el.querySelector('p #card')).toBeNull();
+      expect(el.querySelector('a #card strong')?.textContent).toBe('Card');
+      expect(el.querySelector('a')!.getAttribute('href')).toBe(
+        'https://example.test/',
+      );
+    },
+  );
+
   it('keeps a Markdown link around its block content (#825)', () => {
     const el = renderMarkup(
       '[Before <div id="card">Card</div> After](https://example.test/)',
@@ -20,6 +36,15 @@ describe('structural HTML containers (#423)', () => {
     expect(el.querySelector('a')?.getAttribute('href')).toBe(
       'https://example.test/',
     );
+    expect(el.querySelector('p #card')).toBeNull();
+  });
+
+  it('keeps nested transparent wrappers around block content (#825)', () => {
+    const el = renderMarkup(
+      'Before <a href="https://example.test/"><ins><div id="card">Card</div></ins></a> After',
+    );
+    expect(el.querySelector('a')!.parentElement).toBe(el);
+    expect(el.querySelector('a > ins > #card')?.textContent).toBe('Card');
     expect(el.querySelector('p #card')).toBeNull();
   });
 

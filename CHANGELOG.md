@@ -18,8 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Markdown rendering and passage formatting bound failed inline HTML scans to the actual paragraph or table cell, even when a later paragraph contains a closer (#824).
-- Authored block HTML stays outside generated Markdown paragraphs, preserving direct children in mixed text/block flex and grid layouts (#825).
-- Headless boots and play sessions let suspended author modules yield to later modules and story readiness while retaining native dependency evaluation (#826).
+- Authored block HTML, including block content in authored links and other transparent containers, stays outside generated Markdown paragraphs, preserving direct children in mixed text/block flex and grid layouts (#825).
+- Headless boots and play sessions let suspended author modules yield to later modules and story readiness while retaining native dependency evaluation, and stop startup if a module fails before boot (#826).
 - Static macro discovery indexes visible bindings across independent scopes that reuse the same local configuration name, including write invalidation (#827).
 
 - Native input values containing literal, escaped or entity-encoded braces keep reader edits across unrelated updates and restore authored defaults on form reset (#818).

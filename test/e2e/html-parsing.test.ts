@@ -113,6 +113,37 @@ it.each(['flex', 'grid'])(
   },
 );
 
+it('keeps authored block links as direct layout children (#825)', async () => {
+  for (const caption of ['Caption', '**Caption**']) {
+    await boot({
+      passages: {
+        Start: encode(
+          `<div id="layout" style="display:flex;gap:20px">${caption} <a id="card" href="https://example.test/"><div>**First** card</div></a><div id="second">Second card</div></div>`,
+        ),
+      },
+    });
+    expect(
+      await page.evaluate(() => {
+        const layout = document.querySelector('#layout')!;
+        const card = document.querySelector('#card')!;
+        const second = document.querySelector('#second')!;
+        return {
+          direct: card.parentElement === layout,
+          sameRow:
+            card.getBoundingClientRect().y === second.getBoundingClientRect().y,
+          paragraph: !!layout.querySelector('p #card'),
+          formatted: card.querySelector('strong')?.textContent,
+        };
+      }),
+    ).toEqual({
+      direct: true,
+      sameRow: true,
+      paragraph: false,
+      formatted: 'First',
+    });
+  }
+});
+
 it('lets independent browser modules release a suspended peer (#826)', async () => {
   await boot({
     head: `<script type="module">

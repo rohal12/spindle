@@ -336,7 +336,9 @@ export async function bootStory(options: BootStoryOptions): Promise<StoryAPI> {
       );
   };
   const start = async () => {
-    await initializeHead(parsed, onError);
+    // A suspended module can fail while a later script is still starting.
+    // Stop before boot even if that script eventually finishes or yields.
+    await Promise.race([initializeHead(parsed, onError), moduleError]);
     return new Promise<StoryAPI>((resolve, reject) => {
       document.addEventListener(':storyready', () => resolve(window.Story), {
         once: true,
