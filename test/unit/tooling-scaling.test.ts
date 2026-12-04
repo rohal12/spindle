@@ -13,6 +13,40 @@ import { splitSigilTemplate } from '../../src/markup/code-attributes';
 import { defaultCodeEnd } from '../../src/markup/code-end';
 import { vi } from 'vitest';
 
+it.each([false, true])(
+  'indexes same-name configs in independent scopes (writes: %s, #827)',
+  (writes) => {
+    const count = 1000;
+    const source = Array.from(
+      { length: count },
+      (_, i) =>
+        `function f${i}(){const config={name:"m${i}"};${writes ? 'config.name = "changed";' : ''}Story.defineMacro(config);}`,
+    ).join('\n');
+    const filter = Array.prototype.filter;
+    let candidates = 0;
+    const spy = vi
+      .spyOn(Array.prototype, 'filter')
+      .mockImplementation(function (
+        this: unknown[],
+        ...args: Parameters<typeof filter>
+      ) {
+        if (this[0] && typeof this[0] === 'object' && 'scope' in this[0])
+          candidates += this.length;
+        return filter.apply(this, args);
+      });
+    let found;
+    try {
+      found = discoverMacros(source);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(found?.map(({ name }) => name)).toEqual(
+      writes ? [] : Array.from({ length: count }, (_, i) => `m${i}`),
+    );
+    expect(candidates).toBeLessThan(count * 20);
+  },
+);
+
 it('bounds raw closer searches across unclosed do openers (#791)', () => {
   const source = '{do}\n'.repeat(800);
   const closer = new RegExp('\\{/do\\s*\\}').source;

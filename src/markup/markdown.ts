@@ -5,6 +5,7 @@ import type {
   Extension,
   Options,
   Resolver,
+  TokenizeContext,
 } from 'micromark-util-types';
 import { gfmTable, gfmTableHtml } from 'micromark-extension-gfm-table';
 import {
@@ -145,9 +146,10 @@ const ALPHA = /[A-Za-z]/;
  * CDATA section (`<![CDATA[`) or a declaration (`<!` and a letter), micromark
  * reads on for the closer (`-->`, `?>`, `]]>`, `>`) to the end of the
  * paragraph, and without one the `<` is text. Many such openers took time
- * quadratic in their number. Where no closer comes later in the whole text,
- * this construct, tried at each `<` before micromark's own, takes the `<`
- * as text at once, as micromark would end up doing.
+ * quadratic in their number. Check micromark's own HTML construct once and
+ * remember failures per closer and text tokenizer. That tokenizer sees only
+ * the current paragraph (or table cell), including container skips: a closer
+ * elsewhere in the document cannot make us rescan its suffix at every `<`.
  *
  * It is tried exactly where micromark tries raw HTML: not in code, link
  * destinations or HTML blocks (which start at a line start and run to their
@@ -158,22 +160,18 @@ const ALPHA = /[A-Za-z]/;
 function unclosedHtml(text: string): Extension {
   // micromark drops a byte order mark, which offsets don't count
   const shift = text.charCodeAt(0) === 0xfeff ? 1 : 0;
-  const comment = text.lastIndexOf('-->');
-  const instruction = text.lastIndexOf('?>');
-  const cdata = text.lastIndexOf(']]>');
-  const declaration = text.lastIndexOf('>');
+  const failures = new WeakMap<TokenizeContext, Set<string>>();
 
-  /** Whether the raw HTML opening at `p` can't be closed. */
-  function unclosed(p: number): boolean {
-    if (text[p] !== '<') return false;
-    // A comment closes with a `-->` from just past `<!`: `<!-->` is one
-    if (text.startsWith('<!--', p)) return comment < p + 2;
-    if (text.startsWith('<![CDATA[', p)) return cdata < p + 9;
+  /** Which potentially unbounded HTML construct opens at `p`. */
+  function opener(p: number): string | undefined {
+    if (text[p] !== '<') return undefined;
+    if (text.startsWith('<!--', p)) return '-->';
+    if (text.startsWith('<![CDATA[', p)) return ']]>';
     if (text[p + 1] === '!' && ALPHA.test(text[p + 2] ?? '')) {
-      return declaration < p + 3;
+      return '>';
     }
-    if (text[p + 1] === '?') return instruction < p + 2 && !emailAutolink(p);
-    return false;
+    if (text[p + 1] === '?') return '?>';
+    return undefined;
   }
 
   /** Whether an email autolink opens at `p`, as micromark reads one. */
@@ -213,12 +211,29 @@ function unclosedHtml(text: string): Extension {
     resolveTo: joinData,
     tokenize(effects, ok, nok) {
       const at = this.now().offset + shift;
-      return (code) => {
-        if (code !== 60 || !unclosed(at)) return nok(code);
+      const kind = opener(at);
+      const self = this;
+      const data = (code: Code) => {
+        if (kind === '?>' && emailAutolink(at)) return nok(code);
         effects.enter('data');
         effects.consume(code);
         effects.exit('data');
         return ok;
+      };
+      return (code) => {
+        if (code !== 60 || !kind) return nok(code);
+        if (failures.get(self)?.has(kind)) return data(code);
+        const constructs = self.parser.constructs.text[60] ?? [];
+        const html = (
+          Array.isArray(constructs) ? constructs : [constructs]
+        ).find((item) => item.name === 'htmlText');
+        if (!html) return nok(code);
+        return effects.check(html, nok, (code) => {
+          let failed = failures.get(self);
+          if (!failed) failures.set(self, (failed = new Set()));
+          failed.add(kind);
+          return data(code);
+        })(code);
       };
     },
   };

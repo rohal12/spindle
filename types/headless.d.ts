@@ -24,7 +24,9 @@ export interface BootStoryOptions {
  * Retains head assets and awaits applicable external author stylesheets before
  * following head scripts and story defaults. Happy DOM CSS loading is enabled; other
  * DOM hosts must provide a stylesheet resource loader. Excludes the compiled
- * format's runtime. Asset initialization failures reject.
+ * format's runtime. Suspended modules yield to later scripts and story boot.
+ * Asset initialization failures reject; module failures after readiness emit
+ * an `error` event on the window.
  */
 export function bootStory(options: BootStoryOptions): Promise<StoryAPI>;
 

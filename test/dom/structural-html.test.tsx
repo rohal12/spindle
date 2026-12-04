@@ -11,6 +11,81 @@ function renderMarkup(markup: string): HTMLElement {
 }
 
 describe('structural HTML containers (#423)', () => {
+  it('keeps a Markdown link around its block content (#825)', () => {
+    const el = renderMarkup(
+      '[Before <div id="card">Card</div> After](https://example.test/)',
+    );
+    expect(el.querySelector('a #card')?.textContent).toBe('Card');
+    expect(el.querySelectorAll('a')).toHaveLength(1);
+    expect(el.querySelector('a')?.getAttribute('href')).toBe(
+      'https://example.test/',
+    );
+    expect(el.querySelector('p #card')).toBeNull();
+  });
+
+  it.each(['&nbsp;', '\u00a0'])(
+    'preserves authored %j between blocks (#825)',
+    (space) => {
+      const el = renderMarkup(
+        `<div id="layout">Caption <div>One</div>${space}<div>Two</div></div>`,
+      );
+      expect(el.querySelector('#layout')!.textContent).toBe(
+        'Caption One\u00a0Two',
+      );
+      expect(el.querySelectorAll('#layout > div')).toHaveLength(2);
+    },
+  );
+
+  it.each(['Caption ', '**Caption** '])(
+    'keeps block children direct after %j (#825)',
+    (caption) => {
+      const el = renderMarkup(
+        `<div id="layout">${caption}<div id="first">**First** card</div><div id="second">Second card</div>After <span>inline</span></div>`,
+      );
+      const layout = el.querySelector('#layout')!;
+      expect(el.querySelector('#first')!.parentElement).toBe(layout);
+      expect(el.querySelector('#second')!.parentElement).toBe(layout);
+      expect(el.querySelector('#first > p > strong')?.textContent).toBe(
+        'First',
+      );
+      expect(layout.firstElementChild?.localName).toBe('p');
+      expect(layout.lastElementChild?.outerHTML).toBe(
+        '<p>After <span>inline</span></p>',
+      );
+    },
+  );
+
+  it('separates authored paragraphs, headings and lists from surrounding prose (#825)', () => {
+    const el = renderMarkup(
+      'Before <p>paragraph</p><h2>heading</h2><ul><li>item</li></ul> After',
+    );
+    expect(Array.from(el.children).map((c) => c.localName)).toEqual([
+      'p',
+      'p',
+      'h2',
+      'ul',
+      'p',
+    ]);
+    expect(el.querySelector('p p, p h2, p ul')).toBeNull();
+  });
+
+  it.each(['code ', ''])(
+    'keeps emphasis and %j code placeholders around blocks (#825)',
+    (prefix) => {
+      const el = renderMarkup(
+        `*Before <div id="block">card</div> After*\n\n\`${prefix}<div id="code">card</div>\``,
+      );
+      expect(Array.from(el.children).map((c) => c.localName)).toEqual([
+        'em',
+        'p',
+      ]);
+      expect(el.querySelector('em #block')).not.toBeNull();
+      expect(el.querySelector('p #block')).toBeNull();
+      expect(el.querySelector('em')?.textContent).toBe('Before card After');
+      expect(el.querySelector('p code #code')).not.toBeNull();
+    },
+  );
+
   it('keeps table rows separated by blank lines direct children of the section', () => {
     const el = renderMarkup(
       '<table id="t"><tbody><tr><td>Long description here</td><td>A</td></tr>\n\n<tr><td>X</td><td>B</td></tr></tbody></table>',

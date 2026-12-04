@@ -20,12 +20,12 @@ interface Group {
   parent: Group | undefined;
 }
 
-/** Search arbitrary (also recovered, overlapping) bracket intervals. */
-class GroupIndex {
+/** Search bracket or binding intervals, including recovered overlaps. */
+class GroupIndex<T extends { open: number; close: number } = Group> {
   private readonly size: number;
   private readonly ends: number[];
 
-  constructor(private readonly groups: readonly Group[]) {
+  constructor(private readonly groups: readonly T[]) {
     let size = 1;
     while (size < groups.length) size *= 2;
     this.size = size;
@@ -37,20 +37,19 @@ class GroupIndex {
     }
   }
 
-  /** Latest opener before `at` whose closer follows it, in logarithmic time. */
-  containing(at: number): Group | undefined {
-    const find = (
-      node: number,
-      start: number,
-      end: number,
-    ): Group | undefined => {
+  /** Latest enclosing interval; disjoint subtrees need no candidate checks. */
+  containing(at: number, accepts?: (group: T) => boolean): T | undefined {
+    const find = (node: number, start: number, end: number): T | undefined => {
       if (
         start >= this.groups.length ||
         this.groups[start]!.open >= at ||
         this.ends[node]! <= at
       )
         return undefined;
-      if (end - start === 1) return this.groups[start];
+      if (end - start === 1) {
+        const group = this.groups[start]!;
+        return !accepts || accepts(group) ? group : undefined;
+      }
       const mid = (start + end) >>> 1;
       return find(node * 2 + 1, mid, end) ?? find(node * 2, start, mid);
     };
@@ -77,6 +76,31 @@ interface Binding {
    * property of it set): `scope` is then that of the declaration it writes to.
    */
   write?: true;
+}
+
+interface BindingScope {
+  open: number;
+  close: number;
+  bindings: Binding[];
+}
+
+/** Reuse interval lookup for bindings, grouping equal visibility starts. */
+function indexBindings(bindings: Binding[]): GroupIndex<BindingScope> {
+  const scopes = new Map<number, BindingScope>();
+  for (const binding of bindings) {
+    const { start, end } = binding.scope;
+    let scope = scopes.get(start);
+    if (!scope) {
+      // GroupIndex uses exclusive openers; binding scopes include their start.
+      scopes.set(
+        start,
+        (scope = { open: start - 1, close: end, bindings: [] }),
+      );
+    }
+    scope.close = Math.max(scope.close, end);
+    scope.bindings.push(binding);
+  }
+  return new GroupIndex([...scopes.values()].sort((a, b) => a.open - b.open));
 }
 
 const CLOSERS: Record<string, Kind> = { '}': '{', ')': '(', ']': '[' };
@@ -125,7 +149,7 @@ export class Bindings {
   >();
   private readonly facts = new Map<
     ReadonlySet<string>,
-    Map<string, Binding[]>
+    Map<string, GroupIndex<BindingScope>>
   >();
   private readonly top: Scope = { start: -1, end: Infinity };
 
@@ -178,21 +202,21 @@ export class Bindings {
   private readBindings(
     name: string,
     properties: ReadonlySet<string>,
-  ): Binding[] {
+  ): GroupIndex<BindingScope> {
     const bindings: Binding[] = [];
     for (const at of this.identifiers.get(name) ?? []) {
       const binding = this.bindingAt(at, name.length, properties);
       if (binding) bindings.push(binding);
     }
     // A write is to the declaration it sees: in the scope of that one
-    const declarations = bindings.filter((b) => !b.write);
+    const declarations = indexBindings(bindings.filter((b) => !b.write));
     for (const b of bindings) {
       if (b.write) {
         b.scope =
           this.innermostVisible(declarations, b.at)[0]?.scope ?? this.top;
       }
     }
-    return bindings;
+    return indexBindings(bindings);
   }
 
   /**
@@ -200,19 +224,21 @@ export class Bindings {
    * the scope is the use's, and a binding comes before it, unless the use is
    * in a function of its own.
    */
-  private innermostVisible(bindings: Binding[], at: number): Binding[] {
+  private innermostVisible(
+    bindings: GroupIndex<BindingScope>,
+    at: number,
+  ): Binding[] {
     const useFunction = this.functionStart(at);
-    const visible = bindings.filter(
-      (b) =>
-        b.scope.start <= at &&
-        at < b.scope.end &&
-        (!b.ordered || b.at < at || this.functionStart(b.at) !== useFunction),
-    );
-    const innermost = visible.reduce(
-      (start, b) => Math.max(start, b.scope.start),
-      -Infinity,
-    );
-    return visible.filter((b) => b.scope.start === innermost);
+    let visible: Binding[] = [];
+    bindings.containing(at, (scope) => {
+      visible = scope.bindings.filter(
+        (b) =>
+          at < b.scope.end &&
+          (!b.ordered || b.at < at || this.functionStart(b.at) !== useFunction),
+      );
+      return visible.length > 0;
+    });
+    return visible;
   }
 
   // -- the brackets ---------------------------------------------------------

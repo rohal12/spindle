@@ -136,6 +136,7 @@ export const WidgetChildrenContext = createContext<WidgetChildren | null>(null);
 interface Placeholders {
   nonce: string;
   components: preact.ComponentChildren[];
+  blocks: Set<preact.ComponentChildren>;
   /**
    * Per placeholder, its node, for use in an attribute (image alt text, a
    * link title), where it stands for its text (see interpolation.ts).
@@ -385,9 +386,16 @@ function convertDomNode(
     const children = Array.from(el.childNodes).map((child, i) =>
       convertDomNode(child, i, ph),
     );
+    // A link or emphasis wrapper containing a literal block stays intact,
+    // outside generated paragraphs. Code placeholders retain their existing
+    // inline behavior, including when a code span contains only one token.
+    const containsBlock =
+      tag !== 'code' && children.some((child) => ph.blocks.has(child));
+    if (tag === 'p' && containsBlock) return paragraphVnodes(children, ph);
 
+    let element: preact.ComponentChildren;
     if (placeholders) {
-      return (
+      element = (
         <PlaceholderAttributes
           key={key}
           tag={tag}
@@ -398,26 +406,29 @@ function convertDomNode(
           children={children}
         />
       );
+    } else {
+      const { props, direct } = splitAttributes(attributes, foreign, tag);
+      element =
+        direct.length > 0 ? (
+          <DirectAttributes
+            key={key}
+            tag={tag}
+            props={props}
+            direct={direct}
+            math={el.namespaceURI === MATH_NAMESPACE}
+            children={children}
+          />
+        ) : (
+          authorElement(
+            tag,
+            { ...props, key },
+            children,
+            el.namespaceURI === MATH_NAMESPACE,
+          )
+        );
     }
-    const { props, direct } = splitAttributes(attributes, foreign, tag);
-    if (direct.length > 0) {
-      return (
-        <DirectAttributes
-          key={key}
-          tag={tag}
-          props={props}
-          direct={direct}
-          math={el.namespaceURI === MATH_NAMESPACE}
-          children={children}
-        />
-      );
-    }
-    return authorElement(
-      tag,
-      { ...props, key },
-      children,
-      el.namespaceURI === MATH_NAMESPACE,
-    );
+    if (containsBlock) ph.blocks.add(element);
+    return element;
   }
   return null;
 }
@@ -473,6 +484,43 @@ const INLINE_ELEMENTS = new Set([
   'var',
   'wbr',
 ]);
+
+/** Literal block elements must stay outside generated Markdown paragraphs. */
+const BLOCK_ELEMENTS = new Set(
+  (
+    'address article aside blockquote details dialog div dl dt dd fieldset ' +
+    'figcaption figure footer form h1 h2 h3 h4 h5 h6 header hgroup hr li ' +
+    'main menu nav ol p pre search section table ul'
+  ).split(' '),
+);
+
+/** Split a generated paragraph at literal blocks, shared by both render paths. */
+function paragraphVnodes(
+  children: preact.ComponentChildren[],
+  ph: Placeholders,
+): preact.ComponentChildren {
+  const result: preact.ComponentChildren[] = [];
+  let run: preact.ComponentChildren[] = [];
+  const flush = () => {
+    if (
+      run.some(
+        (child) =>
+          typeof child !== 'string' ||
+          skipChars(child, 0, 1, EDGE_WS) < child.length,
+      )
+    )
+      result.push(h('p', null, run));
+    run = [];
+  };
+  for (const child of children) {
+    if (ph.blocks.has(child)) {
+      flush();
+      result.push(child);
+    } else run.push(child);
+  }
+  flush();
+  return <>{result}</>;
+}
 
 /**
  * Attributes that Preact keeps as DOM properties on author HTML elements
@@ -1200,7 +1248,7 @@ function buildPlainTextVnodes(
   const children = expandPlaceholderText(trimLineEdges(core), ph).filter(
     (part) => part !== '',
   );
-  return unwrapParagraphs ? <>{children}</> : h('p', null, children);
+  return unwrapParagraphs ? <>{children}</> : paragraphVnodes(children, ph);
 }
 
 /**
@@ -1262,6 +1310,7 @@ export function renderNodes(
   const ph: Placeholders = {
     nonce: Math.random().toString(36).slice(2, 10) || '0',
     components,
+    blocks: new Set(),
     nodes: [],
   };
   const chunks: string[] = [];
@@ -1276,6 +1325,8 @@ export function renderNodes(
     }
     const phIdx = components.length;
     components.push(renderSingleNode(node));
+    if (node.type === 'html' && BLOCK_ELEMENTS.has(node.tag.toLowerCase()))
+      ph.blocks.add(components[phIdx]);
     ph.nodes.push(node);
     if (trailingBackslash) chunks.push(ESCAPE_GUARD);
     chunks.push(placeholderHtml(ph.nonce, phIdx));
