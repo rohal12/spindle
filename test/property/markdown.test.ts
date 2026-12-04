@@ -129,4 +129,25 @@ describe('markdownToHtml running time', { timeout: LINEAR_TIMEOUT }, () => {
       expectLinear(prefix + 'a<!--'.repeat(500), prefix + 'a<!--'.repeat(4000));
     },
   );
+
+  it.each([
+    ['<!--', '-->'],
+    ['<?', '?>'],
+    ['<![CDATA[', ']]>'],
+    ['<!A', '>'],
+  ])(
+    'bounds %s scans when its closer is in another paragraph (#824)',
+    (open, close) => {
+      const source = (n: number) => 'a ' + open.repeat(n) + '\n\n' + close;
+      expectLinear(source(250), source(2000));
+    },
+  );
+
+  it.each(['\n\n', '\r\n\r\n', '\r\r', '\n# heading\n', '\n\n> '])(
+    'keeps paragraph-local HTML behavior across %j (#824)',
+    (boundary) => {
+      const text = 'a <?<? <!-- <![CDATA[ <!A' + boundary + '?> --> ]]> >';
+      expect(markdownToHtml(text)).toBe(reference(text, false));
+    },
+  );
 });

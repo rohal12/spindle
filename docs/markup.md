@@ -163,6 +163,8 @@ HTML tags work directly in passage content. A tag is `<` followed by a name (a l
 
 Void tags (`area`, `base`, `br`, `col`, `embed`, `hr`, `img`, `input`, `link`, `meta`, `param`, `source`, `track`, `wbr`) are self-closing and need no closing tag (a redundant one such as `</input>` is ignored). A tag ending in `/>` closes itself too. All other tags require a closing tag, and elements must nest: `<b><i>x</b></i>` is an error.
 
+Block elements such as `<div>`, headings and lists stay outside generated Markdown paragraphs. Mixing a caption with block children preserves their direct parent, including flex and grid layouts; text around and inside those blocks still supports Markdown.
+
 ```
 <div class="box">
   <strong>Bold text</strong> and <em>emphasis</em>.

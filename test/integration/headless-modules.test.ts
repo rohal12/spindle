@@ -173,6 +173,50 @@ it('runs distinct inline modules even when their sources match (#815)', async ()
   }
 });
 
+it('lets a later independent module release a suspended module (#826)', async () => {
+  const session = await openPlaySession({
+    trusted: true,
+    stepTimeoutMs: 2000,
+    html: html(`
+    <script type="module">
+      await new Promise(resolve => { globalThis.releasePeer = resolve; });
+      globalThis.headValue = 73;
+    </script>
+    <script type="module">globalThis.releasePeer();</script>`),
+  });
+  try {
+    expect((await session.observe()).text).toBe('Health: 73');
+  } finally {
+    await session.close();
+  }
+});
+
+it.each(['inline', 'dependency', 'cached'])(
+  'boots past a %s module awaiting story readiness (#826)',
+  async (kind) => {
+    const source = `await new Promise(resolve => document.addEventListener(':storyready', resolve, { once: true }));
+    window.Story.set('health', 73);`;
+    const url = `data:text/javascript,${encodeURIComponent(source)}`;
+    const module = `<script type="module" src="${url}"></script>`;
+    const head =
+      kind === 'inline'
+        ? `<script type="module">${source}</script>`
+        : kind === 'dependency'
+          ? `<script type="module">import ${JSON.stringify(url)};</script>`
+          : module + module;
+    const session = await openPlaySession({
+      trusted: true,
+      stepTimeoutMs: 2000,
+      html: html(head),
+    });
+    try {
+      expect(await session.get(['health'])).toEqual({ health: 73 });
+    } finally {
+      await session.close();
+    }
+  },
+);
+
 it('keeps native file and data modules working (#815)', async () => {
   const directory = mkdtempSync(resolve(tmpdir(), 'spindle-head-modules-'));
   try {

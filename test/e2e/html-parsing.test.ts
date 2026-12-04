@@ -34,13 +34,14 @@ interface StoryOptions {
   /** Passage name → its <tw-passagedata> content, as written into the HTML. */
   passages: Record<string, string>;
   script?: string;
+  head?: string;
 }
 
 /**
  * Boot a story in a new page, its start passage the first one, and wait for
  * the passage.
  */
-async function boot({ passages, script = '' }: StoryOptions) {
+async function boot({ passages, script = '', head = '' }: StoryOptions) {
   await page?.close();
   page = await browser.newPage();
   const all = { ...passages, StoryVariables: passages.StoryVariables ?? '' };
@@ -56,7 +57,8 @@ async function boot({ passages, script = '' }: StoryOptions) {
     '</tw-storydata>';
   const html = template
     .replace('{{STORY_NAME}}', () => 'Probe')
-    .replace('{{STORY_DATA}}', () => data);
+    .replace('{{STORY_DATA}}', () => data)
+    .replace('<head>', () => '<head>' + head);
   await page.route(STORY_URL, (route) =>
     route.fulfill({ contentType: 'text/html', body: html }),
   );
@@ -76,6 +78,97 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await browser?.close();
+});
+
+it.each(['flex', 'grid'])(
+  'keeps mixed text and block HTML as direct %s items (#825)',
+  async (display) => {
+    for (const caption of ['Caption', '**Caption**']) {
+      await boot({
+        passages: {
+          Start: encode(
+            `<div id="layout" style="display:${display};grid-template-columns:repeat(3, 1fr);gap:20px">${caption} <div id="first">**First** card</div><div id="second">Second card</div></div>`,
+          ),
+        },
+      });
+      const layout = await page.evaluate(() => {
+        const parent = document.querySelector('#layout')!;
+        const first = document.querySelector('#first')!;
+        const second = document.querySelector('#second')!;
+        return {
+          direct:
+            first.parentElement === parent && second.parentElement === parent,
+          sameRow:
+            first.getBoundingClientRect().y ===
+            second.getBoundingClientRect().y,
+          formatted: first.querySelector('strong')?.textContent,
+        };
+      });
+      expect(layout).toEqual({
+        direct: true,
+        sameRow: true,
+        formatted: 'First',
+      });
+    }
+  },
+);
+
+it('keeps authored block links as direct layout children (#825)', async () => {
+  for (const caption of ['Caption', '**Caption**']) {
+    await boot({
+      passages: {
+        Start: encode(
+          `<div id="layout" style="display:flex;gap:20px">${caption} <a id="card" href="https://example.test/"><div>**First** card</div></a><div id="second">Second card</div></div>`,
+        ),
+      },
+    });
+    expect(
+      await page.evaluate(() => {
+        const layout = document.querySelector('#layout')!;
+        const card = document.querySelector('#card')!;
+        const second = document.querySelector('#second')!;
+        return {
+          direct: card.parentElement === layout,
+          sameRow:
+            card.getBoundingClientRect().y === second.getBoundingClientRect().y,
+          paragraph: !!layout.querySelector('p #card'),
+          formatted: card.querySelector('strong')?.textContent,
+        };
+      }),
+    ).toEqual({
+      direct: true,
+      sameRow: true,
+      paragraph: false,
+      formatted: 'First',
+    });
+  }
+});
+
+it('lets independent browser modules release a suspended peer (#826)', async () => {
+  await boot({
+    head: `<script type="module">
+      await new Promise(resolve => { globalThis.releasePeer = resolve; });
+      globalThis.browserHeadValue = 73;
+    </script><script type="module">globalThis.releasePeer();</script>`,
+    passages: {
+      Start: 'Health: {$health}',
+      StoryVariables: '$health = globalThis.browserHeadValue || 0',
+    },
+  });
+  expect(await page.textContent('[data-passage]')).toContain('Health: 73');
+});
+
+it('lets browser modules await story readiness (#826)', async () => {
+  await boot({
+    head: `<script type="module">
+      await new Promise(resolve => document.addEventListener(':storyready', resolve, { once: true }));
+      Story.set('health', 73);
+    </script>`,
+    passages: { Start: 'Health: {$health}', StoryVariables: '$health = 0' },
+  });
+  await page.waitForFunction(() => Story.get('health') === 73);
+  await page.evaluate(() => Story.waitForActions());
+  expect(await page.textContent('[data-passage]')).toContain('Health: 73');
 });
 
 it('observes visible SVG text without style and script source (#738)', async () => {

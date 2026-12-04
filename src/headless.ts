@@ -37,6 +37,37 @@ export interface BootStoryOptions {
 
 let booted = false;
 
+/** Load a module graph, then let evaluation run until it completes or yields. */
+async function startHeadModule(
+  url: string,
+  onError: (error: unknown) => void,
+): Promise<void> {
+  const key = `spindle-module-${randomUUID()}`;
+  const globals = globalThis as unknown as Record<string, unknown>;
+  const started = new Promise<void>((resolve) => {
+    globals[key] = resolve;
+  });
+  const marker = `data:text/javascript,${encodeURIComponent(`globalThis[${JSON.stringify(key)}]();`)}`;
+  // All static dependencies are loaded and linked before evaluation starts.
+  // The first dependency signals that point even when the author's graph is
+  // suspended in a dependency's top-level await. A wrapper leaves authored
+  // module identity, cycles, relative imports and import.meta.url intact.
+  const wrapper = `data:text/javascript,${encodeURIComponent(`import ${JSON.stringify(marker)}; import ${JSON.stringify(url)};`)}`;
+  const evaluation = import(/* @vite-ignore */ wrapper);
+  void evaluation.catch(onError);
+  try {
+    await Promise.race([started, evaluation]);
+    // Drain synchronous evaluation and its microtasks before the next script.
+    // Completion of a top-level await is not a prerequisite for story boot.
+    await Promise.race([
+      evaluation,
+      new Promise<void>((resolve) => setImmediate(resolve)),
+    ]);
+  } finally {
+    delete globals[key];
+  }
+}
+
 /** Resolve explicitly: some DOM shims ignore <base> in script.src. */
 function headScriptUrl(script: HTMLScriptElement): string | undefined {
   const src = script.getAttribute('src');
@@ -127,7 +158,10 @@ async function initializeStylesheets(
 }
 
 /** Install head content inertly, then run author scripts in the boot realm. */
-async function initializeHead(parsed: Document): Promise<void> {
+async function initializeHead(
+  parsed: Document,
+  onError: (error: unknown) => void,
+): Promise<void> {
   // Older compiled formats have no marker. Recognize their Vite entry by
   // its runtime events too, so an author's crossorigin module is retained.
   const legacy = parsed.head.querySelector(
@@ -187,7 +221,7 @@ async function initializeHead(parsed: Document): Promise<void> {
     }
     const run = async () => {
       if (module) {
-        await import(/* @vite-ignore */ moduleUrls.get(script)!);
+        await startHeadModule(moduleUrls.get(script)!, onError);
       } else {
         let source = script.textContent ?? '';
         const sourceUrl = headScriptUrl(script);
@@ -248,7 +282,9 @@ async function initializeHead(parsed: Document): Promise<void> {
  * Head assets are retained; applicable external stylesheets finish loading
  * before following author scripts and story defaults. Happy DOM CSS loading is enabled;
  * other DOM hosts must provide a stylesheet resource loader. Asset loading
- * and author script initialization failures reject.
+ * and author script initialization failures reject. Suspended author modules
+ * yield to later scripts and story boot; failures after readiness emit `error`
+ * on the window, as in a browser.
  */
 export async function bootStory(options: BootStoryOptions): Promise<StoryAPI> {
   if (typeof document === 'undefined') {
@@ -284,18 +320,41 @@ export async function bootStory(options: BootStoryOptions): Promise<StoryAPI> {
   const root = document.createElement('div');
   root.id = 'root';
   document.body.replaceChildren(document.importNode(storyData, true), root);
-  await initializeHead(parsed);
-
-  return new Promise<StoryAPI>((resolve, reject) => {
-    document.addEventListener(':storyready', () => resolve(window.Story), {
-      once: true,
-    });
-    try {
-      boot();
-    } catch (err) {
-      reject(err);
-    }
+  let finished = false;
+  let moduleFailed!: (error: unknown) => void;
+  const moduleError = new Promise<never>((_, reject) => {
+    moduleFailed = reject;
   });
+  const onError = (error: unknown) => {
+    if (!finished) moduleFailed(error);
+    else
+      window.dispatchEvent(
+        new ErrorEvent('error', {
+          error,
+          message: error instanceof Error ? error.message : String(error),
+        }),
+      );
+  };
+  const start = async () => {
+    // A suspended module can fail while a later script is still starting.
+    // Stop before boot even if that script eventually finishes or yields.
+    await Promise.race([initializeHead(parsed, onError), moduleError]);
+    return new Promise<StoryAPI>((resolve, reject) => {
+      document.addEventListener(':storyready', () => resolve(window.Story), {
+        once: true,
+      });
+      try {
+        boot();
+      } catch (err) {
+        reject(err);
+      }
+    });
+  };
+  try {
+    return await Promise.race([start(), moduleError]);
+  } finally {
+    finished = true;
+  }
 }
 
 /**
