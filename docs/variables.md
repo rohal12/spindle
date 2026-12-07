@@ -316,6 +316,8 @@ Locals can be modified within their scope using `{set}`:
 {/for}
 ```
 
+Read-only `{set}` and `{do}` computations preserve input identity for strict comparisons and native array membership queries such as `$items.indexOf(@item)`. Locals that came from a story, temporary or transient value compare as that same input. Code that may edit an input, call author code, or invoke a getter or object coercion uses isolated local copies.
+
 Nested fields and in-place methods work too. A local is a **copy** of the value it was bound from, so changing it never touches the source collection or story variable:
 
 ```

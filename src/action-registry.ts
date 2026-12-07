@@ -1,4 +1,7 @@
-import { isReaderVisible } from './utils/element-visibility';
+import {
+  isReaderVisible,
+  type DetailsSummaries,
+} from './utils/element-visibility';
 import { isFullyRevealed } from './utils/type-reveal';
 import { readOnlyValue } from './execute-mutation';
 import { emit } from './event-emitter';
@@ -303,14 +306,17 @@ function effectiveAction(action: StoryAction): StoryAction {
 }
 
 /** Whether any connected instance of this action is visible to a reader. */
-export function isActionVisible(action: StoryAction): boolean {
+export function isActionVisible(
+  action: StoryAction,
+  summaries?: DetailsSummaries,
+): boolean {
   const elements = actionElements(action.id);
   // Older custom actions need not associate a DOM control. Keep those
   // registrations available; built-ins and associated custom controls are
   // filtered against the live DOM.
   return (
     elements.length === 0 ||
-    elements.some((el) => isReaderVisible(el) && isFullyRevealed(el))
+    elements.some((el) => isReaderVisible(el, summaries) && isFullyRevealed(el))
   );
 }
 

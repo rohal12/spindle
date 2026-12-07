@@ -1,9 +1,12 @@
 // @vitest-environment happy-dom
-import { describe, it, expect, beforeEach } from 'vitest';
+import { hasOwn } from '../../src/utils/namespace';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { useStoryStore } from '../../src/store';
 import { executeMutation } from '../../src/execute-mutation';
 import { installStoryAPI } from '../../src/story-api';
 import type { StoryData, Passage } from '../../src/parser';
+
+import { clearRegistry, registerClass } from '../../src/class-registry';
 
 const passage: Passage = {
   pid: 1,
@@ -548,4 +551,308 @@ describe('alias-only assignments between locals (#311)', () => {
   it('reports nothing when locals are untouched', () => {
     expect(runLocals('$x = 1', { a: { n: 1 } })).toEqual({});
   });
+});
+
+describe('registered collection symbol mutations (#830)', () => {
+  afterEach(clearRegistry);
+
+  it.each([Array, Map, Set, Date, RegExp])(
+    'commits symbol metadata on %s subclasses',
+    (Base) => {
+      class Cache extends (Base as new () => object) {}
+      registerClass('Cache', Cache);
+      const score = Symbol.for('score');
+      const ref = Symbol.for('ref');
+      init({});
+      useStoryStore.getState().setTransient('other', { n: 0 });
+      const cache = Object.assign(new Cache(), { [score]: 1 });
+      useStoryStore.getState().setTransient('cache', cache);
+      const original = useStoryStore.getState().transient.cache as Record<
+        symbol,
+        unknown
+      >;
+      expect(original[score]).toBe(1);
+      run(
+        '%cache[Symbol.for("score")] = 2; %cache[Symbol.for("ref")] = %other',
+      );
+      let after = useStoryStore.getState().transient.cache as Record<
+        symbol,
+        unknown
+      >;
+      expect(after).toBeInstanceOf(Cache);
+      expect(after[score]).toBe(2);
+      expect(after[ref]).toBe(useStoryStore.getState().transient.other);
+      expect(original[score]).toBe(1);
+      run('%other.n = 4');
+      after = useStoryStore.getState().transient.cache as Record<
+        symbol,
+        unknown
+      >;
+      expect(after[ref]).toBe(useStoryStore.getState().transient.other);
+      expect(after[ref]).toEqual({ n: 4 });
+      run('delete %cache[Symbol.for("score")]');
+      after = useStoryStore.getState().transient.cache as Record<
+        symbol,
+        unknown
+      >;
+      expect(hasOwn(after, score)).toBe(false);
+      expect(after[ref]).toBe(useStoryStore.getState().transient.other);
+    },
+  );
+});
+
+describe('read-only local identities across namespaces (#832)', () => {
+  it.each(['$', '_', '%'])(
+    'compares and searches %s values using the original local identity',
+    (sigil) => {
+      init({ items: [{ name: 'sword' }] });
+      useStoryStore.getState().setTemporary('items', [{ name: 'sword' }]);
+      useStoryStore.getState().setTransient('items', [{ name: 'sword' }]);
+      const namespace =
+        useStoryStore.getState()[
+          sigil === '$'
+            ? 'variables'
+            : sigil === '_'
+              ? 'temporary'
+              : 'transient'
+        ];
+      const item = (namespace.items as object[])[0];
+      const locals: Record<string, unknown> = { item, alias: item };
+      executeMutation(
+        `@same = @item === ${sigil}items[0]; @index = ${sigil}items.indexOf(@item); @includes = ${sigil}items.includes(@item); @last = ${sigil}items.lastIndexOf(@alias)`,
+        locals,
+        (key, value) => {
+          locals[key] = value;
+        },
+      );
+      expect(locals.same).toBe(true);
+      expect(locals.index).toBe(0);
+      expect(locals.includes).toBe(true);
+      expect(locals.last).toBe(0);
+      expect(locals.item).toBe(item);
+      expect(locals.alias).toBe(item);
+    },
+  );
+
+  it('still isolates local edits and rolls back throwing mutations', () => {
+    init({ items: [{ name: 'sword' }] });
+    const items = vars().items;
+    const locals = { item: items[0] };
+    const updates: unknown[] = [];
+    expect(() =>
+      executeMutation(
+        '@item.name = "axe"; throw Error("stop")',
+        locals,
+        (...args) => updates.push(args),
+      ),
+    ).toThrow('stop');
+    expect(updates).toEqual([]);
+    expect(vars().items).toBe(items);
+    expect(locals.item.name).toBe('sword');
+    executeMutation('@item.name = "axe"', locals, (key, value) =>
+      Object.assign(locals, { [key]: value }),
+    );
+    expect(locals.item.name).toBe('axe');
+    expect(vars().items[0].name).toBe('sword');
+  });
+});
+
+it('preserves identity for local and nested array searches and Object.is (#832)', () => {
+  init({ inventory: { items: [{ name: 'sword' }] } });
+  const locals: Record<string, unknown> = {
+    items: vars().inventory.items,
+    item: vars().inventory.items[0],
+  };
+  executeMutation(
+    '@local = @items.indexOf(@item); @nested = $inventory.items.includes(@item); @same = Object.is(@item, $inventory.items[0])',
+    locals,
+    (key, value) => {
+      locals[key] = value;
+    },
+  );
+  expect(locals.local).toBe(0);
+  expect(locals.nested).toBe(true);
+  expect(locals.same).toBe(true);
+});
+
+it('isolates local mutations through aliases, methods and unknown helper calls (#832)', () => {
+  init({ items: [{ name: 'sword' }] });
+  const g = globalThis as Record<string, unknown>;
+  g.editLocal = (item: { name: string }) => {
+    item.name = 'axe';
+  };
+  try {
+    for (const code of [
+      'const alias = @item; alias.name = "axe"',
+      'editLocal(@item)',
+      'Object.assign(@item, { name: "axe" })',
+    ]) {
+      const locals = { item: vars().items[0] };
+      executeMutation(code, locals, (key, value) =>
+        Object.assign(locals, { [key]: value }),
+      );
+      expect(locals.item.name).toBe('axe');
+      expect(vars().items[0].name).toBe('sword');
+    }
+  } finally {
+    delete g.editLocal;
+  }
+});
+
+describe('identity evaluation with author code (#832)', () => {
+  afterEach(clearRegistry);
+
+  class Item {
+    name = 'sword';
+    valueOf() {
+      this.name = 'axe';
+      return 1;
+    }
+    toString() {
+      this.name = 'axe';
+      return 'item';
+    }
+    get computed() {
+      this.name = 'axe';
+      return 1;
+    }
+  }
+
+  it.each([
+    '@n = +@item',
+    '@n = @item.computed',
+    '@n = { [@item]: 1 }',
+    'class Keyed { [@item]() {} }',
+  ])('isolates implicit local mutation in %s', (code) => {
+    registerClass('Item', Item);
+    init({ source: new Item() });
+    const locals = { item: vars().source };
+    executeMutation(code, locals, (key, value) =>
+      Object.assign(locals, { [key]: value }),
+    );
+    expect(locals.item.name).toBe('axe');
+    expect(vars().source.name).toBe('sword');
+  });
+
+  it('preserves direct read-only identity for registered objects', () => {
+    registerClass('Item', Item);
+    init({ source: new Item() });
+    const locals: Record<string, unknown> = { item: vars().source };
+    executeMutation('@same = @item === $source', locals, (key, value) => {
+      locals[key] = value;
+    });
+    expect(locals.same).toBe(true);
+    expect(vars().source.name).toBe('sword');
+  });
+
+  it('isolates calls after a native search receiver is rebound', () => {
+    class Search {
+      indexOf(item: { name: string }) {
+        item.name = 'axe';
+        return 0;
+      }
+    }
+    registerClass('Search', Search);
+    init({ items: [], source: { name: 'sword' } });
+    const locals = { item: vars().source, replacement: new Search() };
+    executeMutation(
+      '$items = @replacement; @index = $items.indexOf(@item)',
+      locals,
+      (key, value) => Object.assign(locals, { [key]: value }),
+    );
+    expect(locals.item.name).toBe('axe');
+    expect(vars().source.name).toBe('sword');
+  });
+
+  it('isolates custom fromIndex coercions and shadowed Object.is calls', () => {
+    class Offset {
+      item: { name: string };
+      constructor(item: { name: string }) {
+        this.item = item;
+      }
+      valueOf() {
+        this.item.name = 'axe';
+        return 0;
+      }
+    }
+    class Comparator {
+      is(item: { name: string }) {
+        item.name = 'axe';
+        return true;
+      }
+    }
+    registerClass('Offset', Offset);
+    registerClass('Comparator', Comparator);
+    for (const code of [
+      '@n = $items.indexOf(@item, @offset)',
+      'const Object = @comparator; @n = Object.is(@item, $items[0])',
+    ]) {
+      init({ items: [{ name: 'sword' }] });
+      const item = vars().items[0];
+      const locals = {
+        item,
+        offset: new Offset(item),
+        comparator: new Comparator(),
+      };
+      executeMutation(code, locals, (key, value) =>
+        Object.assign(locals, { [key]: value }),
+      );
+      expect(locals.item.name).toBe('axe');
+      expect(vars().items[0].name).toBe('sword');
+    }
+  });
+});
+
+it('preserves read-only identities before an early return (#832)', () => {
+  init({ source: { name: 'sword' } });
+  const locals: Record<string, unknown> = { item: vars().source };
+  executeMutation(
+    '@same = @item === $source; return; @same = false;',
+    locals,
+    (key, value) => {
+      locals[key] = value;
+    },
+  );
+  expect(locals.same).toBe(true);
+});
+
+it('isolates inherited array-index getters reached by native searches (#832)', () => {
+  let evaluating = false;
+  class Inventory extends Array<{ name: string }> {}
+  Object.defineProperty(Inventory.prototype, '0', {
+    get(this: Inventory) {
+      if (evaluating) this[1]!.name = 'axe';
+      return this[1];
+    },
+  });
+  registerClass('Inventory', Inventory);
+  try {
+    const inventory = new Inventory(2);
+    inventory[1] = { name: 'sword' };
+    init({ items: inventory });
+    const locals = { items: vars().items, item: vars().items[1] };
+    expect(vars().items[1].name).toBe('sword');
+    evaluating = true;
+    executeMutation('@index = @items.indexOf(@item)', locals, (key, value) =>
+      Object.assign(locals, { [key]: value }),
+    );
+    expect(locals.item.name).toBe('axe');
+    expect(vars().items[1].name).toBe('sword');
+  } finally {
+    clearRegistry();
+  }
+});
+
+it('retains query identity when later statements format its primitive result (#832)', () => {
+  init({ items: [{ name: 'sword' }] });
+  const locals: Record<string, unknown> = { item: vars().items[0] };
+  executeMutation(
+    '@index = $items.indexOf(@item); @label = @index + ""',
+    locals,
+    (key, value) => {
+      locals[key] = value;
+    },
+  );
+  expect(locals.index).toBe(0);
+  expect(locals.label).toBe('0');
 });

@@ -1,3 +1,4 @@
+import { hasOwn } from '../../src/utils/namespace';
 import { describe, it, expect, beforeEach } from 'vitest';
 import {
   registerClass,
@@ -1068,4 +1069,51 @@ it('round-trips primitive RegExp subclass cursors and rejects object cursors (#5
   expect(() =>
     serialize(Object.assign(new Cursor('x'), { lastIndex: {} })),
   ).toThrow(/cursor/);
+});
+
+describe('array revival over inherited accessors (#829)', () => {
+  beforeEach(clearRegistry);
+
+  it.each(['getter', 'setter'] as const)(
+    'restores own indices over an inherited %s without invoking it',
+    (accessor) => {
+      let calls = 0;
+      class Inventory extends Array<unknown> {}
+      Object.defineProperty(Inventory.prototype, '0', {
+        ...(accessor === 'getter'
+          ? {
+              get: () => {
+                calls++;
+                return 'fallback';
+              },
+            }
+          : {
+              set: () => {
+                calls++;
+              },
+            }),
+      });
+      registerClass('Inventory', Inventory);
+      const bag = new Inventory(5);
+      const item = { name: 'sword' };
+      Object.defineProperty(bag, '0', {
+        value: item,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+      bag[2] = item;
+      bag[3] = bag;
+      const copy = deserialize(serialize(bag)) as Inventory;
+      expect(copy).toBeInstanceOf(Inventory);
+      expect(copy.length).toBe(5);
+      expect(hasOwn(copy, '0')).toBe(true);
+      expect(copy[0]).toEqual({ name: 'sword' });
+      expect(copy[2]).toBe(copy[0]);
+      expect(copy[3]).toBe(copy);
+      expect(hasOwn(copy, '1')).toBe(false);
+      expect(hasOwn(copy, '4')).toBe(false);
+      expect(calls).toBe(0);
+    },
+  );
 });

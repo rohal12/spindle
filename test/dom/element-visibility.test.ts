@@ -114,3 +114,28 @@ it('checks closed details through shadow hosts, preserving summary content (#650
   details.open = true;
   expect(isRendered(body)).toBe(true);
 });
+
+it('tracks the first summary through live closed-details changes (#831)', () => {
+  const details = document.createElement('details');
+  details.innerHTML =
+    '<span>hidden</span><summary><button>First</button></summary><summary><button>Second</button></summary>';
+  document.body.append(details);
+  const [first, second] = details.querySelectorAll('summary');
+  const check = (summary: HTMLElement, visible: boolean) => {
+    expect(isHidden(summary)).toBe(!visible);
+    expect(isRendered(summary.querySelector('button')!)).toBe(visible);
+  };
+  check(first!, true);
+  check(second!, false);
+  details.prepend(second!);
+  check(first!, false);
+  check(second!, true);
+  second!.remove();
+  check(first!, true);
+  details.append(second!);
+  details.open = true;
+  check(first!, true);
+  check(second!, true);
+  details.open = false;
+  check(second!, false);
+});

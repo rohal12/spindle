@@ -94,12 +94,42 @@ function styleValue(
   );
 }
 
+/** A traversal's summary index, discarded before the DOM can change. */
+export type DetailsSummaries = WeakMap<Element, Element | null>;
+
+/** The first direct summary, shared by visibility and native focus checks. */
+export function firstSummary(
+  details: Element,
+  summaries?: DetailsSummaries,
+): Element | null {
+  const known = summaries?.get(details);
+  if (known !== undefined) return known;
+  let summary = details.firstElementChild;
+  while (summary && summary.localName !== 'summary')
+    summary = summary.nextElementSibling;
+  summaries?.set(details, summary);
+  return summary;
+}
+
+/** Only the first direct summary is visible in a closed details element. */
+function isFirstSummary(el: Element, summaries?: DetailsSummaries): boolean {
+  return (
+    el.localName === 'summary' &&
+    el.parentElement !== null &&
+    el === firstSummary(el.parentElement!, summaries)
+  );
+}
+
 /**
  * Whether the element hides its whole subtree, including stylesheet rules.
  * This needs computed styles but no layout, so it also works headlessly.
  * A symbol referenced by SVG use is rendered only as an instance root.
  */
-export function isHidden(el: Element, svgInstanceRoot = false): boolean {
+export function isHidden(
+  el: Element,
+  svgInstanceRoot = false,
+  summaries?: DetailsSummaries,
+): boolean {
   const display = styleValue(el, 'display');
   return (
     (el.hasAttribute('hidden') &&
@@ -113,10 +143,7 @@ export function isHidden(el: Element, svgInstanceRoot = false): boolean {
       !(svgInstanceRoot && el.localName.toLowerCase() === 'symbol')) ||
     (el.parentElement?.tagName === 'DETAILS' &&
       !el.parentElement.hasAttribute('open') &&
-      el !==
-        Array.from(el.parentElement.children).find(
-          (c) => c.tagName === 'SUMMARY',
-        ))
+      !isFirstSummary(el, summaries))
   );
 }
 
@@ -168,15 +195,16 @@ export function hidesContents(el: Element): boolean {
  * Whether `el` is in a closed `<details>`, other than in the summary that
  * toggles it: the browser renders none of that content (#389).
  */
-function inClosedDetails(el: Element, root?: Element): boolean {
+function inClosedDetails(
+  el: Element,
+  root?: Element,
+  summaries?: DetailsSummaries,
+): boolean {
   for (let child = el; child !== root;) {
     const parent = composedParent(child);
     if (!parent) break;
     if (parent.localName === 'details' && !parent.hasAttribute('open')) {
-      const summary = Array.from(parent.children).find(
-        (c) => c.localName === 'summary',
-      );
-      if (child !== summary) return true;
+      if (!isFirstSummary(child, summaries)) return true;
     }
     child = parent;
   }
@@ -194,6 +222,7 @@ export function isRendered(
   el: Element,
   root?: Element,
   checkVisibility = true,
+  summaries?: DetailsSummaries,
 ): boolean {
   const visibility = styleValue(el, 'visibility');
   if (checkVisibility && (visibility === 'hidden' || visibility === 'collapse'))
@@ -213,14 +242,19 @@ export function isRendered(
     )
       return false;
   }
-  return !inClosedDetails(el, root);
+  return !inClosedDetails(el, root, summaries);
 }
 
 /** Visibility shared by reader observations and native control handling. */
-export function isReaderVisible(el: Element): boolean {
-  if (!el.isConnected || !isRendered(el)) return false;
+export function isReaderVisible(
+  el: Element,
+  summaries: DetailsSummaries = new WeakMap(),
+): boolean {
+  if (!el.isConnected || !isRendered(el, undefined, true, summaries))
+    return false;
   for (let at: Element | null = el; at; at = composedParent(at)) {
-    if (isHidden(at) || at.hasAttribute('inert')) return false;
+    if (isHidden(at, false, summaries) || at.hasAttribute('inert'))
+      return false;
   }
   return true;
 }

@@ -1,10 +1,13 @@
-import { expect, it } from 'vitest';
+import { hasOwn } from '../../src/utils/namespace';
+import { afterEach, expect, it } from 'vitest';
+import { clearRegistry, registerClass } from '../../src/class-registry';
 import {
   changesBetween,
   deepClone,
   deepEqual,
   deepEqualStrict,
   shareEqual,
+  sharedPaths,
 } from '../../src/structural';
 
 it('compares enumerable symbol keys by identity and value (#810)', () => {
@@ -65,3 +68,47 @@ it('distinguishes enumerable symbol keys from hidden keys on the other value', (
     ]);
   }
 });
+
+afterEach(clearRegistry);
+
+it.each([Array, Map, Set, Date, RegExp])(
+  'preserves enumerable symbols through structural operations on %s subclasses (#830)',
+  (Base) => {
+    class Cache extends (Base as new () => object) {}
+    registerClass('Cache', Cache);
+    const score = Symbol('score');
+    const self = Symbol('self');
+    const hidden = Symbol('hidden');
+    const before = Object.assign(new Cache(), { [score]: { n: 1 } });
+    Object.defineProperty(before, hidden, { value: 'private' });
+    Object.assign(before, { [self]: before });
+    const copy = deepClone(before) as unknown as Record<symbol, unknown>;
+    expect(copy).toBeInstanceOf(Cache);
+    expect(copy[score]).toEqual({ n: 1 });
+    expect(copy[score]).not.toBe(before[score]);
+    expect(copy[self]).toBe(copy);
+    expect(hasOwn(copy, hidden)).toBe(false);
+    expect(deepEqualStrict(before, copy)).toBe(true);
+    expect(shareEqual(before, copy)).toBe(before);
+    expect(
+      sharedPaths({ cache: before }).some((paths) => paths.length > 1),
+    ).toBe(true);
+
+    for (const after of [
+      Object.assign(new Cache(), { [score]: { n: 2 } }),
+      Object.assign(new Cache(), { [Symbol('score')]: { n: 1 } }),
+      new Cache(),
+    ]) {
+      Object.assign(after, { [self]: after });
+      expect(deepEqual(before, after)).toBe(false);
+      expect(deepEqualStrict(before, after)).toBe(false);
+      expect(changesBetween({ cache: before }, { cache: after })).toEqual([
+        { path: ['cache'], deleted: false, value: after },
+      ]);
+      const shared = shareEqual(before, after) as Record<symbol, unknown>;
+      expect(shared).not.toBe(before);
+      expect(deepEqualStrict(shared, after)).toBe(true);
+      expect(shared[self]).toBe(shared);
+    }
+  },
+);

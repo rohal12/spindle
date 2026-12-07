@@ -5,6 +5,7 @@ import {
   isHidden,
   isRendered,
   hidesContents,
+  type DetailsSummaries,
 } from '../utils/element-visibility';
 import { isFullyRevealed, revealedText } from '../utils/type-reveal';
 import { getAction } from '../action-registry';
@@ -99,6 +100,7 @@ export function observableText(
   el: Element,
   skip?: string,
   visibilityRoot?: Element,
+  summaries: DetailsSummaries = new WeakMap(),
 ): string {
   let out = '';
   const endLine = () => {
@@ -143,7 +145,7 @@ export function observableText(
       if (
         parent &&
         (hidesContents(parent) ||
-          !isRendered(parent, instanceRoot ?? visibilityRoot))
+          !isRendered(parent, instanceRoot ?? visibilityRoot, true, summaries))
       )
         return;
       const data = revealedText(node as Text);
@@ -159,11 +161,12 @@ export function observableText(
     if (node.nodeType !== 1) return;
     const child = node as Element;
     if (
-      isHidden(child, child === instanceRoot) ||
+      isHidden(child, child === instanceRoot, summaries) ||
       (skip && child !== el && child.matches(skip))
     )
       return;
-    if (!isRendered(child, instanceRoot ?? visibilityRoot, false)) return;
+    if (!isRendered(child, instanceRoot ?? visibilityRoot, false, summaries))
+      return;
     if (
       child.namespaceURI === 'http://www.w3.org/2000/svg' &&
       child.localName === 'use'
@@ -192,7 +195,7 @@ export function observableText(
     ) {
       if (child.matches('input[type="hidden" i]')) return;
       if (
-        !isRendered(child, instanceRoot ?? visibilityRoot) ||
+        !isRendered(child, instanceRoot ?? visibilityRoot, true, summaries) ||
         !isFullyRevealed(child)
       )
         return;
@@ -200,7 +203,8 @@ export function observableText(
       return;
     }
     if (child.tagName === 'BR') {
-      if (isRendered(child, instanceRoot ?? visibilityRoot)) out += '\n';
+      if (isRendered(child, instanceRoot ?? visibilityRoot, true, summaries))
+        out += '\n';
       return;
     }
     const block = BLOCKS.has(child.tagName);
@@ -210,7 +214,9 @@ export function observableText(
       child.tagName === 'DETAILS' && !child.hasAttribute('open');
     const rendered = composedChildNodes(child);
     const children = closedDetails
-      ? rendered.filter((c) => c.nodeType === 1 && !isHidden(c as Element))
+      ? rendered.filter(
+          (c) => c.nodeType === 1 && !isHidden(c as Element, false, summaries),
+        )
       : rendered;
     for (const c of children) {
       walk(c, inPre || child.tagName === 'PRE', instanceRoot);
@@ -246,10 +252,11 @@ export function observableErrors(
   el: Element,
   skip?: string,
   visibilityRoot?: Element,
+  summaries: DetailsSummaries = new WeakMap(),
 ): string[] {
   const left = (e: Element) => {
     for (let at: Element | null = e; at; at = composedParent(at)) {
-      if (isHidden(at)) return true;
+      if (isHidden(at, false, summaries)) return true;
       if (at === el) return false;
       if (skip && at.matches(skip)) return true;
     }
@@ -257,8 +264,11 @@ export function observableErrors(
   };
   return [...composedElements(el)]
     .filter(
-      (e) => e.matches('.error') && !left(e) && isRendered(e, visibilityRoot),
+      (e) =>
+        e.matches('.error') &&
+        !left(e) &&
+        isRendered(e, visibilityRoot, true, summaries),
     )
-    .map((e) => observableText(e, skip, visibilityRoot).trim())
+    .map((e) => observableText(e, skip, visibilityRoot, summaries).trim())
     .filter(Boolean);
 }
