@@ -384,7 +384,7 @@ function fillCollection(made: object, contents: unknown[]): void {
     for (const key of arrayIndices(made)) delete made[Number(key)];
     made.length = contents.length;
     for (const key of arrayIndices(contents))
-      made[Number(key)] = contents[Number(key)];
+      defineData(made, key, contents[Number(key)]);
   } else if (made instanceof Map) {
     Map.prototype.clear.call(made);
     for (const entry of contents) {

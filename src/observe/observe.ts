@@ -1,3 +1,4 @@
+import type { DetailsSummaries } from '../utils/element-visibility';
 import {
   actionMatches,
   isActionVisible,
@@ -140,10 +141,10 @@ const DIALOG = '.dialog-overlay';
  * The actions a reader can reach: while a dialog is open (it is modal) only
  * those in the innermost one, its close button included.
  */
-function offeredActions(): StoryAction[] {
+function offeredActions(summaries: DetailsSummaries): StoryAction[] {
   const dialog = innermostOpenDialog();
-  return (dialog ? getDialogActions(dialog) : getActions()).filter(
-    isActionVisible,
+  return (dialog ? getDialogActions(dialog) : getActions()).filter((action) =>
+    isActionVisible(action, summaries),
   );
 }
 
@@ -154,6 +155,7 @@ export function observe(): Observation {
   if (getRenderedNavigationId() === null) {
     throw new Error('spindle: Story.observe() needs a mounted story');
   }
+  const summaries: DetailsSummaries = new WeakMap();
   const { currentPassage, navigationId } = useStoryStore.getState();
   const contextEl = storyContextElement();
   const passageEl = document.querySelector('.passage');
@@ -166,7 +168,7 @@ export function observe(): Observation {
   }));
   const dialogs = bodies.map(({ passage, body }) => ({
     passage,
-    text: body ? observableText(body, DIALOG) : '',
+    text: body ? observableText(body, DIALOG, undefined, summaries) : '',
   }));
   // The persistent interface can show errors outside the passage. Scan its
   // shared root once, then read dialogs and the hidden StoryContext separately.
@@ -175,7 +177,14 @@ export function observe(): Observation {
     ...bodies.map((d) => d.body),
     contextEl,
   ].flatMap((el) =>
-    el ? observableErrors(el, DIALOG, el === contextEl ? el : undefined) : [],
+    el
+      ? observableErrors(
+          el,
+          DIALOG,
+          el === contextEl ? el : undefined,
+          summaries,
+        )
+      : [],
   );
   // The runtime errors shown (as banners) until dismissed, with what failed
   for (const { context, message } of getRuntimeErrors()) {
@@ -183,10 +192,14 @@ export function observe(): Observation {
   }
   return {
     passage: currentPassage,
-    text: passageEl ? observableText(passageEl, DIALOG) : '',
-    context: contextEl ? observableText(contextEl, undefined, contextEl) : null,
+    text: passageEl
+      ? observableText(passageEl, DIALOG, undefined, summaries)
+      : '',
+    context: contextEl
+      ? observableText(contextEl, undefined, contextEl, summaries)
+      : null,
     dialogs,
-    actions: filterObservedActions(offeredActions(), observedRules),
+    actions: filterObservedActions(offeredActions(summaries), observedRules),
     errors,
     turn: navigationId,
   };

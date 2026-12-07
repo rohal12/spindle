@@ -9,6 +9,7 @@ import {
 import { useStoryStore } from './store';
 import type { StoryState, VariableNamespaces } from './store';
 import { execute } from './expression';
+import { canShareMutationInputs } from './utils/mutation-inputs';
 import {
   changesBetween,
   applyChange,
@@ -444,8 +445,10 @@ function relink(
  * Copies of the namespaces that keep their references to each other: an
  * object held in two of them (`%copy = $a`) is one object in the copies too.
  */
-function cloneNamespaces(from: VariableNamespaces): VariableNamespaces {
-  const seen = new Map<object, object>();
+function cloneNamespaces(
+  from: VariableNamespaces,
+  seen = new Map<object, object>(),
+): VariableNamespaces {
   return {
     variables: deepClone(from.variables, { keepUnregistered: true, seen }),
     temporary: deepClone(from.temporary, { keepUnregistered: true, seen }),
@@ -656,13 +659,13 @@ export function mutateState(
 }
 
 /** Start a mutation, from the pending state of the one it runs inside. */
-function startScope(): MutationScope {
+function startScope(seen?: Map<object, object>): MutationScope {
   // A mutation started while another executes (a watcher run action fired
   // by a Story.set in its code) continues from the enclosing code's pending
   // state rather than the store, as a direct call at that point would.
   const start = getActiveMutationScope() ?? useStoryStore.getState();
   const scope: MutationScope = {
-    work: cloneNamespaces(start),
+    work: cloneNamespaces(start, seen),
     base: cloneNamespaces(start),
   };
   activeScopes.push(scope);
@@ -679,11 +682,25 @@ export function executeMutation(
   // mutated in place would keep its reference, so a nested assignment
   // (`@item.name = "x"`) would be lost or never reach the scope updater.
   // Unregistered class instances (DOM nodes etc.) stay shared by reference.
+  const seen = new Map<object, object>();
   const localsClone = asNamespace(
-    deepClone(mergedLocals, { keepUnregistered: true }),
+    deepClone(mergedLocals, { keepUnregistered: true, seen }),
   );
 
-  const scope = startScope();
+  // Read-only computations must see a loop item/widget argument as the
+  // same object as its source. Potential input edits keep isolated copies.
+  const start = getActiveMutationScope() ?? useStoryStore.getState();
+  const scope = startScope(
+    Object.keys(mergedLocals).length &&
+      canShareMutationInputs(code, {
+        $: start.variables,
+        _: start.temporary,
+        '%': start.transient,
+        '@': mergedLocals,
+      })
+      ? seen
+      : undefined,
+  );
   try {
     execute(
       code,

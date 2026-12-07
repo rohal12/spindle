@@ -51,12 +51,12 @@ function builtinLike<C extends object>(
   obj: object,
   empty: C,
   made: (copy: C) => void,
-  value: (key: string) => unknown,
+  value: (key: string | symbol) => unknown,
 ): C {
   made(empty);
   if (registeredClassName(obj) === undefined) return empty;
   Object.setPrototypeOf(empty, Object.getPrototypeOf(obj) as object);
-  for (const key of extraKeys(obj)) defineData(empty, key, value(key));
+  for (const key of subclassFields(obj)) defineData(empty, key, value(key));
   return empty;
 }
 
@@ -171,7 +171,11 @@ export function deepClone<T>(value: T, options: DeepCloneOptions = {}): T {
       obj,
       empty,
       (copy) => keep(obj, copy),
-      (key) => clone((obj as Record<string, unknown>)[key]),
+      (key) => {
+        const held = (obj as Record<string | symbol, unknown>)[key];
+        // Immer does not finalize fields on collection subclasses.
+        return settled(clone(held), held);
+      },
     );
 
   function clone(val: unknown): unknown {
@@ -473,10 +477,10 @@ const BUILTIN_PROTOS: ReadonlySet<object | null> = new Set([
  * The extra keys (see extraKeys) of a built-in that is an instance of a
  * subclass: those are part of its value. A plain built-in has none.
  */
-function subclassFields(obj: object): string[] {
+function subclassFields(obj: object): (string | symbol)[] {
   return BUILTIN_PROTOS.has(Object.getPrototypeOf(obj) as object | null)
     ? []
-    : extraKeys(obj);
+    : [...extraKeys(obj), ...enumerableSymbols(obj)];
 }
 
 /** Equality of the fields (see subclassFields) of two built-ins of one class. */
@@ -663,7 +667,12 @@ export function keyChanges(
     }
   }
 
-  const keysOf = Array.isArray(after) ? subclassFields : Object.keys;
+  const keysOf = Array.isArray(after)
+    ? (obj: object) =>
+        subclassFields(obj).filter(
+          (key): key is string => typeof key === 'string',
+        )
+    : Object.keys;
   for (const key of keysOf(after)) {
     if (hasOwn(before, key)) compare(key, before[key], after[key]);
     else changes.push({ key, kind: 'added', after: after[key] });
@@ -863,7 +872,9 @@ export const isEntryKey = (
  */
 function entryChildren(value: object): [EntrySegment, unknown][] | undefined {
   const symbols =
-    isMergeable(value) || value instanceof Error
+    isMergeable(value) ||
+    value instanceof Error ||
+    registeredClassName(value) !== undefined
       ? enumerableSymbols(value)
       : [];
   const children: [EntrySegment, unknown][] = [];
@@ -1095,7 +1106,11 @@ function aliasMoved(
 ): boolean {
   // Symbol graph segments are positional. If their key order changes,
   // replace the container before comparing or adopting objects by position.
-  if (isMergeable(x) || x instanceof Error) {
+  if (
+    isMergeable(x) ||
+    x instanceof Error ||
+    registeredClassName(x) !== undefined
+  ) {
     const before = enumerableSymbols(x);
     const after = enumerableSymbols(y);
     if (

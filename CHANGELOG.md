@@ -17,6 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Registered array subclasses restore own elements over inherited getters and setters without invoking them, preserving holes, cycles and aliases (#829).
+- Registered Array, Map, Set, Date and RegExp subclasses retain enumerable symbol metadata through cloning, equality, structural sharing and mutation commits (#830).
+- Closed-details visibility shares a first-summary index across each observation and modal-focus traversal, avoiding repeated sibling scans while reflecting live DOM changes (#831).
+- Read-only mutation computations preserve object identity between locals and their story, temporary or transient sources, including native array membership queries; code that may edit an input retains isolated local copies (#832).
+
 - Markdown rendering and passage formatting bound failed inline HTML scans to the actual paragraph or table cell, even when a later paragraph contains a closer (#824).
 - Authored block HTML, including block content in authored links and other transparent containers, stays outside generated Markdown paragraphs, preserving direct children in mixed text/block flex and grid layouts (#825).
 - Headless boots and play sessions let suspended author modules yield to later modules and story readiness while retaining native dependency evaluation, and stop startup if a module fails before boot (#826).

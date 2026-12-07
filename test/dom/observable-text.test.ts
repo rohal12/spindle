@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { h, render } from 'preact';
 import { Passage } from '../../src/components/Passage';
 import { PassageDialog } from '../../src/components/PassageDialog';
@@ -512,4 +512,62 @@ it('reads shadow text and errors while excluding unassigned light DOM (#659)', (
     'Direct shadow text\nShadow paragraph\nShadow error',
   );
   expect(observableErrors(root)).toEqual(['Shadow error']);
+});
+
+it('bounds sibling copying in wide closed-details observations (#831)', () => {
+  const root = fixture(
+    '<details><span>hidden</span><summary>Summary</summary>' +
+      '<span>hidden</span><summary>Other</summary>'.repeat(1000) +
+      '</details>',
+  );
+  const details = root.querySelector('details')!;
+  const children = details.children;
+  const original = Array.from;
+  let copied = 0;
+  const spy = vi
+    .spyOn(Array, 'from')
+    .mockImplementation((value: any, ...args: any[]) => {
+      if (value === children) copied += children.length;
+      return (original as any)(value, ...args);
+    });
+  try {
+    expect(observableText(root)).toBe('Summary');
+    expect(copied).toBeLessThan(children.length * 5);
+    details.open = true;
+    expect(observableText(root)).toContain('Other');
+    details.open = false;
+    children[1]!.remove();
+    expect(observableText(root)).toBe('Other');
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+it('indexes the summary once even for many visible descendants after a wide hidden prefix (#831)', () => {
+  const root = fixture(
+    '<details>' +
+      '<span>hidden</span>'.repeat(600) +
+      '<summary>' +
+      '<b>shown</b>'.repeat(600) +
+      '</summary></details>',
+  );
+  const prototype = Element.prototype;
+  let reads = 0;
+  const spies = (['previousElementSibling', 'nextElementSibling'] as const).map(
+    (name) => {
+      const descriptor = Object.getOwnPropertyDescriptor(prototype, name)!;
+      return vi.spyOn(prototype, name, 'get').mockImplementation(function (
+        this: Element,
+      ) {
+        reads++;
+        return descriptor.get!.call(this);
+      });
+    },
+  );
+  try {
+    expect(observableText(root)).toBe('shown'.repeat(600));
+    expect(reads).toBeLessThan(600 * 20);
+  } finally {
+    for (const spy of spies) spy.mockRestore();
+  }
 });
