@@ -161,6 +161,8 @@ export class SvgInstances {
         '';
       host.style.display =
         computed.display || (use as SVGElement).style.display;
+      host.style.whiteSpace =
+        computed.whiteSpace || (use as SVGElement).style.whiteSpace;
       for (const name of Array.from(computed)) {
         if (name.startsWith('--')) {
           host.style.setProperty(name, computed.getPropertyValue(name));
