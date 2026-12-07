@@ -141,6 +141,35 @@ describe('observableText', () => {
       ).toBe('A  \n\n\n  B');
     });
 
+    it('collapses whitespace only within its own CSS mode (#835)', () => {
+      expect(
+        text(
+          '<span style="white-space:pre-line">A <b style="white-space:pre"> </b> B</span>',
+        ),
+      ).toBe('A   B');
+      expect(
+        text(
+          '<span style="white-space:pre-wrap">A  </span><span>  </span><div>B</div>',
+        ),
+      ).toBe('A  \nB');
+      expect(
+        text(
+          '<span style="white-space:pre-wrap">A<i style="white-space:normal">B  </i>\nC</span>',
+        ),
+      ).toBe('AB \nC');
+    });
+
+    it('collapses spaces across normal and pre-line overrides (#835)', () => {
+      expect(
+        text(
+          '<span style="white-space:pre-line">A <b style="white-space:normal"> B</b></span>',
+        ),
+      ).toBe('A B');
+      expect(
+        text('<span style="white-space:pre-line">A </span><span> B</span>'),
+      ).toBe('A B');
+    });
+
     it('inherits stylesheet whitespace and respects a normal override (#835)', () => {
       const el = fixture(
         '<style>.poem { white-space: pre-wrap }</style>' +

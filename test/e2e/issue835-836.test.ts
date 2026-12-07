@@ -121,3 +121,27 @@ it('separates CSS blocks and block controls but keeps inline boxes contiguous (#
     'North: forestSouth: lake',
   );
 });
+
+it.each([
+  [
+    '<span style="white-space:pre-line">A <b style="white-space:normal"> B</b></span>',
+    'A B',
+  ],
+  ['<span style="white-space:pre-line">A </span><span> B</span>', 'A B'],
+  [
+    '<span style="white-space:pre-line">A <b style="white-space:pre"> </b> B</span>',
+    'A   B',
+  ],
+  [
+    '<span style="white-space:pre-wrap">A  </span><span>  </span><span style="display:block">B</span>',
+    'A  \nB',
+  ],
+  [
+    '<span style="white-space:pre-wrap">A<i style="white-space:normal">B  </i>\nC</span>',
+    'AB \nC',
+  ],
+])('observes mixed CSS whitespace: %s (#835)', async (html, expected) => {
+  await boot({ Start: html });
+  expect(await page.locator('.passage').innerText()).toBe(expected);
+  expect(await page.evaluate(() => Story.observe().text)).toBe(expected);
+});

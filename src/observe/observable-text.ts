@@ -132,7 +132,7 @@ export function observableText(
   summaries: DetailsSummaries = new WeakMap(),
 ): string {
   let out = '';
-  const preserved: { start: number; end: number }[] = [];
+  const preserved: { start: number; end: number; trimBefore?: boolean }[] = [];
   const endLine = () => {
     if (out !== '' && !out.endsWith('\n')) out += '\n';
   };
@@ -179,6 +179,11 @@ export function observableText(
       )
         return;
       const data = revealedText(node as Text).replace(/\r\n?/g, '\n');
+      const previous = preserved[preserved.length - 1];
+      const collapseLeading =
+        out === '' ||
+        out.endsWith('\n') ||
+        (out.endsWith(' ') && (!previous || previous.end < out.length));
       if (PRESERVE_LINES.has(whiteSpace)) {
         const start = out.length;
         let shown =
@@ -186,25 +191,24 @@ export function observableText(
             ? data.replace(/[ \t\f]+/g, ' ').replace(/ *\n */g, '\n')
             : data;
         if (whiteSpace === 'pre-line') {
-          if (out === '' || out.endsWith('\n') || out.endsWith(' '))
-            shown = shown.replace(/^ +/, '');
+          if (collapseLeading) shown = shown.replace(/^ +/, '');
           // Only line breaks are significant here. Spaces remain collapsible
           // across inline nodes and are trimmed before a following newline.
           for (const match of shown.matchAll(/\n+/g)) {
             preserved.push({
               start: start + match.index,
               end: start + match.index + match[0].length,
+              trimBefore: true,
             });
           }
-        } else {
+        } else if (shown.length) {
           preserved.push({ start, end: start + shown.length });
         }
         out += shown;
       } else {
         // Source whitespace between blocks isn't a line of its own
         const collapsed = data.replace(/\s+/g, ' ');
-        out +=
-          out === '' || out.endsWith('\n') ? collapsed.trimStart() : collapsed;
+        out += collapseLeading ? collapsed.trimStart() : collapsed;
       }
       return;
     }
@@ -270,7 +274,11 @@ export function observableText(
     if (child.tagName === 'BR') {
       if (isRendered(child, instanceRoot ?? visibilityRoot, true, summaries)) {
         if (PRESERVE_LINES.has(whiteSpace))
-          preserved.push({ start: out.length, end: out.length + 1 });
+          preserved.push({
+            start: out.length,
+            end: out.length + 1,
+            trimBefore: whiteSpace === 'pre-line',
+          });
         out += '\n';
       }
       return;
@@ -303,14 +311,32 @@ export function observableText(
       // Match whole whitespace runs, including those inside long lines, to
       // avoid repeatedly scanning a run that isn't followed by a newline (#792).
       .replace(/[ \t\f\r]+|\n{3,}/g, (space, at: number) => {
-        while (range < preserved.length && preserved[range]!.end <= at) range++;
-        if (
-          range < preserved.length &&
-          preserved[range]!.start < at + space.length
-        )
-          return space;
-        if (space.startsWith('\n')) return '\n\n';
-        return out[at + space.length] === '\n' ? '' : space;
+        const end = at + space.length;
+        let shown = '';
+        // A run can cross style boundaries. Normalize only its unprotected
+        // pieces, rather than preserving the whole run on any overlap.
+        while (at < end) {
+          while (range < preserved.length && preserved[range]!.end <= at)
+            range++;
+          const kept = preserved[range];
+          const protectedPart = kept && kept.start <= at;
+          const next = Math.min(
+            end,
+            kept ? (protectedPart ? kept.end : kept.start) : end,
+          );
+          const part = out.slice(at, next);
+          if (protectedPart) shown += part;
+          else if (space.startsWith('\n'))
+            shown += part.length > 2 ? '\n\n' : part;
+          else if (
+            next !== end ||
+            out[end] !== '\n' ||
+            (kept && kept.start === end && !kept.trimBefore)
+          )
+            shown += part;
+          at = next;
+        }
+        return shown;
       })
       .replace(/^\n+/, '')
       .trimEnd()

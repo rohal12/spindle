@@ -28,10 +28,13 @@
 - Copy inherited whitespace into SVG instance hosts so explicit inheritance follows the `use` element.
 - Authored story formatting removes literal indentation and can generate paragraphs inside containers; public fixtures use encoded spaces and explicit paragraph styles to test the rendered DOM.
 - Independent read-only review identified the cross-node `pre-line` and SVG inheritance cases; DOM and Chromium regressions cover the corrections.
+- PR review found that mixed whitespace runs were normalized as a whole, either retaining collapsible spaces or dropping spaces beside nested preformatted content. Normalize each preserved/unpreserved segment separately, and retain ordinary spaces before a preformatted newline. DOM and public Chromium regressions cover all three cases.
+- The second review found an extra collapsible space when normal text follows pre-line text; both modes now share the same preserved-boundary-aware leading-space check.
+- Observations deliberately collapse normal-mode source newlines to spaces. A narrow Chromium heuristic removes such a newline after otherwise empty pre-wrap/break-spaces indentation; reproducing this browser-specific transformation is outside the deterministic observation contract. CSS Text 3 section 4.1.3 leaves those transformations UA-defined.
 
 ## Validation
 
-- `npx vitest run`: 5,841 tests pass in 370 files.
+- `npx vitest run`: 5,843 tests pass in 370 files after the PR review corrections.
 - `npm run test:e2e -- --maxWorkers=4`: 509 Chromium tests pass in 40 files.
 - `npm run typecheck` and `npx prettier --check .` pass.
 - `bun run duplication` passes with PMD configured; semantic duplicated lines and clone count are unchanged against `origin/main`.
