@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Reader observations preserve CSS `white-space: pre`, `pre-wrap`, `break-spaces` and `pre-line`, including inherited styles and normal overrides in passages, dialogs and StoryContext (#835).
+- Reader observations separate CSS block elements and block controls, including stylesheet-defined custom elements, while keeping inline and contents boxes contiguous (#836).
+
 - Registered array subclasses restore own elements over inherited getters and setters without invoking them, preserving holes, cycles and aliases (#829).
 - Registered Array, Map, Set, Date and RegExp subclasses retain enumerable symbol metadata through cloning, equality, structural sharing and mutation commits (#830).
 - Closed-details visibility shares a first-summary index across each observation and modal-focus traversal, avoiding repeated sibling scans while reflecting live DOM changes (#831).

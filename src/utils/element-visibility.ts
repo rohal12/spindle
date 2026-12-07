@@ -80,9 +80,9 @@ function ensureHiddenDefaults(el: Element): void {
 /** Detached/headless DOMs may have no computed value; CSSOM still resolves
  * duplicate inline declarations and priorities correctly.
  */
-function styleValue(
+export function styleValue(
   el: Element,
-  name: 'display' | 'visibility' | 'content-visibility',
+  name: 'display' | 'visibility' | 'content-visibility' | 'white-space',
 ): string {
   ensureHiddenDefaults(el);
   return (
