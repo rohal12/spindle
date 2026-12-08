@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Wide array literals in mutations no longer exceed the host's argument limit during input analysis (#843).
 - QuickSave and QuickLoad actions reject on storage failures so automation reports failed steps, while buttons and hotkeys keep showing the error without unhandled rejections (#844).
 - A throwing `beforeload` hook leaves gameplay in its original playthrough, including queued saves and hook backups (#845).
+- Mutations that store an existing object under a symbol key keep working with Immer 11.2.14 and later, which skip symbol-keyed fields when finalizing unless strict iteration is on; the store and mutation working copies now turn it on, so no revoked draft is left in story state (#810).
 - Object-valued local assignments preserve source identity for untouched loop items and widget arguments, including aliases and subsequent native membership checks, while actual local edits remain isolated. Captured values survive commit subscribers replacing or removing newly assigned sources (#840).
 - Static macro discovery reuses enclosing-function results across nested lexical scopes, bounding ancestor traversal without changing scope or declaration-order semantics (#841).
 - Widget argument analysis and passage references exclude implicit body parameters consistently with runtime registration (#839).
