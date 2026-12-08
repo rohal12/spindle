@@ -65,6 +65,7 @@ import { hasOwn } from './utils/namespace';
 import { isBuiltinBlockMacro, isRawMacro } from './markup/ast';
 import { sourcePositions } from './markup/line-column';
 import { MarkupExpansionBudget } from './markup/expansion-budget';
+import { widgetInvocation } from './widgets/widget-invocation';
 
 /** While a pass runs: the code it parsed so far, by goal and source. */
 let parses: Map<string, ParsedCode | CodeSyntaxError> | null = null;
@@ -238,6 +239,7 @@ export function widgetParameters(
   params: readonly string[],
   holds: Readonly<Record<string, StringHolds>> = {},
 ): WidgetParameter[] | undefined {
+  ({ params, holds = {} } = widgetInvocation({ params, holds }));
   if (!params.some((param) => hasOwn(holds, param))) return undefined;
   return params.map((name) => ({
     name,

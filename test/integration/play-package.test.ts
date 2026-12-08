@@ -11,6 +11,7 @@ import { join, resolve } from 'path';
 import { pathToFileURL } from 'url';
 import { Worker } from 'worker_threads';
 import type * as Play from '../../types/play';
+import type * as Tooling from '../../types/tooling';
 import { storyHtml } from '../headless/story-html';
 
 const projectRoot = resolve(import.meta.dirname!, '../..');
@@ -34,6 +35,73 @@ const html = storyHtml({
 });
 
 describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
+  it('agrees with tooling after compiling widgets and local assignments (#838–840)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'spindle-widget-contract-'));
+    const declarations =
+      '{widget "box" @children @label}{@label}:{@children}{/widget}\n{widget "do"}{@children}{/widget}';
+    const source =
+      '{box "Title"}Body{/box} {do}{print "Hello"}{/do} {for @item of $items}{set @copy = @item}{print @item === $items[0]} / {print @copy === $items[0]}{/for}';
+    try {
+      const tooling = (await import(
+        pathToFileURL(resolve(projectRoot, 'dist/pkg/tooling.js')).href
+      )) as typeof Tooling;
+      const definitions = tooling.widgetDefinitions(
+        [{ name: 'Widgets', tags: ['widget'], content: declarations }],
+        tooling.builtinMacros,
+      );
+      expect(tooling.widgetInvocation(definitions[0]!).params).toEqual([
+        '@label',
+      ]);
+      const macros = [
+        ...tooling.builtinMacros,
+        ...definitions.map((def) => ({
+          name: def.name,
+          block: def.block,
+          subMacros: [],
+          widget: tooling.widgetInvocation(def),
+        })),
+      ];
+      expect(
+        tooling.pairMarkup(
+          tooling.tokenizeMarkupTolerant(source, { macros }).tokens,
+          { macros, source },
+        ).errors,
+      ).toEqual([]);
+      const path = join(dir, 'story.twee');
+      writeFileSync(
+        path,
+        [
+          ':: StoryData',
+          '{"ifid":"D674C58C-DEFA-4F70-B7A2-27742230C0FC"}',
+          ':: StoryTitle',
+          'Widget contract',
+          ':: StoryVariables',
+          '$items = [{name: "sword"}]',
+          ':: Widgets [widget]',
+          declarations,
+          ':: Start',
+          source,
+        ].join('\n\n'),
+      );
+      const compiled = await resolveStoryHtml({ path });
+      const session = await openPlaySession({
+        trusted: true,
+        html: compiled.html,
+      });
+      try {
+        const observation = await session.observe();
+        expect(observation.errors).toEqual([]);
+        expect(observation.text).toMatch(
+          /Title:\s*Body\s+Hello\s+true \/ true/,
+        );
+      } finally {
+        await session.close();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('requires explicit trust before authored code can touch host files (#583)', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'spindle-trust-'));
     const marker = join(dir, 'executed');

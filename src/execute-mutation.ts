@@ -484,7 +484,10 @@ interface Commit {
  * copy its own (the store freezes what it is given), and its base is moved
  * up to the working copy so nothing commits twice.
  */
-function commitScopes(commits: readonly Commit[]): void {
+function commitScopes(
+  commits: readonly Commit[],
+  capture?: (target: VariableNamespaces) => void,
+): void {
   const all = commits.map(({ scope, keepRunning }) => ({
     scope,
     keepRunning,
@@ -557,6 +560,9 @@ function commitScopes(commits: readonly Commit[]): void {
       for (const change of changes) {
         mirror(draft, change, enclosing, enclosingCloners);
       }
+      // Capture the final graph before subscribers can replace its paths.
+      if (i === all.length - 1)
+        capture?.(enclosing[enclosing.length - 1]?.work ?? draft);
     });
   }
 }
@@ -690,17 +696,13 @@ export function executeMutation(
   // Read-only computations must see a loop item/widget argument as the
   // same object as its source. Potential input edits keep isolated copies.
   const start = getActiveMutationScope() ?? useStoryStore.getState();
-  const scope = startScope(
-    Object.keys(mergedLocals).length &&
-      canShareMutationInputs(code, {
-        $: start.variables,
-        _: start.temporary,
-        '%': start.transient,
-        '@': mergedLocals,
-      })
-      ? seen
-      : undefined,
-  );
+  const shareInputs = canShareMutationInputs(code, {
+    $: start.variables,
+    _: start.temporary,
+    '%': start.transient,
+    '@': mergedLocals,
+  });
+  const scope = startScope(shareInputs ? seen : undefined);
   try {
     execute(
       code,
@@ -715,30 +717,61 @@ export function executeMutation(
 
   // With the pending writes of the mutations this one runs inside, which
   // came before its own
-  commitScopes([...running(), { scope, keepRunning: false }]);
+  const originals = new Map<object, object>();
+  commitScopes(
+    [...running(), { scope, keepRunning: false }],
+    shareInputs
+      ? (target) => {
+          const copies = existingObjects(locateObjects(scope.work, []), target);
+          // Fresh values keep these copies through finalization. Only look
+          // up values held by locals; existing draft references are restored
+          // from the input graph below.
+          for (const original of locateObjects(localsClone, []).keys()) {
+            if (!copies.has(original)) continue;
+            const copy = copies.get(original)!;
+            if (!isDraft(copy)) originals.set(original, copy);
+          }
+        }
+      : undefined,
+  );
+
+  // Read-only assignments retain the objects they read, including an
+  // untouched local that now shares its value with a newly assigned local.
+  // New namespace values use the committed graph; removed inputs can still
+  // be held by locals and keep their original identities.
+  let committed = localsClone;
+  if (shareInputs) {
+    for (const [original, copy] of seen) {
+      if (copy !== localsClone) originals.set(copy, original);
+    }
+    committed = deepClone(localsClone, {
+      keepUnregistered: true,
+      seen: originals,
+    });
+  }
 
   // Locals the code changed, as content or as the objects they refer to
   // (`@a = @b` over an equal object), and the locals that share an object
   // with one of those: the updater takes each one's value, so they must all
   // be written for the scope to hold one object again
   const changed = new Set(
-    changesBetween(mergedLocals, localsClone, true).map((c) => c.path[0]!),
+    changesBetween(mergedLocals, committed, true).map((c) => c.path[0]!),
   );
-  for (const group of sharedPaths(localsClone)) {
+  for (const group of sharedPaths(committed)) {
     if (
       group.some((path) => typeof path[0] === 'string' && changed.has(path[0]))
     ) {
       // Not a value kept by reference (an unregistered class instance)
       for (const path of group) {
         const key = path[0];
-        if (typeof key === 'string' && localsClone[key] !== mergedLocals[key]) {
+        if (typeof key === 'string' && committed[key] !== mergedLocals[key]) {
           changed.add(key);
         }
       }
     }
   }
-  for (const key of Object.keys(localsClone)) {
-    if (changed.has(key)) scopeUpdate(key, localsClone[key]);
+  for (const key of Object.keys(committed)) {
+    if (changed.has(key)) scopeUpdate(key, committed[key]);
   }
 
   // Detect deleted locals

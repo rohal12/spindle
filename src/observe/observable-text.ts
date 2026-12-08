@@ -5,6 +5,7 @@ import {
   isHidden,
   isRendered,
   hidesContents,
+  styleValue,
   type DetailsSummaries,
 } from '../utils/element-visibility';
 import { isFullyRevealed, revealedText } from '../utils/type-reveal';
@@ -30,6 +31,34 @@ const BLOCKS = new Set([
   'HEADER',
   'FOOTER',
 ]);
+
+/** Outer block boxes, including the multi-keyword `block flow` spelling. */
+const BLOCK_DISPLAYS = new Set([
+  'block',
+  'flow-root',
+  'flex',
+  'grid',
+  'list-item',
+  'table',
+  'table-row',
+  'table-row-group',
+  'table-header-group',
+  'table-footer-group',
+  'table-caption',
+]);
+
+const PRESERVE_LINES = new Set(['pre', 'pre-wrap', 'break-spaces', 'pre-line']);
+
+/** DOM hosts without computed inheritance still need native PRE defaults. */
+function effectiveWhiteSpace(el: Element, inherited?: string): string {
+  const value = styleValue(el, 'white-space');
+  if (value && value !== 'inherit' && value !== 'unset')
+    return value === 'initial' ? 'normal' : value;
+  if (el.tagName === 'PRE' && !value) return 'pre';
+  if (inherited !== undefined) return inherited;
+  const parent = composedParent(el);
+  return parent ? effectiveWhiteSpace(parent) : 'normal';
+}
 
 function formatValue(value: unknown): string {
   try {
@@ -103,6 +132,7 @@ export function observableText(
   summaries: DetailsSummaries = new WeakMap(),
 ): string {
   let out = '';
+  const preserved: { start: number; end: number; trimBefore?: boolean }[] = [];
   const endLine = () => {
     if (out !== '' && !out.endsWith('\n')) out += '\n';
   };
@@ -135,7 +165,7 @@ export function observableText(
       : [root, ...root.querySelectorAll('[id]')].find((node) => node.id === id);
   };
 
-  const walk = (node: Node, inPre: boolean, instanceRoot?: Element) => {
+  const walk = (node: Node, whiteSpace: string, instanceRoot?: Element) => {
     if (instanceRoot && --instanceNodes < 0) return;
     if (node.nodeType === 3) {
       const parent =
@@ -148,13 +178,37 @@ export function observableText(
           !isRendered(parent, instanceRoot ?? visibilityRoot, true, summaries))
       )
         return;
-      const data = revealedText(node as Text);
-      if (inPre) out += data;
-      else {
+      const data = revealedText(node as Text).replace(/\r\n?/g, '\n');
+      const previous = preserved[preserved.length - 1];
+      const collapseLeading =
+        out === '' ||
+        out.endsWith('\n') ||
+        (out.endsWith(' ') && (!previous || previous.end < out.length));
+      if (PRESERVE_LINES.has(whiteSpace)) {
+        const start = out.length;
+        let shown =
+          whiteSpace === 'pre-line'
+            ? data.replace(/[ \t\f]+/g, ' ').replace(/ *\n */g, '\n')
+            : data;
+        if (whiteSpace === 'pre-line') {
+          if (collapseLeading) shown = shown.replace(/^ +/, '');
+          // Only line breaks are significant here. Spaces remain collapsible
+          // across inline nodes and are trimmed before a following newline.
+          for (const match of shown.matchAll(/\n+/g)) {
+            preserved.push({
+              start: start + match.index,
+              end: start + match.index + match[0].length,
+              trimBefore: true,
+            });
+          }
+        } else if (shown.length) {
+          preserved.push({ start, end: start + shown.length });
+        }
+        out += shown;
+      } else {
         // Source whitespace between blocks isn't a line of its own
         const collapsed = data.replace(/\s+/g, ' ');
-        out +=
-          out === '' || out.endsWith('\n') ? collapsed.trimStart() : collapsed;
+        out += collapseLeading ? collapsed.trimStart() : collapsed;
       }
       return;
     }
@@ -167,6 +221,7 @@ export function observableText(
       return;
     if (!isRendered(child, instanceRoot ?? visibilityRoot, false, summaries))
       return;
+    whiteSpace = effectiveWhiteSpace(child, whiteSpace);
     if (
       child.namespaceURI === 'http://www.w3.org/2000/svg' &&
       child.localName === 'use'
@@ -184,10 +239,22 @@ export function observableText(
         return;
       references.add(target);
       const instance = instances.expand(child, target);
-      if (instance) walk(instance, inPre, instance);
+      if (instance) walk(instance, whiteSpace, instance);
       references.delete(target);
       return;
     }
+    const display = styleValue(child, 'display');
+    // SVG graphics (including text) may compute to display:block without
+    // participating in HTML line layout. Only an outer SVG creates a box here.
+    const flowBox =
+      child.namespaceURI !== 'http://www.w3.org/2000/svg' ||
+      (child.localName === 'svg' &&
+        composedParent(child)?.namespaceURI !== child.namespaceURI);
+    const block =
+      flowBox &&
+      (display
+        ? BLOCK_DISPLAYS.has(display.split(' ')[0]!)
+        : BLOCKS.has(child.tagName));
     if (
       child.matches('input, textarea, select') ||
       (child.hasAttribute('data-action') &&
@@ -199,15 +266,23 @@ export function observableText(
         !isFullyRevealed(child)
       )
         return;
+      if (block) endLine();
       out += controlMarker(child);
+      if (block) endLine();
       return;
     }
     if (child.tagName === 'BR') {
-      if (isRendered(child, instanceRoot ?? visibilityRoot, true, summaries))
+      if (isRendered(child, instanceRoot ?? visibilityRoot, true, summaries)) {
+        if (PRESERVE_LINES.has(whiteSpace))
+          preserved.push({
+            start: out.length,
+            end: out.length + 1,
+            trimBefore: whiteSpace === 'pre-line',
+          });
         out += '\n';
+      }
       return;
     }
-    const block = BLOCKS.has(child.tagName);
     if (hidesContents(child)) return;
     if (block) endLine();
     const closedDetails =
@@ -219,25 +294,50 @@ export function observableText(
         )
       : rendered;
     for (const c of children) {
-      walk(c, inPre || child.tagName === 'PRE', instanceRoot);
+      walk(c, whiteSpace, instanceRoot);
     }
     if (child.tagName === 'TD' || child.tagName === 'TH') out += '\t';
     if (block) endLine();
   };
 
   try {
-    walk(el, false);
+    walk(el, effectiveWhiteSpace(el));
   } finally {
     instances.dispose();
   }
+  let range = 0;
   return (
     out
-      .split('\n')
-      // Not trimStart: a <pre> line keeps its indentation, and no other line
-      // starts with whitespace
-      .map((line) => line.trimEnd())
-      .join('\n')
-      .replace(/\n{3,}/g, '\n\n')
+      // Match whole whitespace runs, including those inside long lines, to
+      // avoid repeatedly scanning a run that isn't followed by a newline (#792).
+      .replace(/[ \t\f\r]+|\n{3,}/g, (space, at: number) => {
+        const end = at + space.length;
+        let shown = '';
+        // A run can cross style boundaries. Normalize only its unprotected
+        // pieces, rather than preserving the whole run on any overlap.
+        while (at < end) {
+          while (range < preserved.length && preserved[range]!.end <= at)
+            range++;
+          const kept = preserved[range];
+          const protectedPart = kept && kept.start <= at;
+          const next = Math.min(
+            end,
+            kept ? (protectedPart ? kept.end : kept.start) : end,
+          );
+          const part = out.slice(at, next);
+          if (protectedPart) shown += part;
+          else if (space.startsWith('\n'))
+            shown += part.length > 2 ? '\n\n' : part;
+          else if (
+            next !== end ||
+            out[end] !== '\n' ||
+            (kept && kept.start === end && !kept.trimBefore)
+          )
+            shown += part;
+          at = next;
+        }
+        return shown;
+      })
       .replace(/^\n+/, '')
       .trimEnd()
   );
