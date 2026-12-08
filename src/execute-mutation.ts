@@ -484,7 +484,10 @@ interface Commit {
  * copy its own (the store freezes what it is given), and its base is moved
  * up to the working copy so nothing commits twice.
  */
-function commitScopes(commits: readonly Commit[]): void {
+function commitScopes(
+  commits: readonly Commit[],
+  capture?: (target: VariableNamespaces) => void,
+): void {
   const all = commits.map(({ scope, keepRunning }) => ({
     scope,
     keepRunning,
@@ -557,6 +560,9 @@ function commitScopes(commits: readonly Commit[]): void {
       for (const change of changes) {
         mirror(draft, change, enclosing, enclosingCloners);
       }
+      // Capture the final graph before subscribers can replace its paths.
+      if (i === all.length - 1)
+        capture?.(enclosing[enclosing.length - 1]?.work ?? draft);
     });
   }
 }
@@ -711,7 +717,23 @@ export function executeMutation(
 
   // With the pending writes of the mutations this one runs inside, which
   // came before its own
-  commitScopes([...running(), { scope, keepRunning: false }]);
+  const originals = new Map<object, object>();
+  commitScopes(
+    [...running(), { scope, keepRunning: false }],
+    shareInputs
+      ? (target) => {
+          const copies = existingObjects(locateObjects(scope.work, []), target);
+          // Fresh values keep these copies through finalization. Only look
+          // up values held by locals; existing draft references are restored
+          // from the input graph below.
+          for (const original of locateObjects(localsClone, []).keys()) {
+            if (!copies.has(original)) continue;
+            const copy = copies.get(original)!;
+            if (!isDraft(copy)) originals.set(original, copy);
+          }
+        }
+      : undefined,
+  );
 
   // Read-only assignments retain the objects they read, including an
   // untouched local that now shares its value with a newly assigned local.
@@ -719,10 +741,6 @@ export function executeMutation(
   // be held by locals and keep their original identities.
   let committed = localsClone;
   if (shareInputs) {
-    const originals = existingObjects(
-      locateObjects(scope.work, []),
-      getActiveMutationScope() ?? namespacesOf(useStoryStore.getState()),
-    );
     for (const [original, copy] of seen) {
       if (copy !== localsClone) originals.set(copy, original);
     }
