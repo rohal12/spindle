@@ -13,6 +13,55 @@ import { splitSigilTemplate } from '../../src/markup/code-attributes';
 import { defaultCodeEnd } from '../../src/markup/code-end';
 import { vi } from 'vitest';
 
+it.each(['', 'function outer(){'])(
+  'reuses enclosing-function ancestors in nested scopes %j (#841)',
+  (prefix) => {
+    const count = 2000;
+    const uses: { name: string; at: number; object: number }[] = [];
+    let source = prefix;
+    for (let i = 0; i < count; i++) {
+      const name = `c${i}`;
+      const line = `{const ${name}={};use(${name});`;
+      uses.push({
+        name,
+        at: source.length + line.lastIndexOf(name),
+        object: source.length + line.indexOf('{}'),
+      });
+      source += line;
+    }
+    source += '}'.repeat(count) + (prefix ? '}' : '');
+    const bindings = new Bindings(source);
+    const groups = Reflect.get(bindings, 'groups') as { parent: unknown }[];
+    let checks = 0;
+    for (const group of groups) {
+      const parent = group.parent;
+      Object.defineProperty(group, 'parent', {
+        get() {
+          checks++;
+          return parent;
+        },
+      });
+    }
+    const properties = new Set<string>();
+    // Deepest first also exercises reuse of a cached ancestor on later queries.
+    for (const use of [...uses].reverse())
+      expect(bindings.objectOf(use.name, use.at, properties)).toBe(use.object);
+    expect(checks).toBeLessThan(count * 4);
+  },
+);
+
+it('discovers all distinct configs at increasing lexical depth (#841)', () => {
+  const count = 4000;
+  const source =
+    Array.from(
+      { length: count },
+      (_, i) => `{const c${i}={name:"m${i}"};Story.defineMacro(c${i});`,
+    ).join('') + '}'.repeat(count);
+  expect(discoverMacros(source).map(({ name }) => name)).toEqual(
+    Array.from({ length: count }, (_, i) => `m${i}`),
+  );
+});
+
 it.each([false, true])(
   'indexes same-name configs in independent scopes (writes: %s, #827)',
   (writes) => {

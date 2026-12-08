@@ -82,7 +82,7 @@ finished with that source.
 
 ## Pairing tags
 
-`pairMarkup(tokens, { isBlock?, isRaw?, source? })` pairs the flat tokens into a tree, as the runtime does (it builds its AST from the same pairing): which closer closes which opener, which `{else}`, `{case}`, `{default}`, `{elseif}` or `{next}` belongs to which macro, and which macros take a body. It returns `{ nodes, errors }` and never throws:
+`pairMarkup(tokens, { macros?, isBlock?, isRaw?, branchParents?, isStandalone?, source? })` pairs the flat tokens into a tree, as the runtime does (it builds its AST from the same pairing): which closer closes which opener, which `{else}`, `{case}`, `{default}`, `{elseif}` or `{next}` belongs to which macro, and which macros take a body. It returns `{ nodes, errors }` and never throws:
 
 - A `PairedNode` is `{ token, body?, start, end }`. A token that stands alone (text, a link, a variable, an expression, a macro without a body, a self-closing element) has no `body`; the opening tag of a macro or element has `body: { children, branches, close? }`, where `branches` are `{ tag, children }` and `close` is the closing tag (absent if it is never closed). `start` and `end` span the whole thing, from the opening tag to the end of the closer.
 - `errors` has a `PairingError` for each problem, in the order a parser reading from left to right notices them: `{ code, message, start, end, noticedAt, data }`, with `code` one of `unclosed-block` (`{if}` with no `{/if}`, `<div>` with no `</div>`), `mismatched-closer`, `stray-closer` and `misplaced-branch`. `start` and `end` are the offending tag.
@@ -90,11 +90,11 @@ finished with that source.
 
 Which macros take a body is `isBlock(name)`: by default the built-in ones (`isBlockMacro`, also exported). A story that defines other block macros passes them (the `block` of `defineMacro`'s macros, and the widgets it defines, which are blocks when their body uses `{@children}`). `source` lets a message say at which line and column an element was opened. `tokenizeMarkupTolerant` then `pairMarkup` reads half-typed markup:
 
-Effective macro and widget metadata can replace a built-in block with an inline definition. Such calls need no closing tag; independent explicit block registrations still take a body.
+Pass the same `macros` to tokenization and pairing to derive block, raw-body and contextual branch behavior from effective metadata. Widgets take precedence over macros, including a `do` widget whose body contains live markup. Explicit hooks override the derived hooks, so an editor can supply `isBlock` for incomplete widget declarations. With `macros`, these lookups are independent of process-global registrations; without it, the existing registered defaults apply. The same options work for the text-region `tokens` returned by `passagePieces`, preserving their original source offsets.
 
 ```js
-const { tokens } = tokenizeMarkupTolerant(source);
-const { nodes, errors } = pairMarkup(tokens, { source });
+const { tokens } = tokenizeMarkupTolerant(source, { macros });
+const { nodes, errors } = pairMarkup(tokens, { macros, source });
 ```
 
 ## Macro ownership
@@ -169,6 +169,14 @@ validateStoryMarkup(otherProjectsPassages, builtinMacros); // no `alert` here
 - `passage`, and as `[start, end)` UTF-16 offsets into its content: the opening `{widget …}` tag (`start`, `end`), the name as written without quotes (`nameStart`, `nameEnd`) and the `{/widget}` closer (`closeStart`, absent while the definition is not closed).
 
 It is tolerant: a half-typed definition is reported without `closeStart`, one whose arguments cannot be read is left out. `macros` is the list `validateStoryMarkup` takes, for the parameters that hold markup. `parseWidgetDef(rawArgs)` reads the arguments alone (`{ name, params }`). The runtime's startup, `validateStoryMarkup` and these exports read definitions with the same code.
+
+`widgetInvocation(definition)` returns `{ params, holds? }` for a widget call, using the runtime registration rule: implicit `@children` is excluded wherever it appears, and the remaining positional parameters retain their order and annotations. Use this projection for arity, signature help, argument hints and `ToolingMacro.widget`. The original definition retains all declared parameters, annotations and source spans. A children-only declaration projects to `params: []`. The argument readers used by `passagePieces`, executable analysis and passage references also apply this projection when given a raw declaration.
+
+```js
+const invocation = widgetInvocation(parseWidgetDef('"Box" @children @title'));
+// { params: ['@title'] }
+const macro = { name: 'Box', block: true, subMacros: [], widget: invocation };
+```
 
 Story-wide validation uses the last closed definition of each widget, with `StoryInit` definitions taking precedence over tagged widget passages regardless of passage order. Both markup and variable checks use that definition's parameter names and holds; unclosed definitions do not replace it.
 

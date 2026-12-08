@@ -3,6 +3,7 @@ import { checkVariableName } from '../utils/namespace';
 import { NameMap } from '../utils/macro-names';
 import type { StringHolds } from '../registry';
 import type { MacroParameters } from '../code-check';
+import { widgetInvocation } from './widget-invocation';
 
 interface WidgetEntry {
   body: ASTNode[];
@@ -28,14 +29,15 @@ export function registerWidget(
   isBlock = false,
   holds: Record<string, StringHolds> = {},
 ): void {
-  const filteredParams = params.filter((p) => p !== '@children');
+  const invocation = widgetInvocation({ params, holds });
+  const filteredParams = invocation.params;
   for (const param of filteredParams) {
     if (param.startsWith('@')) checkVariableName(param.slice(1), param);
   }
   widgets.set(name, {
     body: bodyAST,
     params: filteredParams,
-    holds,
+    holds: invocation.holds ?? {},
     isBlock,
   });
   setBlockWidget(name, isBlock);

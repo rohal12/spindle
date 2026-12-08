@@ -71,6 +71,46 @@ describe('@rohal12/spindle/tooling', async () => {
       .href
   );
 
+  it('exports runtime widget call parameters and metadata-aware pairing (#838, #839)', () => {
+    const [definition] = tooling.widgetDefinitions(
+      [
+        {
+          name: 'Widgets',
+          tags: ['widget'],
+          content:
+            '{widget "do" @children @label:text}{@label}{@children}{/widget}',
+        },
+      ],
+      tooling.builtinMacros,
+    );
+    const invocation = tooling.widgetInvocation(definition);
+    expect(invocation).toEqual({
+      params: ['@label'],
+      holds: { '@label': 'text' },
+    });
+    expect(definition.params).toEqual(['@children', '@label']);
+    const macros = [
+      ...tooling.builtinMacros,
+      {
+        name: 'do',
+        block: definition.block,
+        subMacros: [],
+        widget: invocation,
+      },
+    ];
+    const source = '{do "Title"}{print "Hello"}{/do}';
+    const paired = tooling.pairMarkup(
+      tooling.tokenizeMarkupTolerant(source, { macros }).tokens,
+      { macros, source },
+    );
+    expect(paired.errors).toEqual([]);
+    expect(paired.nodes[0].body.close.start).toBe(source.indexOf('{/do}'));
+    expect(paired.nodes[0].body.children[0].token).toMatchObject({
+      type: 'macro',
+      name: 'print',
+    });
+  });
+
   it('exports strict boundary queries that preserve completed inner spans (#785)', () => {
     const source = '{$x + "unterminated} {$y}';
     const endAt = tooling.indexStrictCodeEnds(source);

@@ -690,17 +690,13 @@ export function executeMutation(
   // Read-only computations must see a loop item/widget argument as the
   // same object as its source. Potential input edits keep isolated copies.
   const start = getActiveMutationScope() ?? useStoryStore.getState();
-  const scope = startScope(
-    Object.keys(mergedLocals).length &&
-      canShareMutationInputs(code, {
-        $: start.variables,
-        _: start.temporary,
-        '%': start.transient,
-        '@': mergedLocals,
-      })
-      ? seen
-      : undefined,
-  );
+  const shareInputs = canShareMutationInputs(code, {
+    $: start.variables,
+    _: start.temporary,
+    '%': start.transient,
+    '@': mergedLocals,
+  });
+  const scope = startScope(shareInputs ? seen : undefined);
   try {
     execute(
       code,
@@ -717,28 +713,47 @@ export function executeMutation(
   // came before its own
   commitScopes([...running(), { scope, keepRunning: false }]);
 
+  // Read-only assignments retain the objects they read, including an
+  // untouched local that now shares its value with a newly assigned local.
+  // New namespace values use the committed graph; removed inputs can still
+  // be held by locals and keep their original identities.
+  let committed = localsClone;
+  if (shareInputs) {
+    const originals = existingObjects(
+      locateObjects(scope.work, []),
+      getActiveMutationScope() ?? namespacesOf(useStoryStore.getState()),
+    );
+    for (const [original, copy] of seen) {
+      if (copy !== localsClone) originals.set(copy, original);
+    }
+    committed = deepClone(localsClone, {
+      keepUnregistered: true,
+      seen: originals,
+    });
+  }
+
   // Locals the code changed, as content or as the objects they refer to
   // (`@a = @b` over an equal object), and the locals that share an object
   // with one of those: the updater takes each one's value, so they must all
   // be written for the scope to hold one object again
   const changed = new Set(
-    changesBetween(mergedLocals, localsClone, true).map((c) => c.path[0]!),
+    changesBetween(mergedLocals, committed, true).map((c) => c.path[0]!),
   );
-  for (const group of sharedPaths(localsClone)) {
+  for (const group of sharedPaths(committed)) {
     if (
       group.some((path) => typeof path[0] === 'string' && changed.has(path[0]))
     ) {
       // Not a value kept by reference (an unregistered class instance)
       for (const path of group) {
         const key = path[0];
-        if (typeof key === 'string' && localsClone[key] !== mergedLocals[key]) {
+        if (typeof key === 'string' && committed[key] !== mergedLocals[key]) {
           changed.add(key);
         }
       }
     }
   }
-  for (const key of Object.keys(localsClone)) {
-    if (changed.has(key)) scopeUpdate(key, localsClone[key]);
+  for (const key of Object.keys(committed)) {
+    if (changed.has(key)) scopeUpdate(key, committed[key]);
   }
 
   // Detect deleted locals

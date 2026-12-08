@@ -182,3 +182,20 @@ it('preserves read-only identity in loop sets, do bodies and widget arguments (#
   expect(await page.locator('#widget').textContent()).toBe('true / 0 / true');
   expect(await page.locator('.error').count()).toBe(0);
 });
+
+it('retains loop and widget source identities after local object assignments (#840)', async () => {
+  await boot({
+    StoryVariables: '$items = [{name: "sword"}]',
+    StoryInit:
+      '{widget "retain" @item}{set @copy = @item}<span id="retained-widget">{print @item === $items[0]} / {print @copy === $items[0]} / {print $items.indexOf(@item)}</span>{/widget}',
+    Start:
+      '{for @item of $items}{set @before = @item === $items[0]}{set @copy = @item}{set @after = @item === $items[0]}<span id="retained-loop">{@before} / {@after} / {print @item === $items[0]} / {print @copy === $items[0]} / {print $items.includes(@copy)}</span>{/for}{retain $items[0]}',
+  });
+  expect(await page.locator('#retained-loop').textContent()).toBe(
+    'true / true / true / true / true',
+  );
+  expect(await page.locator('#retained-widget').textContent()).toBe(
+    'true / true / 0',
+  );
+  expect(await page.locator('.error').count()).toBe(0);
+});
