@@ -250,9 +250,10 @@ const NAMESPACE_KEYS: ReadonlySet<string> = new Set(NAMESPACES);
 
 /**
  * Runs store updates on the running code's working copies. They stay the
- * code's own, so nothing may freeze them.
+ * code's own, so nothing may freeze them. It walks symbol-keyed fields as
+ * the store's Immer does (see store.ts).
  */
-const scratch = new Immer({ autoFreeze: false });
+const scratch = new Immer({ autoFreeze: false, useStrictIteration: true });
 
 /** Set while commitScopes() hands its commit to the store. */
 let committing = false;

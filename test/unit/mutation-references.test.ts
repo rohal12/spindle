@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { hasOwn } from '../../src/utils/namespace';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { current, isDraft, produce } from 'immer';
 import { useStoryStore } from '../../src/store';
 import { executeMutation } from '../../src/execute-mutation';
 import { installStoryAPI } from '../../src/story-api';
@@ -40,6 +41,21 @@ describe('references kept by mutation commits', () => {
   describe('symbol-keyed mutations (#810)', () => {
     const score = Symbol.for('score');
     const extra = Symbol.for('extra');
+
+    it('makes Immer finalize drafts held under symbol keys', () => {
+      // Immer skips symbol keys unless strict iteration is on, which leaves
+      // a revoked draft in the result; the store module turns it on
+      const base = { other: { n: 0 }, cache: {} };
+      const next = produce(base, (draft) => {
+        draft.other.n = 1;
+        draft.cache = { [score]: draft.other };
+        expect(isDraft((current(draft).cache as never)[score])).toBe(false);
+      });
+      const held = (next.cache as Record<symbol, unknown>)[score];
+      expect(isDraft(held)).toBe(false);
+      expect(held).toBe(next.other);
+      expect(held).toEqual({ n: 1 });
+    });
     const operations = [
       ['update', '[Symbol.for("score")] = 2', { [score]: 2 }],
       ['add', '[Symbol.for("extra")] = 3', { [score]: 0, [extra]: 3 }],

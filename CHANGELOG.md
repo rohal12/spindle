@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Mutations that store an existing object under a symbol key keep working with Immer 11.2.14 and later, which skip symbol-keyed fields when finalizing unless strict iteration is on; the store and mutation working copies now turn it on, so no revoked draft is left in story state (#810).
 - Registered array subclasses restore own elements over inherited getters and setters without invoking them, preserving holes, cycles and aliases (#829).
 - Registered Array, Map, Set, Date and RegExp subclasses retain enumerable symbol metadata through cloning, equality, structural sharing and mutation commits (#830).
 - Closed-details visibility shares a first-summary index across each observation and modal-focus traversal, avoiding repeated sibling scans while reflecting live DOM changes (#831).
