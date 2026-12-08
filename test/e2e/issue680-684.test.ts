@@ -49,6 +49,10 @@ async function boot(passages: Record<string, string>, script = '') {
 // time laying out tens of thousands of offscreen lines.
 const skipLayout = `document.head.appendChild(Object.assign(document.createElement('style'), {textContent: '.passage { display: none; }'}));`;
 
+// Each of these takes 13-18 s alone, so the 30 s default fails them when the
+// runner is busy (#848's CI, a local full e2e run).
+const WIDE_TIMEOUT = 90_000;
+
 it.each([false, true])(
   'renders wide Markdown paragraphs (nobr=%s, #681)',
   async (nobr) => {
@@ -64,6 +68,7 @@ it.each([false, true])(
     expect(await page.locator('.passage em').count()).toBe(70_000);
     expect(await page.locator('.error').count()).toBe(0);
   },
+  WIDE_TIMEOUT,
 );
 
 it.each([false, true])(
@@ -81,6 +86,7 @@ it.each([false, true])(
     expect(await page.locator('.passage br').count()).toBe(150_000);
     expect(await page.locator('.error').count()).toBe(0);
   },
+  WIDE_TIMEOUT,
 );
 
 it('boots shared custom branches and contextual option widgets (#680, #682)', async () => {
