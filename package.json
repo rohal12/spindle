@@ -81,7 +81,7 @@
     "micromark": "^4.0.3",
     "micromark-extension-gfm-strikethrough": "^2.1.0",
     "micromark-extension-gfm-table": "^2.1.2",
-    "preact": "^11.0.1",
+    "preact": ">=11.0.1 <11.2.0",
     "zustand": "^5.0.15"
   },
   "peerDependencies": {
