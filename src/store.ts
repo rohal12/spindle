@@ -7,6 +7,7 @@ import {
   produce,
   enableMapSet,
   enablePatches,
+  setUseStrictIteration,
   isDraft,
   type Draft,
 } from 'immer';
@@ -105,6 +106,10 @@ enablePatches();
 // Story state holds Map and Set values: Immer must be able to draft them
 // when a write (a dot path, a macro binding) reaches one
 enableMapSet();
+// Story values can hold symbol-keyed fields (#810): Immer must walk them
+// when it finalizes a draft or takes current(), or a draft stored under a
+// symbol key is left in the result and revoked with its producer
+setUseStrictIteration(true);
 
 // ---------------------------------------------------------------------------
 // Patch-based variable history (module-level, outside Zustand)
