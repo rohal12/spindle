@@ -2,7 +2,10 @@
 import { hasOwn } from '../../src/utils/namespace';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { useStoryStore } from '../../src/store';
-import { executeMutation } from '../../src/execute-mutation';
+import {
+  executeMutation,
+  getActiveMutationScope,
+} from '../../src/execute-mutation';
 import { installStoryAPI } from '../../src/story-api';
 import type { StoryData, Passage } from '../../src/parser';
 
@@ -602,6 +605,140 @@ describe('registered collection symbol mutations (#830)', () => {
 });
 
 describe('read-only local identities across namespaces (#832)', () => {
+  it.each(['$', '_', '%'])(
+    'retains source identity after object-valued %s local assignments (#840)',
+    (sigil) => {
+      init({ items: [{ name: 'sword' }] });
+      useStoryStore.getState().setTemporary('items', [{ name: 'sword' }]);
+      useStoryStore.getState().setTransient('items', [{ name: 'sword' }]);
+      const namespace =
+        useStoryStore.getState()[
+          sigil === '$'
+            ? 'variables'
+            : sigil === '_'
+              ? 'temporary'
+              : 'transient'
+        ];
+      const item = (namespace.items as object[])[0];
+      const locals: Record<string, unknown> = { item };
+      const update = (key: string, value: unknown) => {
+        locals[key] = value;
+      };
+      executeMutation(
+        '@copy = @item; @wrapped = {item: @item}',
+        locals,
+        update,
+      );
+      expect(locals.item).toBe(item);
+      expect(locals.copy).toBe(item);
+      expect(locals.wrapped).toEqual({ item });
+      expect((locals.wrapped as { item: unknown }).item).toBe(item);
+      executeMutation(
+        `@same = @item === ${sigil}items[0]; @index = ${sigil}items.indexOf(@copy); @has = ${sigil}items.includes(@item)`,
+        locals,
+        update,
+      );
+      expect([locals.same, locals.index, locals.has]).toEqual([true, 0, true]);
+      executeMutation('@copy.name = "axe"', locals, update);
+      expect(locals.copy).toBe(locals.item);
+      expect((locals.copy as { name: string }).name).toBe('axe');
+      expect((namespace.items as { name: string }[])[0]!.name).toBe('sword');
+    },
+  );
+
+  it('retains direct source assignments and newly committed source aliases (#840)', () => {
+    init({ item: { name: 'sword' } });
+    const locals: Record<string, unknown> = {};
+    const update = (key: string, value: unknown) => {
+      locals[key] = value;
+    };
+    executeMutation('@copy = $item', locals, update);
+    expect(locals.copy).toBe(vars().item);
+    executeMutation('$created = @created = {name: "axe"}', locals, update);
+    expect(locals.created).toBe(vars().created);
+    const item = vars().item;
+    executeMutation('@retained = $item; delete $item', locals, update);
+    expect(locals.retained).toBe(item);
+    expect(locals.copy).toBe(item);
+  });
+
+  it('retains the captured input when a commit subscriber replaces its source (#840)', () => {
+    init({ item: { name: 'sword' }, trigger: 0 });
+    const item = vars().item;
+    const locals: Record<string, unknown> = { item };
+    const unsubscribe = useStoryStore.subscribe((state, previous) => {
+      if (state.variables.trigger === 1 && previous.variables.trigger !== 1)
+        state.setVariable('item', { name: 'axe' });
+    });
+    try {
+      executeMutation('@copy = @item; $trigger = 1', locals, (key, value) => {
+        locals[key] = value;
+      });
+      expect(locals.item).toBe(item);
+      expect(locals.copy).toBe(item);
+      expect(vars().item.name).toBe('axe');
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it.each(['replace', 'replace-equal', 'delete'])(
+    'retains a new captured object when a commit subscriber performs %s (#840)',
+    (action) => {
+      init({ item: null, child: { n: 1 }, trigger: 0 });
+      const child = vars().child;
+      let captured: unknown;
+      const locals: Record<string, unknown> = {};
+      const unsubscribe = useStoryStore.subscribe((state, previous) => {
+        if (state.variables.trigger === 1 && previous.variables.trigger !== 1) {
+          captured = state.variables.item;
+          if (action === 'delete') state.deleteVariable('item');
+          else
+            state.setVariable('item', {
+              name: action === 'replace' ? 'axe' : 'sword',
+              child,
+            });
+        }
+      });
+      try {
+        executeMutation(
+          '$item = @copy = {name: "sword", child: $child}; $trigger = 1',
+          locals,
+          (key, value) => {
+            locals[key] = value;
+          },
+        );
+        expect(locals.copy).toEqual({ name: 'sword', child });
+        expect(locals.copy).toBe(captured);
+        expect(locals.copy).not.toBe(vars().item);
+      } finally {
+        unsubscribe();
+      }
+    },
+  );
+
+  it('retains new local aliases in the enclosing mutation graph (#840)', () => {
+    init({});
+    const locals: Record<string, unknown> = {};
+    const g = globalThis as Record<string, unknown>;
+    g.captureNestedAssignment = () => {
+      executeMutation(
+        '$created = @copy = {name: "sword"}',
+        locals,
+        (key, value) => {
+          locals[key] = value;
+        },
+      );
+      expect(locals.copy).toBe(getActiveMutationScope()!.variables.created);
+    };
+    try {
+      run('captureNestedAssignment()');
+      expect(vars().created).toEqual({ name: 'sword' });
+    } finally {
+      delete g.captureNestedAssignment;
+    }
+  });
+
   it.each(['$', '_', '%'])(
     'compares and searches %s values using the original local identity',
     (sigil) => {

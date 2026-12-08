@@ -143,6 +143,7 @@ export class Bindings {
   private readonly byClose = new Map<number, Group>();
   private readonly functions = new Map<Group, boolean>();
   private readonly functionStarts = new Map<number, number>();
+  private readonly groupFunctionStarts = new Map<Group, number>();
   private readonly listKeywords = new Map<
     number,
     { floor: number; word: { text: string; start: number } | undefined }
@@ -317,14 +318,23 @@ export class Bindings {
   private functionStart(index: number): number {
     const known = this.functionStarts.get(index);
     if (known !== undefined) return known;
+    const visited: Group[] = [];
+    let start = -1;
     for (let g = this.innermost(index, '{'); g; g = g.parent) {
+      const enclosing = this.groupFunctionStarts.get(g);
+      if (enclosing !== undefined) {
+        start = enclosing;
+        break;
+      }
+      visited.push(g);
       if (g.kind === '{' && this.isFunctionBody(g)) {
-        this.functionStarts.set(index, g.open);
-        return g.open;
+        start = g.open;
+        break;
       }
     }
-    this.functionStarts.set(index, -1);
-    return -1;
+    for (const group of visited) this.groupFunctionStarts.set(group, start);
+    this.functionStarts.set(index, start);
+    return start;
   }
 
   // -- the scopes -----------------------------------------------------------

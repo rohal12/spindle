@@ -811,6 +811,18 @@ export interface WidgetDef {
   badHolds?: { param: string; written: string }[];
 }
 
+/** Positional arguments accepted when invoking a registered widget. */
+export interface WidgetInvocation {
+  params: string[];
+  holds?: Record<string, StringHolds>;
+}
+
+/** Project declaration parameters to call parameters, excluding implicit @children. */
+export declare function widgetInvocation(definition: {
+  params: readonly string[];
+  holds?: Readonly<Record<string, StringHolds>>;
+}): WidgetInvocation;
+
 /**
  * A widget defined by a `{widget}` macro. The offsets are UTF-16 offsets into
  * the content of `passage`.
@@ -1061,6 +1073,8 @@ export interface PairedNode {
 }
 
 export interface PairMarkupOptions {
+  /** Effective macro/widget metadata, independent of runtime registration. */
+  macros?: Iterable<ToolingMacro>;
   /** Whether a macro takes a body (default: {@link isBlockMacro}). */
   isBlock?(name: string): boolean;
   /**
