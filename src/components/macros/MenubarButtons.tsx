@@ -49,7 +49,7 @@ export function defineMenubarAction(config: MenubarActionConfig) {
       ? () => setDialogOpen(true)
       : config.confirm
         ? () => {
-            if (confirm(config.confirm!)) setup.perform();
+            if (confirm(config.confirm!)) return setup.perform();
           }
         : setup.perform;
 
@@ -67,7 +67,12 @@ export function defineMenubarAction(config: MenubarActionConfig) {
         <button
           type="button"
           {...actionAttributes(action, { id, cls })}
-          onClick={perform}
+          onClick={() => {
+            // Quick actions already show their errors. A DOM click has no
+            // caller to await its rejection, unlike the registered action.
+            const result = perform();
+            if (result) result.catch(() => {});
+          }}
           disabled={disabled}
           title={title}
         >

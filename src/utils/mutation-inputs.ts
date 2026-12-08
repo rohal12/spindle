@@ -73,7 +73,7 @@ export function canShareMutationInputs(
   while (pending.length) {
     const node = pending.pop()!;
     nodes.push(node);
-    pending.push(...children(node));
+    for (const child of children(node)) pending.push(child);
   }
   const written = new Set<string>();
   const writes = new Map<string, number>();

@@ -447,6 +447,100 @@ describe('loading a save switches to its playthrough', () => {
     expect((await groupOf(second))![2]).toEqual(['after']);
   });
 
+  it('a throwing beforeload hook keeps gameplay and save ownership (#845)', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const [first, second] = await saveThenRestart('a');
+    Story.set('hp', 75);
+    const history = state().history;
+    let backup: Promise<void> | undefined;
+    const off = Story.on('beforeload', () => {
+      backup = Story.save('backup');
+      throw new Error('load aborted');
+    });
+
+    // A save queued before the rejection is observed must also stay in this run.
+    const loaded = Story.load('a');
+    const queued = Story.save('queued');
+    await expect(loaded).rejects.toThrow('load aborted');
+    off();
+    await Promise.all([queued, backup]);
+    expect(Story.get('hp')).toBe(75);
+    expect(Story.passage).toBe('Start');
+    expect(state().history).toBe(history);
+    expect(state().playthroughId).toBe(second);
+    await Story.save('after');
+    expect(await groupOf(first)).toEqual([first, 'Playthrough 1', ['a']]);
+    expect(await groupOf(second)).toEqual([
+      second,
+      'Playthrough 2',
+      ['after', 'backup', 'queued'],
+    ]);
+
+    refresh();
+    await resolvePlaythroughId();
+    expect(state().playthroughId).toBe(second);
+  });
+
+  it('a rejected load does not change the ownership of a following successful load (#845)', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const [first, second] = await saveThenRestart('a');
+    await Story.save('b');
+    const off = Story.on('beforeload', (slot) => {
+      if (slot === 'a') throw new Error('load aborted');
+    });
+
+    const rejected = Story.load('a');
+    const loaded = Story.load('b');
+    const saved = Story.save('after');
+    await expect(rejected).rejects.toThrow('load aborted');
+    await Promise.all([loaded, saved]);
+    off();
+    expect(state().playthroughId).toBe(second);
+    expect(await groupOf(first)).toEqual([first, 'Playthrough 1', ['a']]);
+    expect(await groupOf(second)).toEqual([
+      second,
+      'Playthrough 2',
+      ['after', 'b'],
+    ]);
+  });
+
+  it('a restart in a throwing beforeload hook keeps its new playthrough (#845)', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const [first, second] = await saveThenRestart('a');
+    const off = Story.on('beforeload', () => {
+      Story.restart();
+      throw new Error('load aborted after restart');
+    });
+    await expect(Story.load('a')).rejects.toThrow('load aborted after restart');
+    off();
+    await Story.save('after');
+    const third = state().playthroughId;
+    expect(third).not.toBe(first);
+    expect(third).not.toBe(second);
+    expect(await groupOf(third)).toEqual([third, 'Playthrough 3', ['after']]);
+    refresh();
+    await resolvePlaythroughId();
+    expect(state().playthroughId).toBe(third);
+  });
+
+  it('an afterload failure keeps ownership of the gameplay already applied (#845)', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const [first] = await saveThenRestart('a');
+    const off = Story.on('afterload', () => {
+      throw new Error('afterload failed');
+    });
+    await expect(Story.load('a')).rejects.toThrow('afterload failed');
+    off();
+    expect(Story.passage).toBe('Room');
+    expect(Story.get('hp')).toBe(42);
+    await Story.save('after');
+    expect(await groupOf(first)).toEqual([
+      first,
+      'Playthrough 1',
+      ['a', 'after'],
+    ]);
+  });
+
   it('a refresh stays in the tab’s own playthrough (#356)', async () => {
     const first = state().playthroughId;
     Story.goto('Room');
