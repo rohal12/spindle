@@ -39,6 +39,159 @@ describe('observableText', () => {
   afterEach(() => clearActions());
 
   describe('layout', () => {
+    it('keeps SVG graphics contiguous despite their computed block display (#836)', () => {
+      expect(
+        text(
+          '<svg><text style="display:block">North</text><text style="display:block">South</text></svg>',
+        ),
+      ).toBe('NorthSouth');
+    });
+
+    it.each(['block', 'flow-root', 'flex', 'grid', 'list-item', 'block flow'])(
+      'separates CSS %s elements (#836)',
+      (display) => {
+        expect(
+          text(
+            `<span style="display:${display}">North</span><span style="display:${display}">South</span>`,
+          ),
+        ).toBe('North\nSouth');
+      },
+    );
+
+    it('uses stylesheet display for spans and custom elements (#836)', () => {
+      const el = fixture(
+        '<style>.row { display: block }</style>' +
+          '<span class="row">North</span><story-row class="row">South</story-row>',
+      );
+      document.body.append(el);
+      try {
+        expect(observableText(el)).toBe('North\nSouth');
+      } finally {
+        el.remove();
+      }
+    });
+
+    it.each([
+      'inline',
+      'inline-block',
+      'inline-flex',
+      'inline-grid',
+      'contents',
+    ])('keeps native blocks with display %s contiguous (#836)', (display) => {
+      expect(
+        text(
+          `<div style="display:${display}">North</div><div style="display:${display}">South</div>`,
+        ),
+      ).toBe('NorthSouth');
+    });
+
+    it('separates block controls while keeping inline neighbors contiguous (#836)', () => {
+      expect(
+        text(
+          'Name<input style="display:block" value="Alice"><span>End</span><b>!</b>',
+        ),
+      ).toBe('Name\n[input: "Alice"]\nEnd!');
+      register({ id: 'block-cycle', type: 'cycle', value: 'mail' });
+      expect(
+        text(
+          'Armor<button style="display:block" data-action="block-cycle">mail</button>Done',
+        ),
+      ).toBe('Armor\n[cycle: "mail"]\nDone');
+    });
+
+    it.each(['pre', 'pre-wrap', 'break-spaces'])(
+      'preserves CSS %s whitespace (#835)',
+      (mode) => {
+        expect(text(`<span style="white-space:${mode}">A  B\n  C</span>`)).toBe(
+          'A  B\n  C',
+        );
+      },
+    );
+
+    it('preserves pre-line breaks while collapsing spaces (#835)', () => {
+      expect(
+        text('<span style="white-space:pre-line">A  B \n  C\n\n\nD</span>'),
+      ).toBe('A B\nC\n\n\nD');
+    });
+
+    it.each(['pre', 'pre-wrap', 'break-spaces', 'pre-line'])(
+      'keeps explicit line breaks in CSS %s content (#835)',
+      (mode) => {
+        expect(
+          text(`<span style="white-space:${mode}">A<br><br><br>B</span>`),
+        ).toBe('A\n\n\nB');
+      },
+    );
+
+    it('collapses pre-line spaces across inline nodes without collapsing nonbreaking spaces (#835)', () => {
+      expect(
+        text('<span style="white-space:pre-line">A <b> B</b></span>'),
+      ).toBe('A B');
+      expect(
+        text('<span style="white-space:pre-line">A <b>\n</b>B</span>'),
+      ).toBe('A\nB');
+      expect(
+        text('<span style="white-space:pre-line">A&nbsp;&nbsp;B</span>'),
+      ).toBe('A\u00a0\u00a0B');
+    });
+
+    it('keeps interior preformatted blank lines and trailing spaces (#835)', () => {
+      expect(
+        text('<span style="white-space:pre-wrap">A  \n\n\n  B</span>'),
+      ).toBe('A  \n\n\n  B');
+    });
+
+    it('collapses whitespace only within its own CSS mode (#835)', () => {
+      expect(
+        text(
+          '<span style="white-space:pre-line">A <b style="white-space:pre"> </b> B</span>',
+        ),
+      ).toBe('A   B');
+      expect(
+        text(
+          '<span style="white-space:pre-wrap">A  </span><span>  </span><div>B</div>',
+        ),
+      ).toBe('A  \nB');
+      expect(
+        text(
+          '<span style="white-space:pre-wrap">A<i style="white-space:normal">B  </i>\nC</span>',
+        ),
+      ).toBe('AB \nC');
+    });
+
+    it('collapses spaces across normal and pre-line overrides (#835)', () => {
+      expect(
+        text(
+          '<span style="white-space:pre-line">A <b style="white-space:normal"> B</b></span>',
+        ),
+      ).toBe('A B');
+      expect(
+        text('<span style="white-space:pre-line">A </span><span> B</span>'),
+      ).toBe('A B');
+    });
+
+    it('inherits stylesheet whitespace and respects a normal override (#835)', () => {
+      const el = fixture(
+        '<style>.poem { white-space: pre-wrap }</style>' +
+          '<span class="poem">A  <b>B\n  C</b><i style="white-space:normal"> D  E\nF</i></span>',
+      );
+      document.body.append(el);
+      try {
+        expect(observableText(el)).toBe('A  B\n  C D E F');
+      } finally {
+        el.remove();
+      }
+    });
+
+    it('inherits whitespace from outside the observation root and SVG (#835)', () => {
+      const el = fixture(
+        '<div style="white-space:pre"><span>A  B\n  C</span></div>' +
+          '<svg><text style="white-space:pre">D  E</text></svg>',
+      );
+      expect(observableText(el.querySelector('span')!)).toBe('A  B\n  C');
+      expect(observableText(el.querySelector('svg')!)).toBe('D  E');
+    });
+
     it('bounds trimming of interior preformatted whitespace (#792)', () => {
       const line = '  a' + ' '.repeat(120_000) + 'z';
       const root = fixture('<pre>\n' + line + '\t \n\n</pre>');

@@ -12,7 +12,11 @@ import {
   consumesOptionClauses,
   isOptionClause,
 } from './components/macros/option-clauses';
-import { pairMarkup, type PairedNode } from './markup/pair';
+import {
+  pairMarkup as pairRawMarkup,
+  type PairedNode,
+  type PairMarkupOptions as RuntimePairMarkupOptions,
+} from './markup/pair';
 /**
  * What the tooling entry point (`@rohal12/spindle/tooling`) bundles as
  * dist/pkg/story-variables.js: the StoryVariables parser and the markup
@@ -85,6 +89,8 @@ export {
   parseWidgetDef,
 } from './widgets/widget-def';
 export type { WidgetDef, WidgetDefinition } from './widgets/widget-def';
+export { widgetInvocation } from './widgets/widget-invocation';
+export type { WidgetInvocation } from './widgets/widget-invocation';
 
 // The parsing rules (see "Tooling API" in docs/tooling.md): the leaf rules
 // the runtime parses with, so editor tooling needn't mirror them.
@@ -133,7 +139,6 @@ export type {
   PassageFormatOptions,
   PrettierLike,
 } from './format/format-passage';
-export { pairMarkup } from './markup/pair';
 export { pieceOffset };
 export type {
   PairedBody,
@@ -142,7 +147,6 @@ export type {
   PairedNode,
   PairingError,
   PairingErrorCode,
-  PairMarkupOptions,
 } from './markup/pair';
 export { isBlockMacro } from './markup/ast';
 export { isSpecialPassage } from './passage-roles';
@@ -232,6 +236,11 @@ export interface ParseMarkupOptions extends RuntimeParseMarkupOptions {
   macros?: Iterable<ToolingMacro>;
 }
 
+/** Effective metadata for pairing, with explicit hooks taking precedence. */
+export interface PairMarkupOptions extends RuntimePairMarkupOptions {
+  macros?: Iterable<ToolingMacro>;
+}
+
 /** Widgets take precedence over macros regardless of metadata input order. */
 function effectiveToolingMacros(
   macros: Iterable<ToolingMacro>,
@@ -254,12 +263,21 @@ function tokenizationOptions(
     hooks: {
       isRaw: (name) =>
         isRawMacro(name, parametersOf.widget?.(name) !== undefined),
-      isBlock: blockLookup(macros),
+      isBlock: blockLookup(macros, false),
       branchParents: branchParentLookup(macros),
       isStandalone: parametersOf.pairing!.isStandalone,
       ...options.hooks,
     },
   };
+}
+
+/** Pair passage or text-region tokens using the same metadata as tokenization. */
+export function pairMarkup(
+  tokens: readonly Token[],
+  { macros, ...options }: PairMarkupOptions = {},
+) {
+  const hooks = tokenizationOptions({ macros, hooks: options }).hooks;
+  return pairRawMarkup(tokens, { ...hooks, ...options });
 }
 
 /** Flat tokens with optional effective macro/widget metadata. */

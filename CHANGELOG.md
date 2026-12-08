@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Tooling `pairMarkup` accepts effective macro/widget metadata with explicit hook overrides, including widgets replacing raw builtins and contextual branch ownership (#838).
+- Tooling exports `widgetInvocation` for runtime positional widget parameters and annotations, excluding implicit `@children` while retaining declaration metadata separately (#839).
 - Tooling exports `analyzeCodeEffectsBatch` for whole-story shape checks that recognize untouched primitive/unset references and standard array search calls while keeping unknown calls and prototype changes conservative (#805).
 - Passage pieces expose decoded name boundaries through `sourceOffsets` and `pieceOffset`, including JavaScript escapes, UTF-16 surrogate pairs and line continuations. Maps compose through nested labels and attributes while whole-argument navigation/rename spans retain their existing meaning (#793).
 - Tooling exports `indexStrictCodeEnds(source)` for cached strict expression-boundary queries, pruning repeated unmatched plain-code prefixes while preserving completed inner interpolations (#785).
@@ -18,6 +20,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Mutations that store an existing object under a symbol key keep working with Immer 11.2.14 and later, which skip symbol-keyed fields when finalizing unless strict iteration is on; the store and mutation working copies now turn it on, so no revoked draft is left in story state (#810).
+- Object-valued local assignments preserve source identity for untouched loop items and widget arguments, including aliases and subsequent native membership checks, while actual local edits remain isolated. Captured values survive commit subscribers replacing or removing newly assigned sources (#840).
+- Static macro discovery reuses enclosing-function results across nested lexical scopes, bounding ancestor traversal without changing scope or declaration-order semantics (#841).
+- Widget argument analysis and passage references exclude implicit body parameters consistently with runtime registration (#839).
+- Reader observations preserve CSS `white-space: pre`, `pre-wrap`, `break-spaces` and `pre-line`, including inherited styles, normal overrides and mixed whitespace boundaries in passages, dialogs and StoryContext (#835).
+- Reader observations separate CSS block elements and block controls, including stylesheet-defined custom elements, while keeping inline and contents boxes contiguous (#836).
+
 - Registered array subclasses restore own elements over inherited getters and setters without invoking them, preserving holes, cycles and aliases (#829).
 - Registered Array, Map, Set, Date and RegExp subclasses retain enumerable symbol metadata through cloning, equality, structural sharing and mutation commits (#830).
 - Closed-details visibility shares a first-summary index across each observation and modal-focus traversal, avoiding repeated sibling scans while reflecting live DOM changes (#831).

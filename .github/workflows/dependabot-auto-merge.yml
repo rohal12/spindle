@@ -5,13 +5,15 @@ name: Dependabot auto-merge
 # satisfied: every required check and the code scanning results. Major
 # updates, and anything outside those groups, stay manual.
 #
-# pull_request_target, because a Dependabot pull_request run only gets a
-# read-only token. Nothing from the pull request is checked out or run:
-# fetch-metadata reads its metadata through the API, and fills it only when
-# the pull request holds nothing but verified Dependabot commits.
+# pull_request, as in spindle-lsp, twee-ts and spindle-starter: the job's
+# permissions block grants the write token, which Dependabot's pull_request
+# runs honour. The pull_request_target version failed to start on every run
+# from 2026-12-03 ("workflow file issue"), so nothing was auto-merged.
+# Nothing from the pull request is checked out or run: fetch-metadata reads
+# its metadata through the API.
 
 on:
-  pull_request_target: # zizmor: ignore[dangerous-triggers]
+  pull_request:
     branches: [main]
     types: [opened, reopened, synchronize]
 

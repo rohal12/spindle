@@ -51,6 +51,7 @@ export {
   splitIncludeFlag,
   parseWidgetDef,
   widgetDefinitions,
+  widgetInvocation,
   variableReferences,
   discoverMacros,
   validateVariableReferences,
