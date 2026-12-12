@@ -29,9 +29,10 @@ updates:
       # its options when a child has no `is` prop. Below a custom element with
       # its own `is` property, as in the #733 e2e test, Chromium then throws
       # ("The custom element registry and "is" option can't be set at the
-      # same time") and the passage does not render. bun.lock stays on 11.1.1
-      # until a release fixes it; later versions still come through, for CI to
-      # check.
+      # same time") and the passage does not render. package.json allows only
+      # >=11.0.1 <11.2.0 and bun.lock stays on 11.1.1 until a release fixes it;
+      # later versions still come through, for CI to check, and need the range
+      # widened by hand.
       - dependency-name: preact
         versions: ["11.2.0", "11.3.0"]
     groups:
