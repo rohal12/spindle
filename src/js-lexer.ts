@@ -601,6 +601,16 @@ export function analyzeCodeEffects(
 export interface CodeEffectsSource {
   code: string;
   goal: JsGoal;
+  /** Explicit widget-local context; omitted sources retain context-free behavior. */
+  scope?: CodeEffectsScope;
+}
+
+/** Complete facts for a known local scope. Missing local names remain unknown. */
+export interface CodeEffectsScope {
+  /** Shared by pieces that execute in the same widget definition. */
+  id: string;
+  /** Only proven primitive parameters belong here; undefined means unknown. */
+  locals: ReadonlyMap<string, FieldSchema | undefined>;
 }
 
 /** Complete static declarations for each supplied namespace. Missing maps
@@ -624,9 +634,17 @@ export function analyzeCodeEffectsBatch(
     return { ...parseWithAst(code, goal, effects), effects };
   });
   const changed = new Set<string>();
-  for (const { effects } of parsed) {
+  const bindingKey = (sigil: Sigil, name: string, index: number) =>
+    sigil === '@' && sources[index]!.scope
+      ? JSON.stringify([sources[index]!.scope!.id, name])
+      : sigil + name;
+  const unscopedLocals = new Set<string>();
+  for (const [index, { effects }] of parsed.entries()) {
     for (const { target } of effects.mutations) {
-      if (target) changed.add(target.sigil + target.name);
+      if (!target) continue;
+      changed.add(bindingKey(target.sigil, target.name, index));
+      if (target.sigil === '@' && !sources[index]!.scope)
+        unscopedLocals.add(target.name);
     }
   }
   return parsed.map(({ ast }, i) => {
@@ -634,7 +652,11 @@ export function analyzeCodeEffectsBatch(
     const stableBinding = (node: AnyNode) => {
       if (node.type !== 'Identifier') return null;
       const ref = sigilOf(node, src);
-      if (!ref || changed.has(ref[0] + ref[1])) return null;
+      if (!ref || changed.has(bindingKey(ref[0], ref[1], i))) return null;
+      if (ref[0] === '@' && sources[i]!.scope) {
+        if (unscopedLocals.has(ref[1])) return null;
+        return { type: sources[i]!.scope!.locals.get(ref[1])?.type };
+      }
       const declarations = bindings[ref[0]];
       if (!declarations) return null;
       return {

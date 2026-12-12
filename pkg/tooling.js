@@ -25,6 +25,7 @@ export {
   parseCode,
   analyzeCodeEffects,
   analyzeCodeEffectsBatch,
+  analyzeStoryCodeEffects,
   macroArgumentSpans,
   parseBoundVariable,
   effectiveWidgetDefinitions,
@@ -56,6 +57,7 @@ export {
   discoverMacros,
   validateVariableReferences,
   formatPassage,
+  htmlExecutableSources,
 } from './story-variables.js';
 
 /**

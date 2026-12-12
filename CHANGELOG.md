@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Tooling exposes `htmlExecutableSources` for native HTML handlers, scripts and executable URLs, with decoded source maps and explicit uncertainty for code that cannot be extracted completely (#854).
+- Tooling exposes `analyzeStoryCodeEffects` and optional widget-local context for batch effect analysis, retaining harmless literal widget parameters without hiding array aliases, mutations or unknown HTML effects (#855).
 - Tooling `pairMarkup` accepts effective macro/widget metadata with explicit hook overrides, including widgets replacing raw builtins and contextual branch ownership (#838).
 - Tooling exports `widgetInvocation` for runtime positional widget parameters and annotations, excluding implicit `@children` while retaining declaration metadata separately (#839).
 - Tooling exports `analyzeCodeEffectsBatch` for whole-story shape checks that recognize untouched primitive/unset references and standard array search calls while keeping unknown calls and prototype changes conservative (#805).
