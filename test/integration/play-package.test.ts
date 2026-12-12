@@ -529,27 +529,31 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
     expect(child.stdout.trim()).toBe('Start');
   });
 
-  it('opens a session from a host run with --input-type', () => {
-    // Workers inherit the host's execArgv; `--input-type` (both spellings)
-    // would stop the worker from starting.
-    const script = `
+  it.each([
+    { flags: ['--input-type=module'] },
+    { flags: ['--input-type', 'module'] },
+    { flags: ['--input-type=commonjs'] },
+    { flags: ['--input-type', 'commonjs'] },
+    { flags: ['--max-old-space-size=1024'] },
+    { flags: ['--max_old_space_size=1024', '--stack-size=1000'] },
+    { flags: ['--input-type=module', '--max-old-space-size=1024'] },
+  ])('opens a session with host flags $flags (#857)', ({ flags }) => {
+    const script = `(async () => {
       const { openPlaySession } = await import(${JSON.stringify(playUrl)});
       let html = '';
       for await (const chunk of process.stdin) html += chunk;
       const s = await openPlaySession({ trusted: true, html });
       console.log((await s.observe()).passage);
       await s.close();
-    `;
-    for (const flags of [['--input-type=module'], ['--input-type', 'module']]) {
-      const child = spawnSync(process.execPath, [...flags, '-e', script], {
-        input: html,
-        encoding: 'utf8',
-        timeout: 10_000,
-      });
-      expect(child.stderr).toBe('');
-      expect(child.status).toBe(0);
-      expect(child.stdout.trim()).toBe('Start');
-    }
+    })();`;
+    const child = spawnSync(process.execPath, [...flags, '-e', script], {
+      input: html,
+      encoding: 'utf8',
+      timeout: 10_000,
+    });
+    expect(child.stderr).toBe('');
+    expect(child.status).toBe(0);
+    expect(child.stdout.trim()).toBe('Start');
   });
 
   it('rejects open when boot fails', async () => {

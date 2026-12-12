@@ -57,21 +57,6 @@ interface Job {
 }
 
 /**
- * The host's Node flags for the worker, less `--input-type` (as
- * `--input-type=<type>` or `--input-type <type>`): it only applies to `-e`
- * and stdin, and a worker started with it fails.
- */
-export function workerExecArgv(execArgv: readonly string[]): string[] {
-  const kept: string[] = [];
-  for (let i = 0; i < execArgv.length; i++) {
-    const arg = execArgv[i]!;
-    if (arg === '--input-type') i++;
-    else if (!arg.startsWith('--input-type=')) kept.push(arg);
-  }
-  return kept;
-}
-
-/**
  * Opens a session that runs the story in a worker with happy-dom's DOM.
  * `window` is `globalThis`: properties authored on it are bare globals too.
  * Idle callbacks use a timer-backed scheduler.
@@ -122,9 +107,15 @@ export function openPlaySessionWith(
   };
 
   return new Promise<PlaySession>((resolveOpen, rejectOpen) => {
-    const worker = new Worker(urls.workerUrl, {
+    // Let Node inherit its flags: explicit execArgv rejects host V8 options.
+    // A data module also works when the host uses --input-type, which Node
+    // would incorrectly apply to a file entry. Imports retain the worker's
+    // original URL and the host's loaders and conditions.
+    const entry = new URL(
+      `data:text/javascript,${encodeURIComponent(`import ${JSON.stringify(urls.workerUrl.href)};`)}`,
+    );
+    const worker = new Worker(entry, {
       workerData,
-      execArgv: workerExecArgv(process.execArgv),
     });
     let booted = false;
     let closed = false;

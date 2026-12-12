@@ -158,7 +158,7 @@ export function analyzeStoryCodeEffects(
         });
       continue;
     }
-    if (passage.tags?.includes('script')) {
+    if (passage.name === 'SaveTitle' || passage.tags?.includes('script')) {
       add({
         code: passage.content,
         goal: 'statements',
@@ -248,8 +248,41 @@ export function analyzeStoryCodeEffects(
           position = { offset: sourceOffsets[0]!, sourceOffsets };
           break;
         }
+        // Display paths use literal dot-separated keys, including numeric
+        // indices, rather than JavaScript's member-expression grammar.
+        let normalized = '';
+        const offsets: number[] = [];
+        let at = 0;
+        for (const match of code.matchAll(/\.([0-9][\w]*|)(?=\.|$)/g)) {
+          for (; at < match.index; at++) {
+            offsets.push(pieceOffset(position, at));
+            normalized += code[at];
+          }
+          const replacement = `[${JSON.stringify(match[1])}]`;
+          for (let i = 0; i < replacement.length; i++)
+            offsets.push(
+              pieceOffset(
+                position,
+                match.index +
+                  (i === 0 ? 0 : Math.min(Math.max(i - 1, 1), match[0].length)),
+              ),
+            );
+          normalized += replacement;
+          at = match.index + match[0].length;
+        }
+        for (; at < code.length; at++) {
+          offsets.push(pieceOffset(position, at));
+          normalized += code[at];
+        }
+        offsets.push(pieceOffset(position, code.length));
         add(
-          { code, goal: 'expression', ...position, passage: passage.name },
+          {
+            code: normalized,
+            goal: 'expression',
+            ...position,
+            ...(normalized !== code && { sourceOffsets: offsets }),
+            passage: passage.name,
+          },
           scopeAt(token.start),
         );
       }
@@ -408,33 +441,53 @@ export function analyzeStoryCodeEffects(
     const schema = bindings[ref.sigil]?.get(ref.name);
     return schema && primitiveTypes.has(schema.type) ? schema : undefined;
   };
-  // Unknown initially. Only an acyclic chain with uniformly proven primitive
-  // arguments can gain a fact; recursive/unknown inputs remain unknown.
-  for (let pass = 0; pass <= effective.length; pass++) {
-    let updated = false;
-    for (const widget of effective) {
-      const scope = scopes.get(widget)!;
-      if (blocked.has(scope)) continue;
-      const incoming = calls.filter((call) => call.widget === widget);
-      const locals = new Map<string, FieldSchema | undefined>();
-      widgetInvocation(widget).params.forEach((param, index) => {
-        const shapes = incoming.map((call) =>
-          call.args[index] === undefined
-            ? undefined
-            : argumentShape(call.args[index]!, call.scope),
-        );
-        const first = shapes[0];
-        const shape =
-          first && shapes.every((shape) => shape?.type === first.type)
-            ? first
-            : undefined;
-        locals.set(param.slice(1), shape);
-        if (scope.locals.get(param.slice(1))?.type !== shape?.type)
-          updated = true;
-      });
-      scope.locals = locals;
+  const incoming = new Map<WidgetDefinition, typeof calls>();
+  const dependents = new Map<CodeEffectsScope, Set<WidgetDefinition>>();
+  for (const call of calls) {
+    const entries = incoming.get(call.widget) ?? [];
+    entries.push(call);
+    incoming.set(call.widget, entries);
+    if (call.scope) {
+      const targets = dependents.get(call.scope) ?? new Set();
+      targets.add(call.widget);
+      dependents.set(call.scope, targets);
     }
-    if (!updated) break;
+  }
+  // Unknown initially. Revisit only callers' dependents when a primitive fact
+  // is established; recursive/unknown inputs remain unknown. Index incoming
+  // calls once so a reverse-ordered chain does not rescan the whole graph.
+  const pending = [...effective];
+  const queued = new Set(pending);
+  for (let index = 0; index < pending.length; index++) {
+    const widget = pending[index]!;
+    queued.delete(widget);
+    const scope = scopes.get(widget)!;
+    if (blocked.has(scope)) continue;
+    const entries = incoming.get(widget) ?? [];
+    const locals = new Map<string, FieldSchema | undefined>();
+    let updated = false;
+    widgetInvocation(widget).params.forEach((param, index) => {
+      const shapes = entries.map((call) =>
+        call.args[index] === undefined
+          ? undefined
+          : argumentShape(call.args[index]!, call.scope),
+      );
+      const first = shapes[0];
+      const shape =
+        first && shapes.every((shape) => shape?.type === first.type)
+          ? first
+          : undefined;
+      locals.set(param.slice(1), shape);
+      if (scope.locals.get(param.slice(1))?.type !== shape?.type)
+        updated = true;
+    });
+    scope.locals = locals;
+    if (updated)
+      for (const target of dependents.get(scope) ?? []) {
+        if (queued.has(target)) continue;
+        queued.add(target);
+        pending.push(target);
+      }
   }
   return {
     sources,

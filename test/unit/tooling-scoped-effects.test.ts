@@ -49,6 +49,74 @@ const analyze = (
 const uncertainty = (result: ReturnType<typeof analyze>) =>
   result.effects.flatMap((effect) => effect.uncertain);
 
+it('analyzes SaveTitle as a JavaScript function body (#858)', () => {
+  const code = 'Array.prototype.extra = 7; return "Saved";';
+  const result = analyzeStoryCodeEffects(
+    [{ name: 'SaveTitle', content: code }],
+    bindings,
+  );
+  expect(result.unknown).toEqual([]);
+  expect(result.sources).toEqual([
+    { passage: 'SaveTitle', code, goal: 'statements', offset: 0 },
+  ]);
+  expect(uncertainty(result)).toContainEqual(
+    expect.objectContaining({ reason: 'prototype-write' }),
+  );
+  expect(
+    analyzeStoryCodeEffects(
+      [{ name: 'SaveTitle', content: 'return (' }],
+      bindings,
+    ).unknown,
+  ).toContainEqual(
+    expect.objectContaining({ passage: 'SaveTitle', reason: 'syntax' }),
+  );
+});
+
+it('propagates primitive facts through a reverse-ordered widget chain promptly (#859)', () => {
+  const count = 1600;
+  const definitions = Array.from({ length: count }, (_, j) => {
+    const i = count - j - 1;
+    return (
+      `{widget "w${i}" @v}` +
+      (i === count - 1 ? '' : `{w${i + 1} @v}`) +
+      '{@v}{/widget}'
+    );
+  }).join('');
+  const start = performance.now();
+  const result = analyze(definitions, '{w0 "hello"}');
+  const elapsed = performance.now() - start;
+  expect(result.unknown).toEqual([]);
+  expect(uncertainty(result)).toEqual([]);
+  const scopes = new Set(result.sources.map((source) => source.scope));
+  scopes.delete(undefined);
+  expect(scopes.size).toBe(count);
+  for (const scope of scopes)
+    expect(scope?.locals.get('v')).toEqual({ type: 'string' });
+  // The previous whole-graph rescans took ~18s for this 65KB input.
+  expect(elapsed).toBeLessThan(4000);
+}, 15000);
+
+it.each([
+  ['{echo "hello"}{echo "world"}', 'string'],
+  ['{echo "hello"}{echo 7}', undefined],
+  ['{echo "hello"}{echo $arr}', undefined],
+])(
+  'joins every incoming widget call conservatively: %s (#859)',
+  (content, type) => {
+    const result = analyze(
+      '{widget "inner" @item}{@item}{/widget}' +
+        '{widget "echo" @value}{inner @value}{/widget}',
+      content,
+    );
+    expect(result.unknown).toEqual([]);
+    expect(
+      result.sources
+        .find((source) => source.code === '@item')
+        ?.scope?.locals.get('item')?.type,
+    ).toBe(type);
+  },
+);
+
 describe('scope-aware whole-story effects (#855)', () => {
   it('keeps harmless literal widget parameters from poisoning unrelated arrays', () => {
     const result = analyze('{widget "echo" @value}{@value}{/widget}');

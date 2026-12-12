@@ -70,7 +70,20 @@ export async function load(url, context, nextLoad) {
   }
   if (/^https?:/i.test(url)) {
     const module = await fetchModule(url);
-    return { format: 'module', source: module.source, shortCircuit: true };
+    const mime =
+      context.importAttributes.type === 'json'
+        ? 'application/json'
+        : 'text/javascript';
+    // Use Node's loader to validate import attributes and select the native
+    // translator. Keep the HTTP URL for import.meta.url and diagnostics.
+    const loaded = await nextLoad(
+      `data:${mime},${encodeURIComponent(module.source)}`,
+      context,
+    );
+    return {
+      ...loaded,
+      responseURL: url,
+    };
   }
   return nextLoad(url, context);
 }

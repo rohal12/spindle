@@ -18,6 +18,7 @@ import { noPassageError, specialPassageError } from './runtime-errors';
 import type { StoryAPI } from './story-api';
 import type { Observation } from './observe/observe';
 import type { Window as HappyDomWindow } from 'happy-dom';
+import { isJavaScriptType } from './utils/script-type';
 
 export interface BootStoryOptions {
   /**
@@ -200,13 +201,7 @@ async function initializeHead(
     else script.type = type;
     const module = type.trim().toLowerCase() === 'module';
     if (!module && script.noModule) continue;
-    if (
-      !module &&
-      !/^(?:$|(?:text|application)\/(?:x-)?(?:java|ecma)script(?:\s*;.*)?)$/i.test(
-        type.trim(),
-      )
-    )
-      continue;
+    if (!isJavaScriptType(type)) continue;
     if (module) {
       // Capture the base in script order: preceding classic scripts may
       // change it, while later scripts must not change this module's base.
@@ -267,6 +262,11 @@ async function initializeHead(
     const hooksFile = './headless-module-hooks.js';
     register(new URL(hooksFile, import.meta.url), { data: { inline } });
   }
+  Object.defineProperty(document, 'readyState', {
+    configurable: true,
+    value: 'interactive',
+  });
+  document.dispatchEvent(new Event('readystatechange'));
   for (const run of deferred) await run();
 }
 
@@ -285,6 +285,8 @@ async function initializeHead(
  * and author script initialization failures reject. Suspended author modules
  * yield to later scripts and story boot; failures after readiness emit `error`
  * on the window, as in a browser.
+ * Classic scripts see a loading document, deferred scripts see interactive,
+ * and author DOMContentLoaded callbacks run after the runtime boots once.
  */
 export async function bootStory(options: BootStoryOptions): Promise<StoryAPI> {
   if (typeof document === 'undefined') {
@@ -336,22 +338,39 @@ export async function bootStory(options: BootStoryOptions): Promise<StoryAPI> {
       );
   };
   const start = async () => {
+    // The host document has already finished parsing. Reproduce the loaded
+    // story's lifecycle so classic assets can register DOM-ready callbacks,
+    // while deferred assets and the format boot see an interactive document.
+    Object.defineProperty(document, 'readyState', {
+      configurable: true,
+      value: 'loading',
+    });
     // A suspended module can fail while a later script is still starting.
     // Stop before boot even if that script eventually finishes or yields.
     await Promise.race([initializeHead(parsed, onError), moduleError]);
-    return new Promise<StoryAPI>((resolve, reject) => {
+    const ready = new Promise<StoryAPI>((resolve) => {
       document.addEventListener(':storyready', () => resolve(window.Story), {
         once: true,
       });
-      try {
-        boot();
-      } catch (err) {
-        reject(err);
-      }
     });
+    boot();
+    document.dispatchEvent(new Event('DOMContentLoaded', { bubbles: true }));
+    // DOM-ready listeners and modules resumed by them drain their microtasks
+    // while the document is still interactive.
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    Object.defineProperty(document, 'readyState', {
+      configurable: true,
+      value: 'complete',
+    });
+    document.dispatchEvent(new Event('readystatechange'));
+    return ready;
   };
   try {
-    return await Promise.race([start(), moduleError]);
+    const story = await Promise.race([start(), moduleError]);
+    // DOM-ready initialization can update state before Preact's initial
+    // subscriptions mount. Include those renders in the startup barrier.
+    await Promise.race([story.waitForActions(), moduleError]);
+    return story;
   } finally {
     finished = true;
   }
