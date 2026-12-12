@@ -218,6 +218,27 @@ it('reports unknown metadata and invalid native scripts instead of safe omission
   ).toContainEqual(expect.objectContaining({ reason: 'syntax' }));
 });
 
+it.each([
+  '{if true}{echo "hello"}',
+  '{/if}',
+  '<div>Unfinished',
+  '{widget "echo" @value}{do}Array.prototype.extra = 1{/do}',
+])('keeps incomplete or mismatched markup unknown: %s', (content) => {
+  const result = analyze(
+    '{widget "echo" @value}{@value}{/widget}' + content,
+    '{echo "hello"}',
+    {
+      macros: [
+        ...macros,
+        { name: 'if', source: 'builtin', block: true, subMacros: [] },
+      ],
+    },
+  );
+  expect(result.unknown).toContainEqual(
+    expect.objectContaining({ passage: 'Widgets', reason: 'markup' }),
+  );
+});
+
 it('keeps recursive, inherited, and callback parameter values unknown', () => {
   expect(
     uncertainty(analyze('{widget "echo" @value}{echo @value}{@value}{/widget}'))

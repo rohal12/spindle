@@ -210,6 +210,13 @@ export function analyzeStoryCodeEffects(
     // registered conditionally or while another widget renders. Their final
     // replacement cannot establish a complete effect conclusion.
     const paired = pairMarkup(markup.tokens, { macros: metadata });
+    for (const error of paired.errors)
+      unknown.push({
+        passage: passage.name,
+        start: error.start,
+        end: error.end,
+        reason: 'markup',
+      });
     const topLevel = new Set(paired.nodes.map((node) => node.token.start));
     for (const definition of defs)
       if (!topLevel.has(definition.start))
