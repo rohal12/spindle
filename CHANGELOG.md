@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Twine editor highlighting no longer replays comments in retained macro openers across subsequent lines.
 - Builtin macros remain callable outside custom parents that declare their names as companions, preserving builtin argument checks and contextual branch behavior (#853).
 - Wide array literals in mutations no longer exceed the host's argument limit during input analysis (#843).
 - QuickSave and QuickLoad actions reject on storage failures so automation reports failed steps, while buttons and hotkeys keep showing the error without unhandled rejections (#844).

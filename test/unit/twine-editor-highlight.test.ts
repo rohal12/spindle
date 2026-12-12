@@ -393,7 +393,7 @@ describe('openConstructStart', () => {
 describe('highlightWithOpenStart', () => {
   it.each([
     ['{if $x', ''],
-    ['{if $x}', '{if $x}\n'],
+    ['{if $x}', '{if}\n'],
     ['<span></span', '<span>\n'],
     ['a <!-- b', ''],
     ['', ''],
