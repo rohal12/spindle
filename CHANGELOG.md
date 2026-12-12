@@ -21,6 +21,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Whole-story effects preserve missing-member advisories around proven harmless macro registrations and valid numeric-index display paths, while retaining arbitrary callback and mutation uncertainty (#863).
+- Play sessions inherit Node host flags safely, including V8 heap flags combined with `--input-type`, while retaining module loaders and conditions (#857).
+- Whole-story effect analysis includes executable `SaveTitle` function bodies and their prototype mutations (#858).
+- Widget parameter analysis indexes incoming calls and propagates facts to dependents instead of repeatedly rescanning the full graph (#859).
+- Headless HTTP module graphs support JSON imports with native import-attribute validation (#860).
+- Headless author script execution shares browser-compatible type detection with tooling and formatting, including legacy JavaScript MIME aliases and inert parameter-bearing types (#861).
+- Headless startup delivers author `DOMContentLoaded` callbacks after a single runtime boot, with loading and interactive states for classic and deferred scripts (#862).
 - Twine editor highlighting no longer replays comments in retained macro openers across subsequent lines.
 - Builtin macros remain callable outside custom parents that declare their names as companions, preserving builtin argument checks and contextual branch behavior (#853).
 - Wide array literals in mutations no longer exceed the host's argument limit during input analysis (#843).

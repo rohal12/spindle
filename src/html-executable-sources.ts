@@ -12,6 +12,7 @@ import {
   type ParseMarkupOptions,
 } from './markup/parse';
 import { closingTokenIndex, type Span } from './markup/tokens';
+import { isJavaScriptType } from './utils/script-type';
 
 export interface HtmlExecutableSource extends CodeEffectsSource {
   kind: 'handler' | 'script' | 'interpolation' | 'javascript-url';
@@ -40,9 +41,6 @@ export interface HtmlExecutableSources {
   unknown: HtmlExecutableUnknown[];
 }
 
-// The browser recognizes these JavaScript MIME essences, as well as module.
-const SCRIPT_TYPE =
-  /^(?:(?:application|text)\/(?:x-)?(?:java|ecma)script|text\/(?:javascript1\.[0-5]|jscript|livescript))$/i;
 const URL_ATTRIBUTES = new Set([
   'href',
   'xlink:href',
@@ -158,7 +156,7 @@ export function htmlExecutableSources(
       const mime = type ? decodedAttributeText(type.value).text.trim() : '';
       if (mime.toLowerCase() === 'module')
         unknown('module-script', token.start, token.end);
-      else if (mime && !SCRIPT_TYPE.test(mime)) continue;
+      else if (!isJavaScriptType(mime)) continue;
     }
     const external = token.attributeSpans.find(({ name }) =>
       ['src', 'href', 'xlink:href'].includes(name.toLowerCase()),

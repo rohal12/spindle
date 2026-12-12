@@ -25,6 +25,9 @@ export interface BootStoryOptions {
  * following head scripts and story defaults. Happy DOM CSS loading is enabled; other
  * DOM hosts must provide a stylesheet resource loader. Excludes the compiled
  * format's runtime. Suspended modules yield to later scripts and story boot.
+ * Classic scripts see a loading document; deferred scripts and modules see
+ * interactive. DOMContentLoaded is dispatched after the runtime boots.
+ * HTTP modules support JSON imports with native import-attribute validation.
  * Asset initialization failures reject; module failures after readiness emit
  * an `error` event on the window.
  */

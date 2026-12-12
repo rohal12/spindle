@@ -1,4 +1,5 @@
 import { isBlockMacro } from '../markup/ast';
+import { isJavaScriptType } from '../utils/script-type';
 import { analyzeMarkup, tokenizeMarkupTolerant } from '../markup/parse';
 import type { PairedNode } from '../markup/pair';
 import type { HtmlToken, MacroToken } from '../markup/tokens';
@@ -400,17 +401,13 @@ async function formatLf(
 /** Literal HTML and opaque SVG, whose text can inherit significant whitespace. */
 const WHITESPACE_AS_WRITTEN = /<(?:pre|textarea|svg)[\s>]|white-space\s*:/i;
 
-/** JavaScript MIME types (including legacy aliases) and module scripts. */
-const JAVASCRIPT_TYPE =
-  /^(?:module|(?:text|application)\/(?:x-)?(?:java|ecma)script|text\/(?:javascript1\.[0-5]|jscript|livescript))$/i;
-
 /** Data scripts have opaque bodies, even inside a larger HTML region. */
 function isDataScript(token: HtmlToken): boolean {
   if (token.tag.toLowerCase() !== 'script') return false;
   const type = Object.entries(token.attributes)
     .find(([name]) => name.toLowerCase() === 'type')?.[1]
     .trim();
-  return !!type && !JAVASCRIPT_TYPE.test(type);
+  return type !== undefined && !isJavaScriptType(type);
 }
 
 /** HTML whitespace formatting must not collapse the Markdown in its bodies. */

@@ -25,6 +25,9 @@ const sources: Record<string, string> = {
     export const b = 2; export function read() { return a; }`,
   '/assets/throws.js': `throw new Error('author module failed');`,
   '/assets/classic.js': `globalThis.headValue = 10;`,
+  '/assets/config.json': '{"score":7}',
+  '/assets/json.js': `import config from './config.json' with { type: 'json' };
+    globalThis.headValue = config.score;`,
   '/selected/main.js': `import { value } from './value.js'; globalThis.headValue = value;`,
   '/selected/value.js': `export const value = 91;`,
 };
@@ -37,7 +40,9 @@ const server = createServer((req, res) => {
   }
   const source = sources[url];
   res.writeHead(source === undefined ? 404 : 200, {
-    'Content-Type': 'text/javascript',
+    'Content-Type': url.endsWith('.json')
+      ? 'application/json'
+      : 'text/javascript',
   });
   res.end(source ?? 'Missing module');
 });
@@ -59,6 +64,42 @@ function html(head: string): string {
     `<head><base href="${base}/assets/">${head}</head><body>`,
   );
 }
+
+it.each([
+  '<script type="module" src="json.js"></script>',
+  `<script type="module">const { default: config } = await import('./config.json', { with: { type: 'json' } }); globalThis.headValue = config.score;</script>`,
+])(
+  'loads HTTP JSON dependencies with native import attributes (#860): %s',
+  async (head) => {
+    const session = await openPlaySession({ trusted: true, html: html(head) });
+    try {
+      expect((await session.observe()).text).toBe('Health: 7');
+    } finally {
+      await session.close();
+    }
+  },
+);
+
+it.each([
+  [
+    `import './main.js' with { type: 'unsupported' };`,
+    /attribute.*unsupported/i,
+  ],
+  [
+    `import './config.json' with { type: 'json', extra: 'no' };`,
+    /attribute.*extra/i,
+  ],
+])(
+  'retains native HTTP import-attribute validation (#860): %s',
+  async (source, error) => {
+    await expect(
+      openPlaySession({
+        trusted: true,
+        html: html(`<script type="module">${source}</script>`),
+      }),
+    ).rejects.toThrow(error);
+  },
+);
 
 it.each(['main.js', '../redirect.js'])(
   'boots an HTTP module and its relative dependency: %s (#815)',

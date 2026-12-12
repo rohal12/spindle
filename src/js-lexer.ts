@@ -649,6 +649,7 @@ export function analyzeCodeEffectsBatch(
   }
   return parsed.map(({ ast }, i) => {
     const src = sources[i]!.code;
+    const registration = harmlessMacroEffects(ast);
     const stableBinding = (node: AnyNode) => {
       if (node.type !== 'Identifier') return null;
       const ref = sigilOf(node, src);
@@ -704,6 +705,11 @@ export function analyzeCodeEffectsBatch(
       'read',
       effects,
       (node, reason) => {
+        if (
+          (reason === 'call' || reason === 'escape') &&
+          registration.has(node)
+        )
+          return true;
         if (reason === 'call' && harmlessCall(node)) {
           consumed.add(node.callee as AnyNode);
           return true;
@@ -713,6 +719,180 @@ export function analyzeCodeEffectsBatch(
     );
     return orderedEffects(effects);
   });
+}
+
+/** Prove a narrow registration subset without hiding arbitrary callback code. */
+function harmlessMacroEffects(ast: AnyNode): Set<AnyNode> {
+  const proven = new Set<AnyNode>();
+  const record = (node: AnyNode | undefined) => {
+    if (node?.type !== 'ObjectExpression') return;
+    const fields = new Map<string, AnyNode>();
+    for (const property of node.properties as AnyNode[]) {
+      if (
+        property.type !== 'Property' ||
+        property.computed ||
+        property.kind !== 'init'
+      )
+        return;
+      const key = property.key as AnyNode;
+      const name = key.type === 'Identifier' ? key.name : key.value;
+      if (typeof name !== 'string' || name === '__proto__' || fields.has(name))
+        return;
+      fields.set(name, property.value as AnyNode);
+    }
+    return fields;
+  };
+  const literal = (node: AnyNode) =>
+    node.type === 'Literal' &&
+    (node.value === null ||
+      ['string', 'number', 'boolean'].includes(typeof node.value));
+  const data = (node: AnyNode, depth = 0): boolean => {
+    if (depth > 32) return false;
+    if (literal(node)) return true;
+    if (node.type === 'ArrayExpression')
+      return (node.elements as (AnyNode | null)[]).every(
+        (value) => value !== null && data(value, depth + 1),
+      );
+    const fields = record(node);
+    return (
+      !!fields && [...fields.values()].every((value) => data(value, depth + 1))
+    );
+  };
+  const member = (node: AnyNode, object: string, property: string): boolean =>
+    node.type === 'MemberExpression' &&
+    !node.computed &&
+    !node.optional &&
+    (node.object as AnyNode).type === 'Identifier' &&
+    (node.object as AnyNode).name === object &&
+    (node.property as AnyNode).name === property;
+  const check = (statement: AnyNode, loopName?: string) => {
+    if (statement.type !== 'ExpressionStatement') return;
+    const call = statement.expression as AnyNode;
+    if (call.type !== 'CallExpression' || call.optional) return;
+    const callee = call.callee as AnyNode;
+    if (!member(callee, 'Story', 'defineMacro')) return;
+    const args = call.arguments as AnyNode[];
+    if (args.length !== 1) return;
+    const fields = record(args[0]);
+    const name = fields?.get('name');
+    if (
+      !fields ||
+      !name ||
+      (!(name.type === 'Literal' && typeof name.value === 'string') &&
+        !(loopName && name.type === 'Identifier' && name.name === loopName))
+    )
+      return;
+    const parameters = fields.get('parameters');
+    if (parameters && parameters.type !== 'ArrayExpression') return;
+    const primitiveArgs = new Set<string>();
+    for (const parameter of (parameters?.elements ?? []) as AnyNode[]) {
+      const definition = record(parameter);
+      const paramName = definition?.get('name');
+      const type = definition?.get('type');
+      if (
+        !definition ||
+        !paramName ||
+        paramName.type !== 'Literal' ||
+        typeof paramName.value !== 'string' ||
+        paramName.value === '__proto__' ||
+        type?.type !== 'Literal' ||
+        !['string', 'text', 'number', 'delay', 'flag', 'separator'].includes(
+          type.value as string,
+        ) ||
+        primitiveArgs.has(paramName.value) ||
+        !data(parameter)
+      )
+        return;
+      primitiveArgs.add(paramName.value);
+    }
+    const reads = new Set<AnyNode>();
+    const callback = (fn: AnyNode): boolean => {
+      if (
+        !['FunctionExpression', 'ArrowFunctionExpression'].includes(fn.type) ||
+        fn.async ||
+        fn.generator
+      )
+        return false;
+      const params = fn.params as AnyNode[];
+      if (params.some((param) => param.type !== 'Identifier')) return false;
+      const context = params[1]?.name;
+      let value = fn.body as AnyNode;
+      if (value.type === 'BlockStatement') {
+        const body = value.body as AnyNode[];
+        if (
+          body.length !== 1 ||
+          body[0]?.type !== 'ReturnStatement' ||
+          !body[0].argument
+        )
+          return false;
+        value = body[0].argument as AnyNode;
+      }
+      const pending = [value];
+      while (pending.length) {
+        const node = pending.pop()!;
+        if (literal(node)) continue;
+        if (
+          node.type === 'BinaryExpression' ||
+          node.type === 'LogicalExpression'
+        ) {
+          // Every operand must be primitive, so coercion cannot invoke author code.
+          if (['in', 'instanceof'].includes(node.operator as string))
+            return false;
+          pending.push(node.left as AnyNode, node.right as AnyNode);
+        } else if (
+          node.type === 'MemberExpression' &&
+          !node.computed &&
+          !node.optional
+        ) {
+          const object = node.object as AnyNode;
+          if (
+            !context ||
+            !primitiveArgs.has((node.property as AnyNode).name as string) ||
+            !member(object, context as string, 'args')
+          )
+            return false;
+          reads.add(node);
+        } else return false;
+      }
+      return true;
+    };
+    if (!fields.has('render')) return;
+    for (const [key, value] of fields) {
+      if (key === 'name') continue;
+      if (key === 'render' || key === 'text') {
+        if (!callback(value)) return;
+      } else if (!data(value)) return;
+    }
+    proven.add(call);
+    for (const read of reads) proven.add(read);
+  };
+  // Restrict proof to global registrations. A callback's Story parameter or
+  // a shadowed loop binding must not be confused with the runtime API.
+  for (const statement of (ast.type === 'Program'
+    ? ast.body
+    : []) as AnyNode[]) {
+    check(statement);
+    if (statement.type !== 'ForOfStatement' || statement.await) continue;
+    const left = statement.left as AnyNode;
+    const right = statement.right as AnyNode;
+    if (
+      left.type !== 'VariableDeclaration' ||
+      left.kind !== 'const' ||
+      right.type !== 'ArrayExpression' ||
+      !(right.elements as (AnyNode | null)[]).every(
+        (node) => node?.type === 'Literal' && typeof node.value === 'string',
+      )
+    )
+      continue;
+    const declarations = left.declarations as AnyNode[];
+    const id = declarations[0]?.id as AnyNode | undefined;
+    if (declarations.length !== 1 || id?.type !== 'Identifier') continue;
+    const body = statement.body as AnyNode;
+    const statements =
+      body.type === 'BlockStatement' ? (body.body as AnyNode[]) : [body];
+    if (statements.length === 1) check(statements[0]!, id.name as string);
+  }
+  return proven;
 }
 
 /**
