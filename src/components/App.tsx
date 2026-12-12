@@ -19,10 +19,10 @@ export function App() {
       const { quickSaveKey, quickLoadKey } = useStoryStore.getState();
       if (quickSaveKey !== null && e.key === quickSaveKey) {
         e.preventDefault();
-        quickSave();
+        quickSave().catch(() => {});
       } else if (quickLoadKey !== null && e.key === quickLoadKey) {
         e.preventDefault();
-        quickLoad();
+        quickLoad().catch(() => {});
       }
     };
     document.addEventListener('keydown', onKeyDown);

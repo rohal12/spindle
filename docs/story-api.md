@@ -308,6 +308,8 @@ Loading moves the game to the playthrough of the loaded save, so saves made afte
 
 Returns a `Promise<void>` that resolves once the loaded state is applied (immediately, with nothing changed, if the slot is empty) and rejects if loading fails: for example if the save holds an instance of a class that is not registered, or was made by an incompatible version of Spindle (see [Save Format](saves.md#save-format)). A restart called after `load()` (before the save has been read) wins over it: the promise then resolves without loading, and no `beforeload`/`afterload` events fire.
 
+If a `beforeload` handler throws, loading rejects before replacing gameplay or adopting the saved playthrough. Saves made by the handler or after the rejected load stay in the playthrough being played.
+
 Inside running code, `Story.load()` takes its place among the save operations at the call, like `Story.save()` (the code's writes so far are applied first), but the loaded state replaces the game once the save has been read, after the code has finished.
 
 ### `Story.hasSave(slot?)`

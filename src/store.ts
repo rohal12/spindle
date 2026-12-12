@@ -715,8 +715,8 @@ export function resolvePlaythroughId(): Promise<string> {
 
 /**
  * While the `beforeload` handlers of a load from a slot run, the playthrough
- * the game is leaving: the saves they issue describe that game, though the
- * load has already switched to the save's playthrough (#416).
+ * the game is leaving: the saves they issue describe that game, even while
+ * its pending playthrough switch is being resolved (#416).
  */
 let leavingPlaythrough: Promise<string> | null = null;
 
@@ -817,10 +817,27 @@ export async function followSavedPlaythrough(
 let stateReplacementsIssued = 0;
 let latestStateApplied = 0;
 
-/** The number of the slot load that is calling loadFromPayload. */
+/** The already-prepared slot load that is calling loadFromPayload. */
 let slotLoadApplying: number | null = null;
-/** The playthrough the slot load calling loadFromPayload leaves. */
-let slotLoadLeaving: Promise<string> | null = null;
+
+/** Validate and run load hooks before adopting a save's playthrough. */
+function prepareLoad(
+  payload: SavePayload,
+  slot: string | undefined,
+  replacement: number,
+  leaving: Promise<string> | null = null,
+): void {
+  assertPassagesExist(useStoryStore.getState().storyData, payload);
+  assertTrustedWatchers(payload.watchers ?? []);
+  assertTrustedWatchers(payload.replayWatchers ?? []);
+  applyReplacement(replacement);
+  leavingPlaythrough = leaving;
+  try {
+    emit('beforeload', slot);
+  } finally {
+    leavingPlaythrough = null;
+  }
+}
 
 /**
  * Take a place in the order of replacements for a load that reads before it
@@ -1773,15 +1790,19 @@ export const useStoryStore = create<StoryState>()(
       // the game on, as usual). An empty slot leaves the playthrough as it
       // is.
       const previous = resolvePlaythroughId();
-      const read = loadSlotSave(storyData.ifid, slot, (payload) =>
-        assertPassagesExist(storyData, payload),
-      );
+      const replacement = ++stateReplacementsIssued;
+      const read = loadSlotSave(storyData.ifid, slot, (payload) => {
+        // Hooks must succeed before either storage or the runtime adopts the
+        // loaded run. Saves queued after a rejected load then keep the old ID.
+        if (latestStateApplied <= replacement)
+          prepareLoad(payload, slot, replacement, previous);
+        else assertPassagesExist(storyData, payload);
+      });
       const switched = switchToLookedUpPlaythrough(
         Promise.all([previous, read.catch(() => undefined)]).then(
           ([prev, loaded]) => loaded?.playthroughId || prev,
         ),
       );
-      const replacement = ++stateReplacementsIssued;
       return reported(
         read.then(async (loaded) => {
           // The store names the loaded playthrough before the loaded state
@@ -1791,7 +1812,6 @@ export const useStoryStore = create<StoryState>()(
           // A restart, boot or direct load issued after this one won
           if (latestStateApplied > replacement) return;
           slotLoadApplying = replacement;
-          slotLoadLeaving = previous;
           get().loadFromPayload(loaded.payload, slot);
         }),
         'spindle: failed to load save',
@@ -1984,9 +2004,8 @@ export const useStoryStore = create<StoryState>()(
       issued?: number,
     ) => {
       const applying = slotLoadApplying ?? issued;
+      const prepared = slotLoadApplying !== null;
       slotLoadApplying = null;
-      const leaving = slotLoadLeaving;
-      slotLoadLeaving = null;
       const replacement = applying ?? ++stateReplacementsIssued;
       if (payload.history.length === 0) {
         console.warn('loadFromPayload: rejecting payload with empty history');
@@ -1994,17 +2013,7 @@ export const useStoryStore = create<StoryState>()(
       }
       // Before anything is replaced: an incompatible payload leaves the
       // running game as it is
-      assertPassagesExist(get().storyData, payload);
-      assertTrustedWatchers(payload.watchers ?? []);
-      assertTrustedWatchers(payload.replayWatchers ?? []);
-      applyReplacement(replacement);
-
-      leavingPlaythrough = leaving;
-      try {
-        emit('beforeload', slot);
-      } finally {
-        leavingPlaythrough = null;
-      }
+      if (!prepared) prepareLoad(payload, slot, replacement);
       // A restart or load its handlers issued replaced the game after this
       // load did: the later one wins, as one issued after the load returned
       // would (#517)

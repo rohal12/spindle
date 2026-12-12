@@ -49,6 +49,14 @@ describe('executeMutation', () => {
     delete g.externalSet;
   });
 
+  it('assigns a wide array literal without exceeding the argument limit (#843)', () => {
+    executeMutation('$list = [' + '0,'.repeat(130000) + '7]', {}, () => {});
+    const list = useStoryStore.getState().variables.list as number[];
+    expect(list).toHaveLength(130001);
+    expect(list[0]).toBe(0);
+    expect(list[130000]).toBe(7);
+  });
+
   it('keeps Story.set object updates made during execution', () => {
     executeMutation('Story.set("data", { value: 9 })', {}, () => {});
     expect(useStoryStore.getState().variables.data).toEqual({ value: 9 });
