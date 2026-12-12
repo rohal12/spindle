@@ -499,7 +499,13 @@ export function highlightWithOpenStart(text: string): {
     const openers = errors
       .filter((error) => error.code === 'unclosed-block')
       .sort((a, b) => a.start - b.start)
-      .map((error) => text.slice(error.start, error.end));
+      // Only names are needed for ownership. Replaying lenient arguments
+      // such as // } can swallow text on a later line when read again.
+      .map((error) =>
+        text[error.start] === '{'
+          ? `{${error.data.name}}`
+          : `<${error.data.name}>`,
+      );
     return {
       spans: spansOf(text, reading),
       openStart,

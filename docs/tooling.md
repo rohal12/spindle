@@ -384,7 +384,7 @@ A direct assignment, deletion or destructuring target writes its binding. Compou
 
 The `uncertain` entries are `{ start, end, reason }`. Reasons include unknown computed writes (`computed-write`), writes through non-sigil roots (`indirect-write`), explicit `prototype` or `__proto__` writes (`prototype-write`), calls, constructors and tagged templates (`call`), values that could escape into aliases (`escape`), and `with` (`dynamic-scope`). Escapes include bare sigil reads and member values, ordinary identifiers or `this` used in assignments, initializers or returns: `$alias = Array.prototype` and `$alias = $holder.arr` both invalidate shape conclusions. Thus `Array.prototype.foo = 7` and `Object.defineProperty(...)` both invalidate an inference that array defaults always lack `foo`. Plain `$arr.foo`, `$arr[0]`, `$arr.length` and `$arr.map` reads produce no effects. Escape detection is conservative even when the enclosing operation would only use a primitive.
 
-For missing-member advisories, collect these facts from **all** relevant script files, script passages and `passagePieces` code, including initialization and handlers. Suppress declaration-shape conclusions for mutated bindings/paths; any uncertainty may affect other bindings or prototypes, so suppress those conclusions globally. Facts include nested functions and unreachable branches, with no execution-order or alias analysis. An empty uncertainty list describes only the supplied code, and does not prove safety in the presence of unanalysed external code. Parsing throws on invalid code: treat that as unknown rather than as evidence of safety. All spans are UTF-16 boundaries in the supplied code; map both boundaries through `pieceOffset(piece, index)` for decoded or nested code pieces.
+For missing-member advisories, collect these facts from **all** relevant script files, script passages and `passagePieces` code plus `htmlExecutableSources`, including initialization and handlers. Suppress declaration-shape conclusions for mutated bindings/paths; any uncertainty may affect other bindings or prototypes, so suppress those conclusions globally. Facts include nested functions and unreachable branches, with no execution-order or alias analysis. An empty uncertainty list describes only the supplied code, and does not prove safety in the presence of unanalysed external code. Parsing throws on invalid code: treat that as unknown rather than as evidence of safety. All spans are UTF-16 boundaries in the supplied code; map both boundaries through `pieceOffset(piece, index)` for decoded or nested code pieces.
 
 `analyzeCodeEffectsBatch(sources, bindings)` applies those same rules across a complete story while recognizing a small set of harmless operations (#805). Each source is `{ code, goal }`, so code pieces from `passagePieces` can be passed directly; results correspond to the input array and retain offsets into each piece. `bindings` maps sigils to complete declaration maps whose values are the static schemas from `parseDeclarations`:
 
@@ -398,6 +398,57 @@ const effects = analyzeCodeEffectsBatch(allCodePieces, { $: variables });
 Retain entries with an undefined schema: they mean an unknown initializer, whereas a missing name in a supplied map means initially unset. Omitted namespace maps are unknown. Supply only static literal schemas, not shapes inferred by evaluating arbitrary JavaScript. Include executable initializer expressions, scripts, initialization, handlers and passage code in `sources`; if code is unavailable or invalid, suppress shape advisories. Mark bindings written outside the supplied JavaScript (such as macro input bindings or host writes) with an undefined schema, and exclude them from declaration-shape advisories: this API does not discover non-JavaScript mutations.
 
 The batch analysis removes escape uncertainty for untouched primitive or initially unset bindings. It also recognizes direct `includes`, `indexOf` and `lastIndexOf` calls on untouched array-literal bindings with primitive literal or untouched primitive arguments. It accounts for mutations anywhere in the batch before classifying a call, including nested functions. Other calls, array escapes, indirect/computed/prototype writes and unknown defaults remain conservative. These facts assume ordinary standard prototypes at entry; unanalysed external code is still unknown. As with the single-piece API, **any remaining uncertainty suppresses shape conclusions globally**, and mutations suppress conclusions for their affected bindings/paths. Thus `$flags.includes("a")` and an unrelated `$missingCode` need not hide a missing `$flags.seen` or `%queue.head`, while assigning `$flags.seen`, mutating a prototype or making an unknown call still prevents a false advisory. This API does not execute code or change `analyzeCodeEffects`' existing behavior.
+
+### HTML executable sources
+
+`htmlExecutableSources(source, options?)` supplements `passagePieces` with browser executable HTML that ordinary variable-reference APIs intentionally leave literal (#854). Pass `{ macros: builtinMacros }` plus project macro/widget metadata to inspect declared markup-holding strings too. It returns `{ sources, unknown }`, both in original source order, without executing code or requiring a DOM.
+
+Each source is `{ kind, code, goal, offset, sourceOffsets? }` and can be supplied directly to `analyzeCodeEffectsBatch`. Kinds are `handler` (native `on…` attributes, including those without sigils), `script` (inline executable script bodies), `javascript-url` (static executable URLs), and `interpolation` (expressions that assemble a code attribute). Handlers use the runtime's attribute classifier, interpolation splitter and browser-equivalent character-reference decoder. Only literal segments decode entities; encoded braces do not become Spindle interpolation. Script text preserves character-reference spelling. Data scripts, ordinary attribute text and regex `pattern` values are not JavaScript sources. HTML inside link labels and metadata-declared markup strings is inspected with composed source maps.
+
+`pieceOffset(source, index)` maps decoded UTF-16 boundaries back to the original markup, including nested quoted-string escapes, references that emit multiple characters, and the end boundary. Both units of an astral reference map to its opening ampersand. Ordinary `passagePieces`, completion contexts and variable-reference behavior are unchanged.
+
+An `unknown` entry is `{ reason, start, end }` in the original markup. **Any entry prevents a complete static safety conclusion.** Reasons cover interpolated executable attributes (`interpolation`), external scripts, including SVG `href`/`xlink:href` (`external-script`), embedded HTML (`srcdoc` and `external-html`), malformed or unfinished markup (`malformed-html`), script bodies assembled from markup (`dynamic-script`), modules whose grammar/dependencies require separate handling (`module-script`), and JavaScript URLs needing percent-decoding or control-character normalization (`encoded-url`). Static JavaScript URLs also report `javascript-document`: a string completion can create a new HTML document with further executable scripts. SVG `animate` and `set` elements report `dynamic-html`, because animation can synthesize executable attributes. An interpolated handler supplies its expressions, but does not invent a static replacement for the assembled JavaScript. Modules can still supply their raw source alongside the unknown result; unsupported JavaScript syntax must also be treated as unknown when effect parsing throws.
+
+For a whole-story advisory, combine these sources with `passagePieces` code, initializer expressions, script passages and project scripts. Duplicate interpolation expressions are harmless to conservative effect analysis. Resolve or conservatively reject every `unknown` entry; external code, host writes, custom macro implementations and dynamically generated HTML also need their own complete sources or an unsafe result. An empty `unknown` array describes extraction of the supplied static HTML and declared markup containers, not arbitrary runtime-generated output.
+
+```typescript
+const html = htmlExecutableSources(passage.content, { macros: builtinMacros });
+const code = passagePieces(passage.content, builtinMacros).filter(
+  (piece) => piece.kind === 'code',
+);
+if (html.unknown.length === 0) {
+  // Include the rest of the story's executable sources before drawing conclusions.
+  const effects = analyzeCodeEffectsBatch([...code, ...html.sources], bindings);
+}
+```
+
+### Scope-aware story effects
+
+`analyzeStoryCodeEffects(passages, bindings, { macros, sources? })` owns the widget/local attribution for whole-story shape advisories (#855). Supply every passage and the effective macro metadata (`builtinMacros` followed by project definitions). `sources` adds external JavaScript files as `{ code, goal }` pieces. Script-tagged passages and StoryVariables/StoryTransients initializer expressions are included automatically. Declaration targets do not count as additional writes; effects within initializer expressions still revoke primitive facts. Stylesheet passages are skipped.
+
+The result is `{ sources, effects, unknown }`. `sources` includes ordinary passage expressions and displays, widget arguments and effective widget bodies, native HTML executable sources, and supplied JavaScript. Each passage source has `passage`, `offset` and optional `sourceOffsets`; map effect boundaries with `pieceOffset(source, index)`. `effects[i]` describes `sources[i]`. A widget source also retains `scope: { id, locals }`. The story analysis includes only the effective closed widget definitions, using the runtime's replacement precedence and registration checks. Rejected replacements retain the prior valid definition and add an unknown entry; conditional or nested registrations also add an unknown entry because the final registration depends on execution.
+
+```js
+const result = analyzeStoryCodeEffects(
+  passages,
+  { $: variables },
+  {
+    macros: builtinMacros,
+    sources: projectScripts,
+  },
+);
+const globallyUnknown =
+  result.unknown.length > 0 ||
+  result.effects.some((effect) => effect.uncertain.length > 0);
+// If globallyUnknown, suppress declaration-shape advisories everywhere.
+// Otherwise, also suppress paths/bindings listed in effect.mutations.
+```
+
+A widget `{widget "echo" @value}{@value}{/widget}` called only with ordinary string literals keeps `@value` primitive, so its display does not hide an unrelated `$arr.missing` advisory. Primitive facts can flow through nested widget calls when every argument is proven to have the same primitive type. Writes anywhere in the relevant widget, including nested JavaScript functions, revoke the fact. Local writes in a different widget have a separate scope. Passing `$arr` or `%queue`, escaping a parameter into unknown code, and real member/prototype writes retain conservative effects. Array arguments are never silently discarded, even when the parameter has no `holds` contract.
+
+Missing arguments, inherited locals, `@children`, unresolved recursive parameters and callback values remain unknown. Macro `names`/`variable` parameters and input bindings conservatively disable primitive parameter inference for their containing widget. Markup/code declared in argument `holds` is still inspected. Missing macro metadata, dynamic/unavailable widget definitions, malformed markup (including unclosed or mismatched tags), invalid passage JavaScript and HTML extraction gaps become positioned `unknown` entries; **any `unknown` entry suppresses whole-story shape conclusions**. Invalid caller-supplied JavaScript throws. External code, host writes, and non-JavaScript binding mutations must still be supplied or marked unknown in the declaration maps as described above.
+
+`analyzeCodeEffectsBatch` also accepts the additive `source.scope` context. Use the contexts returned by the story API, or supply complete proven facts yourself: `id` must uniquely identify a local scope, and `locals` maps unprefixed local parameter names to primitive schemas (or `undefined` for unknown). Missing local names stay unknown. Preserve all sources when re-running a batch so writes can revoke these facts. Sources without `scope` keep the existing context-free behavior, including uncertainty for a bare `@value`.
 
 ## Completion contexts
 

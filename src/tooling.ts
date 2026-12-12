@@ -638,3 +638,35 @@ export function validateVariableReferences(
     referenceOptions(macros, false, list),
   );
 }
+
+export type {
+  HtmlExecutableSource,
+  HtmlExecutableUnknown,
+  HtmlExecutableSources,
+} from './html-executable-sources';
+import { htmlExecutableSources as readHtmlExecutableSources } from './html-executable-sources';
+/** Browser executable HTML with decoded offsets and explicit unknown regions. */
+export function htmlExecutableSources(
+  source: string,
+  options: ParseMarkupOptions = {},
+) {
+  const macros = options.macros ? [...options.macros] : [];
+  const regions = passagePieces(source, macros).filter(
+    (piece): piece is import('./code-check').TextPiece => piece.kind === 'text',
+  );
+  return readHtmlExecutableSources(
+    source,
+    tokenizationOptions({ ...options, macros }),
+    regions,
+  );
+}
+
+// Whole-story widget scopes, including executable HTML and caller-supplied scripts.
+export { analyzeStoryCodeEffects } from './story-code-effects';
+export type {
+  StoryCodeEffects,
+  StoryCodeEffectsOptions,
+  StoryCodeEffectsSource,
+  StoryCodeEffectsUnknown,
+} from './story-code-effects';
+export type { CodeEffectsScope } from './js-lexer';

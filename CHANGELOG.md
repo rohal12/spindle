@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Tooling exposes `htmlExecutableSources` for native HTML handlers, scripts and executable URLs, with decoded source maps and explicit uncertainty for code that cannot be extracted completely (#854).
+- Tooling exposes `analyzeStoryCodeEffects` and optional widget-local context for batch effect analysis, retaining harmless literal widget parameters without hiding array aliases, mutations or unknown HTML effects (#855).
 - Tooling `pairMarkup` accepts effective macro/widget metadata with explicit hook overrides, including widgets replacing raw builtins and contextual branch ownership (#838).
 - Tooling exports `widgetInvocation` for runtime positional widget parameters and annotations, excluding implicit `@children` while retaining declaration metadata separately (#839).
 - Tooling exports `analyzeCodeEffectsBatch` for whole-story shape checks that recognize untouched primitive/unset references and standard array search calls while keeping unknown calls and prototype changes conservative (#805).
@@ -19,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Twine editor highlighting no longer replays comments in retained macro openers across subsequent lines.
+- Builtin macros remain callable outside custom parents that declare their names as companions, preserving builtin argument checks and contextual branch behavior (#853).
 - Wide array literals in mutations no longer exceed the host's argument limit during input analysis (#843).
 - QuickSave and QuickLoad actions reject on storage failures so automation reports failed steps, while buttons and hotkeys keep showing the error without unhandled rejections (#844).
 - A throwing `beforeload` hook leaves gameplay in its original playthrough, including queued saves and hook backups (#845).

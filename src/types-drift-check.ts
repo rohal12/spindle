@@ -289,3 +289,54 @@ const _headlessAndPlayTypes: [
   true,
   true,
 ];
+
+const _htmlExecutableFunction: Same<
+  typeof SourceTooling.htmlExecutableSources,
+  typeof PublishedTooling.htmlExecutableSources
+> = true;
+const _htmlExecutableSource: SameShape<
+  SourceTooling.HtmlExecutableSource,
+  PublishedTooling.HtmlExecutableSource
+> = true;
+const _htmlExecutableUnknown: SameShape<
+  SourceTooling.HtmlExecutableUnknown,
+  PublishedTooling.HtmlExecutableUnknown
+> = true;
+const _htmlExecutableSources: SameShape<
+  SourceTooling.HtmlExecutableSources,
+  PublishedTooling.HtmlExecutableSources
+> = true;
+
+// Scope-aware story effects (#855).
+type StoryCodeEffectsChecks = AssertTrue<
+  [
+    Same<
+      typeof SourceTooling.analyzeStoryCodeEffects,
+      typeof PublishedTooling.analyzeStoryCodeEffects
+    >,
+    SameShape<
+      SourceTooling.CodeEffectsScope,
+      PublishedTooling.CodeEffectsScope
+    >,
+    SameShape<
+      SourceTooling.CodeEffectsSource,
+      PublishedTooling.CodeEffectsSource
+    >,
+    SameShape<
+      SourceTooling.StoryCodeEffects,
+      PublishedTooling.StoryCodeEffects
+    >,
+    SameShape<
+      SourceTooling.StoryCodeEffectsSource,
+      PublishedTooling.StoryCodeEffectsSource
+    >,
+    SameShape<
+      SourceTooling.StoryCodeEffectsOptions,
+      PublishedTooling.StoryCodeEffectsOptions
+    >,
+    SameShape<
+      SourceTooling.StoryCodeEffectsUnknown,
+      PublishedTooling.StoryCodeEffectsUnknown
+    >,
+  ]
+>;

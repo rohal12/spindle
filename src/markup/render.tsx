@@ -24,6 +24,7 @@ import {
 import { MacroError } from '../components/macros/MacroError';
 import { HTML_TEXT_ELEMENTS, RAW_TEXT_ELEMENTS } from './html-elements';
 import { isCodeAttribute } from './code-attributes';
+import { decodeAttributeText } from './html-references';
 import { errorMessage } from '../utils/error-message';
 import { EMPTY_NAMESPACE } from '../utils/namespace';
 import { authorElement, isHtmlEncoding } from './html-integration';
@@ -720,7 +721,6 @@ function useDirectAttributes(
 }
 
 const decodedText = new Map<string, string>();
-const decodedAttributeText = new Map<string, string>();
 
 /**
  * Decode character references (`&amp;`, `&#123;`) in `text` the way the HTML
@@ -739,13 +739,6 @@ function decodeReferences(
     cache.set(text, decoded);
   }
   return decoded;
-}
-
-function decodeAttributeText(text: string): string {
-  return decodeReferences(text, decodedAttributeText, (t) => {
-    const html = `<i title="${t.replace(/"/g, '&quot;')}"></i>`;
-    return (parseHtmlInert(html).firstChild as Element).getAttribute('title');
-  });
 }
 
 /** Literal text outside markdown (preformatted and SVG elements). */

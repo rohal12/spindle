@@ -1,5 +1,5 @@
 import type { Passage } from './parser';
-import type { Spans, Token } from './markup/tokens';
+import { closingTokenIndex, type Spans, type Token } from './markup/tokens';
 import {
   MarkupError,
   tokenizeMarkup,
@@ -880,18 +880,7 @@ function collectTokenRefs(
       if (role === 'invocation' && executesRawBody(token.name, parametersOf)) {
         // A {do} body is JavaScript: scan its source text as code, however
         // the markup tokens split it up.
-        let close = t + 1;
-        while (close < tokens.length) {
-          const c = tokens[close]!;
-          if (
-            c.type === 'macro' &&
-            c.isClose &&
-            c.name.toLowerCase() === 'do'
-          ) {
-            break;
-          }
-          close++;
-        }
+        const close = closingTokenIndex(tokens, t + 1, 'macro', 'do');
         if (close < tokens.length) {
           const body = content.slice(token.end, tokens[close]!.start);
           scanCode(body, (i) => at(token.end + i), emit, 'statements');

@@ -136,3 +136,21 @@ export type Token =
   | VariableToken
   | ExpressionToken
   | HtmlToken;
+
+/** Next named closer for a raw body, or tokens.length when absent.
+ * This does not pair nested markup; raw bodies have no nested openers.
+ */
+export function closingTokenIndex(
+  tokens: readonly Token[],
+  from: number,
+  type: 'macro' | 'html',
+  name: string,
+): number {
+  for (let i = from; i < tokens.length; i++) {
+    const token = tokens[i]!;
+    if (token.type !== type || !token.isClose) continue;
+    const tokenName = token.type === 'html' ? token.tag : token.name;
+    if (tokenName.toLowerCase() === name.toLowerCase()) return i;
+  }
+  return tokens.length;
+}

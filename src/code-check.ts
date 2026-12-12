@@ -398,7 +398,7 @@ export function parameterLookup(
     ]).map((macro) => [macro.name, macro]),
   );
   lookup.pairing = {
-    isStandalone: (name) => widgets.has(name) || sources.get(name) === 'user',
+    isStandalone: (name) => definitions.has(name),
     isBlock: (name) =>
       definitions.get(name)?.block ?? isBuiltinBlockMacro(name),
     isRaw: (name) => isRawMacro(name, widgets.has(name)),

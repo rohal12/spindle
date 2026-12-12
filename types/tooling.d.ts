@@ -1348,6 +1348,8 @@ export declare function analyzeCodeEffects(
 export interface CodeEffectsSource {
   code: string;
   goal: JsGoal;
+  /** Explicit widget-local context; omitted sources retain context-free behavior. */
+  scope?: CodeEffectsScope;
 }
 
 /** Complete static declarations for each supplied namespace. Missing maps
@@ -1478,3 +1480,89 @@ export declare function completionTarget(
   cursor: number,
   macros?: Iterable<ToolingMacro>,
 ): CompletionTarget;
+
+/** Browser executable HTML source; boundaries map through pieceOffset. */
+export interface HtmlExecutableSource extends CodeEffectsSource {
+  kind: 'handler' | 'script' | 'interpolation' | 'javascript-url';
+  offset: number;
+  sourceOffsets?: readonly number[];
+}
+
+/** Static extraction cannot establish complete effects for this region. */
+export interface HtmlExecutableUnknown {
+  start: number;
+  end: number;
+  reason:
+    | 'interpolation'
+    | 'external-script'
+    | 'srcdoc'
+    | 'external-html'
+    | 'malformed-html'
+    | 'dynamic-script'
+    | 'module-script'
+    | 'encoded-url'
+    | 'javascript-document'
+    | 'dynamic-html';
+}
+
+export interface HtmlExecutableSources {
+  sources: HtmlExecutableSource[];
+  unknown: HtmlExecutableUnknown[];
+}
+
+/** Supplement passagePieces with native HTML executable code. */
+export function htmlExecutableSources(
+  source: string,
+  options?: ParseMarkupOptions,
+): HtmlExecutableSources;
+
+/** Complete facts for a known local scope. Missing local names remain unknown. */
+export interface CodeEffectsScope {
+  /** Shared by pieces that execute in the same widget definition. */
+  id: string;
+  /** Only proven primitive parameters belong here; undefined means unknown. */
+  locals: ReadonlyMap<string, FieldSchema | undefined>;
+}
+
+export interface StoryCodeEffectsSource extends CodeEffectsSource, PieceBase {
+  /** Absent for additional sources supplied by the caller. */
+  passage?: string;
+}
+
+export interface StoryCodeEffectsUnknown {
+  passage: string;
+  start: number;
+  end: number;
+  reason:
+    | HtmlExecutableUnknown['reason']
+    | 'widget-definition'
+    | 'macro-definition'
+    | 'markup'
+    | 'syntax';
+}
+
+export interface StoryCodeEffectsOptions {
+  macros?: Iterable<ToolingMacro>;
+  /** All other executable JavaScript, including external files. */
+  sources?: readonly CodeEffectsSource[];
+}
+
+export interface StoryCodeEffects {
+  sources: StoryCodeEffectsSource[];
+  /** One result per source, with offsets into that source's code. */
+  effects: CodeEffects[];
+  /** Any entry invalidates whole-story shape conclusions. */
+  unknown: StoryCodeEffectsUnknown[];
+}
+
+/** Extract passage/HTML/widget code and retain known primitive widget parameters.
+ * Supply every passage, effective macro metadata, and all other executable code
+ * in options.sources. Unknown local values, aliases, writes and calls remain
+ * conservative. Invalid passage JavaScript becomes unknown; invalid additional
+ * sources throw. Executes no project code.
+ */
+export declare function analyzeStoryCodeEffects(
+  passages: Iterable<MarkupPassage>,
+  bindings: CodeShapeBindings,
+  options?: StoryCodeEffectsOptions,
+): StoryCodeEffects;
