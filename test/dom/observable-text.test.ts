@@ -108,6 +108,28 @@ describe('observableText', () => {
       },
     );
 
+    it.each(['normal', 'nowrap'])(
+      'preserves noncollapsible spaces in CSS %s text (#867)',
+      (mode) => {
+        expect(
+          text(
+            `<span style="white-space:${mode}">A&nbsp;<b>&nbsp;B</b> C&#8194;&#8195;&#8239;&#12288;D</span>`,
+          ),
+        ).toBe('A\u00a0\u00a0B C\u2002\u2003\u202f\u3000D');
+      },
+    );
+
+    it('preserves nonbreaking indentation at line starts and inline boundaries (#867)', () => {
+      expect(
+        text(
+          '<div>&nbsp;&nbsp;A</div><div> &#9;<b>&nbsp;&#8239;B</b> &#10; C</div>',
+        ),
+      ).toBe('\u00a0\u00a0A\n\u00a0\u202fB C');
+      expect(text('A <b>&nbsp;B</b>')).toBe('A \u00a0B');
+      // Observation edges retain their documented trailing-whitespace trim.
+      expect(text('A&nbsp;&nbsp;')).toBe('A');
+    });
+
     it('preserves pre-line breaks while collapsing spaces (#835)', () => {
       expect(
         text('<span style="white-space:pre-line">A  B \n  C\n\n\nD</span>'),
@@ -364,6 +386,14 @@ describe('observableText', () => {
       expect(observableText(el)).toBe(
         '[checkbox: checked] [radio = "a": unselected] [radio = "b": selected]',
       );
+    });
+
+    it('preserves noncollapsible spacing in native option labels (#867)', () => {
+      expect(
+        text(
+          '<select><option> &#9;&nbsp;A&nbsp;&nbsp;B&#8239; &#10;</option></select>',
+        ),
+      ).toBe('[select: "\u00a0A\u00a0\u00a0B\u202f"]');
     });
 
     it('uses option text when the label attribute is empty (#743)', () => {

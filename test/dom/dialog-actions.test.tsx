@@ -124,4 +124,58 @@ describe('dialog open and close actions (#540)', () => {
     expect(panels()).toHaveLength(0);
     expect(window.Story.isDialogOpen()).toBe(false);
   });
+
+  it('closes the requested underlying dialog and keeps the top dialog mounted (#866)', () => {
+    show('');
+    act(() => {
+      window.Story.openDialog('Inventory');
+      window.Story.openDialog('Start');
+    });
+    const top = panels()[1];
+
+    act(() => window.Story.performAction('close-dialog:Inventory'));
+
+    expect(panels()).toHaveLength(1);
+    expect(panels()[0]).toBe(top);
+    expect(ofType('close-dialog').map((action) => action.target)).toEqual([
+      'Start',
+    ]);
+
+    act(() => window.Story.closeDialog());
+    expect(panels()).toHaveLength(0);
+    expect(window.Story.isDialogOpen()).toBe(false);
+  });
+
+  it('keeps duplicate passage dialogs independent when the first closes (#866)', () => {
+    show('');
+    act(() => {
+      window.Story.openDialog('Inventory', { panelClass: 'first' });
+      window.Story.openDialog('Inventory', { panelClass: 'second' });
+    });
+    const second = container.querySelector('.second');
+
+    act(() => window.Story.performAction('close-dialog:Inventory'));
+
+    expect(panels()).toHaveLength(1);
+    expect(panels()[0]).toBe(second);
+    expect(container.querySelector('.first')).toBeNull();
+
+    act(() => window.Story.performAction('close-dialog:Inventory:2'));
+    expect(panels()).toHaveLength(0);
+  });
+
+  it('ignores a closed dialog callback after another instance opens (#866)', () => {
+    show('');
+    act(() => window.Story.openDialog('Inventory'));
+    const close = getAction('close-dialog:Inventory')!.perform;
+    act(() => close());
+    act(() => window.Story.openDialog('Inventory'));
+    const reopened = panels()[0];
+
+    act(() => close());
+
+    expect(panels()).toHaveLength(1);
+    expect(panels()[0]).toBe(reopened);
+    expect(window.Story.isDialogOpen()).toBe(true);
+  });
 });

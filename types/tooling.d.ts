@@ -1559,7 +1559,10 @@ export interface StoryCodeEffects {
  * Supply every passage, effective macro metadata, and all other executable code
  * in options.sources. Unknown local values, aliases, writes and calls remain
  * conservative. Invalid passage JavaScript becomes unknown; invalid additional
- * sources throw. Executes no project code.
+ * sources throw. Mutation-free stories also recognize builtin array iteration,
+ * primitive literal-loop locals and read-only widget argument consumption.
+ * These runtime facts are retained in this result's effects, not a context-free
+ * re-run of analyzeCodeEffectsBatch. Executes no project code.
  */
 export declare function analyzeStoryCodeEffects(
   passages: Iterable<MarkupPassage>,

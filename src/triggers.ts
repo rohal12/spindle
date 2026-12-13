@@ -611,8 +611,10 @@ export function openDialogPanels(): Element[] {
 
 /** Close the topmost dialog. */
 export function closeCurrentDialog(): void {
-  const top = innermostOpenDialog();
-  if (top) top();
+  // Advance immediately: two synchronous closes happen before the dialogs'
+  // unmount cleanups, and must close two different entries.
+  const top = openDialogs.pop();
+  if (top) top.close();
   else dialogHostCallbacks?.close();
 }
 
