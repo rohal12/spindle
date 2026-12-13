@@ -89,7 +89,13 @@ export function PassageDialog({
   // Stabilize onClose so DialogCloseContext value doesn't change identity
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
-  const stableOnClose = useCallback(() => onCloseRef.current(), []);
+  const unregisterRef = useRef<(() => void) | undefined>(undefined);
+  const stableOnClose = useCallback(() => {
+    // Every close route advances the registry before Preact unmounts the
+    // dialog, so a synchronous Story.closeDialog() reaches the next entry.
+    unregisterRef.current?.();
+    onCloseRef.current();
+  }, []);
 
   const { storyData } = useStoryFields('storyData');
 
@@ -127,10 +133,11 @@ export function PassageDialog({
   useModalFocus(panelRef, '.dialog-body', dismissible, stableOnClose);
 
   // Be on the stack of displayed dialogs the Story dialog API works on.
-  useLayoutEffect(
-    () => registerOpenDialog(stableOnClose, panelRef.current),
-    [stableOnClose],
-  );
+  useLayoutEffect(() => {
+    const unregister = registerOpenDialog(stableOnClose, panelRef.current);
+    unregisterRef.current = unregister;
+    return unregister;
+  }, [stableOnClose]);
 
   // Name the dialog after its first heading when no label is given
   useLayoutEffect(() => {

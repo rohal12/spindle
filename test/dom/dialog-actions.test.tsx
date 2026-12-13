@@ -164,6 +164,22 @@ describe('dialog open and close actions (#540)', () => {
     expect(panels()).toHaveLength(0);
   });
 
+  it('closes the next dialog when an action and the public API close synchronously (#866)', () => {
+    show('');
+    act(() => {
+      window.Story.openDialog('Inventory');
+      window.Story.openDialog('Start');
+    });
+
+    act(() => {
+      window.Story.performAction('close-dialog:Start');
+      window.Story.closeDialog();
+    });
+
+    expect(panels()).toHaveLength(0);
+    expect(window.Story.isDialogOpen()).toBe(false);
+  });
+
   it('ignores a closed dialog callback after another instance opens (#866)', () => {
     show('');
     act(() => window.Story.openDialog('Inventory'));
