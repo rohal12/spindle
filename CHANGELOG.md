@@ -21,6 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Whole-story shape analysis preserves unrelated missing-member advisories through read-only builtin array loops and widget argument transfers, while retaining uncertainty for aliases, calls and mutations (#869).
+- Whole-story widget analysis indexes definition ownership and head offsets instead of rescanning every definition for each source (#865).
+- Registered dialog close actions and contextual callbacks close their owning stack entry, while `Story.closeDialog()` continues to close the topmost dialog (#866).
+- Reader observations and transcripts preserve nonbreaking and typographic spaces in normal text, including line-start indentation and native option labels (#867).
+- Headless startup delivers the story's window `load` event once after author assets and the story API are ready, including in an already-complete host document (#868).
 - Whole-story effects preserve missing-member advisories around proven harmless macro registrations and valid numeric-index display paths, while retaining arbitrary callback and mutation uncertainty (#863).
 - Play sessions inherit Node host flags safely, including V8 heap flags combined with `--input-type`, while retaining module loaders and conditions (#857).
 - Whole-story effect analysis includes executable `SaveTitle` function bodies and their prototype mutations (#858).

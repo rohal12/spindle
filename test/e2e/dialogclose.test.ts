@@ -13,6 +13,9 @@ import { tmpdir } from 'os';
 import { resolve } from 'path';
 import { sendFile } from './serve';
 import { compileToFile } from '@rohal12/twee-ts';
+import type { StoryAPI } from '../../types/index';
+
+declare const Story: StoryAPI;
 
 const projectRoot = resolve(import.meta.dirname!, '../..');
 
@@ -126,6 +129,23 @@ describe('dialogclose event', () => {
     await openOuter();
     await page.locator('#more').click();
     await page.locator('#all').click();
+    expect(await seen()).toEqual([
+      ['Inner', 0, false, 'open'],
+      ['Outer', 0, false, 'open'],
+    ]);
+  });
+
+  it('advances past an action-closed dialog before a synchronous API close (#866)', async () => {
+    await openOuter();
+    await page.locator('#more').click();
+    await page.locator('#all').waitFor();
+
+    await page.evaluate(async () => {
+      Story.performAction('close-dialog:Inner');
+      Story.closeDialog();
+      await Story.waitForActions();
+    });
+
     expect(await seen()).toEqual([
       ['Inner', 0, false, 'open'],
       ['Outer', 0, false, 'open'],

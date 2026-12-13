@@ -10,7 +10,8 @@ import {
   type CodeShapeBindings,
 } from './js-lexer';
 import { staticLiteral } from './static-literal';
-import { splitArgSpans } from './components/macros/arg-utils';
+import { splitArgSpans, splitTopLevel } from './components/macros/arg-utils';
+import { parseMacroArgs, type ArgSpans } from './components/macros/macro-args';
 import { widgetInvocation } from './widgets/widget-invocation';
 import {
   effectiveWidgetDefinitions,
@@ -19,6 +20,7 @@ import {
 } from './widgets/widget-def';
 import { NameMap } from './utils/macro-names';
 import { checkVariableName } from './utils/namespace';
+import { upperBound } from './utils/sorted';
 import {
   htmlExecutableSources,
   macroCalls,
@@ -69,6 +71,8 @@ export interface StoryCodeEffects {
  * Extract passage/HTML/widget code and retain known primitive widget parameters.
  * All call sites and other executable sources must be supplied. Unknown local
  * values, aliases, writes and calls retain the batch analyzer's conservative rules.
+ * Mutation-free stories also retain runtime-owned loop and read-only widget
+ * consumption facts; these do not change the context-free batch analyzer.
  */
 export function analyzeStoryCodeEffects(
   passages: Iterable<MarkupPassage>,
@@ -129,8 +133,22 @@ export function analyzeStoryCodeEffects(
     scope?: CodeEffectsScope;
   }[] = [];
   const blocked = new Set<CodeEffectsScope>();
+  const loopLists = new Set<StoryCodeEffectsSource>();
+  const consumedArguments = new Map<StoryCodeEffectsSource, CodeEffectsScope>();
+  const loopContexts = new Map<
+    StoryCodeEffectsSource,
+    {
+      bindings: Map<string, number>;
+      locals: Map<
+        string,
+        { start: number; end: number; scope?: CodeEffectsScope }
+      >;
+    }
+  >();
   const add = (source: StoryCodeEffectsSource, scope?: CodeEffectsScope) => {
-    sources.push({ ...source, ...(scope && { scope }) });
+    const added = { ...source, ...(scope && { scope }) };
+    sources.push(added);
+    return added;
   };
   for (const [index, passage] of list.entries()) {
     if (passage.tags?.includes('stylesheet')) continue;
@@ -168,14 +186,32 @@ export function analyzeStoryCodeEffects(
       continue;
     }
     const defs = definitions[index]!;
+    const passageSourceStart = sources.length;
+    const definitionHeads = new Set<number>();
+    const boundaries: number[] = [];
+    const owners: (WidgetDefinition | undefined)[] = [];
+    const open: WidgetDefinition[] = [];
+    const closeThrough = (offset: number) => {
+      while (open.length) {
+        const end = open[open.length - 1]!.closeStart ?? passage.content.length;
+        if (end > offset) break;
+        open.pop();
+        boundaries.push(end);
+        owners.push(open[open.length - 1]);
+      }
+    };
+    // Definitions are in source order and their bodies nest. Record each
+    // ownership change once, restoring the enclosing owner at every closer.
+    for (const definition of defs) {
+      definitionHeads.add(definition.start);
+      closeThrough(definition.end);
+      open.push(definition);
+      boundaries.push(definition.end);
+      owners.push(definition);
+    }
+    closeThrough(passage.content.length);
     const ownerAt = (offset: number) =>
-      defs
-        .filter(
-          (definition) =>
-            definition.end <= offset &&
-            offset < (definition.closeStart ?? passage.content.length),
-        )
-        .sort((a, b) => b.start - a.start)[0];
+      owners[upperBound(boundaries, offset) - 1];
     const active = (offset: number) => {
       const owner = ownerAt(offset);
       return !owner || selected.has(owner);
@@ -218,6 +254,15 @@ export function analyzeStoryCodeEffects(
         reason: 'markup',
       });
     const topLevel = new Set(paired.nodes.map((node) => node.token.start));
+    const closing = new Map<number, number>();
+    const nodes = [...paired.nodes];
+    while (nodes.length) {
+      const node = nodes.pop()!;
+      if (!node.body) continue;
+      if (node.body.close) closing.set(node.token.start, node.body.close.start);
+      nodes.push(...node.body.children);
+      for (const branch of node.body.branches) nodes.push(...branch.children);
+    }
     for (const definition of defs)
       if (!topLevel.has(definition.start))
         unknown.push({
@@ -320,12 +365,90 @@ export function analyzeStoryCodeEffects(
       if (active(entry.start))
         unknown.push({ ...entry, passage: passage.name });
     }
+    const loopOffsets = new Set<number>();
+    const loopContext = {
+      bindings: new Map<string, number>(),
+      locals: new Map<
+        string,
+        { start: number; end: number; scope?: CodeEffectsScope }
+      >(),
+    };
     for (const { token, kind } of macroCalls(passage.content, metadata)) {
       if (kind !== 'invocation' || !active(token.start)) continue;
       const scope = scopeAt(token.start);
       const widget = widgets.get(token.name);
       const macro = knownMacros.get(token.name);
       if (!widget) {
+        const builtinFor =
+          token.name.toLowerCase() === 'for' && macro?.source === 'builtin';
+        const bindings =
+          macro?.parameters?.filter((parameter) =>
+            ['names', 'variable'].includes(parameter.type),
+          ) ?? [];
+        if (macro?.parameters && (builtinFor || bindings.length)) {
+          const spans: ArgSpans = new Map();
+          try {
+            const args = parseMacroArgs(token.rawArgs, macro.parameters, spans);
+            for (const parameter of bindings) {
+              const value = args[parameter.name];
+              for (const name of Array.isArray(value) ? value : [value]) {
+                if (typeof name !== 'string') continue;
+                const ref = parseReferencePath(name);
+                if (ref?.sigil === '@')
+                  loopContext.bindings.set(
+                    ref.name,
+                    (loopContext.bindings.get(ref.name) ?? 0) + 1,
+                  );
+              }
+            }
+            if (builtinFor) {
+              const parameter = macro.parameters?.find(
+                (parameter) =>
+                  parameter.name === 'list' && parameter.type === 'expression',
+              );
+              if (parameter) {
+                const span = spans.get(parameter);
+                if (span) loopOffsets.add(token.argsStart + span[0]);
+                const list =
+                  typeof args.list === 'string' ? args.list.trim() : '';
+                const end = closing.get(token.start);
+                if (
+                  list.startsWith('[') &&
+                  list.endsWith(']') &&
+                  end !== undefined
+                ) {
+                  const elements = splitTopLevel(
+                    list.slice(1, -1),
+                    (ch) => ch === ',',
+                  );
+                  const primitive = elements.every((element) => {
+                    const value = staticLiteral(element);
+                    return (
+                      value &&
+                      'shape' in value &&
+                      ['string', 'number', 'boolean', 'null'].includes(
+                        value.shape.type,
+                      )
+                    );
+                  });
+                  if (primitive && Array.isArray(args.variables))
+                    for (const name of args.variables.slice(0, 2)) {
+                      const ref =
+                        typeof name === 'string' && parseReferencePath(name);
+                      if (ref && ref.sigil === '@')
+                        loopContext.locals.set(ref.name, {
+                          start: token.end,
+                          end,
+                          scope,
+                        });
+                    }
+                }
+              }
+            }
+          } catch {
+            // Malformed arguments are already reported by passagePieces.
+          }
+        }
         // Body/input bindings may shadow a parameter without a JavaScript write.
         // Their lifetime and values are deliberately left unknown here.
         if (
@@ -336,9 +459,7 @@ export function analyzeStoryCodeEffects(
             ))
         )
           blocked.add(scope);
-        const definitionHead = defs.some(
-          (definition) => definition.start === token.start,
-        );
+        const definitionHead = definitionHeads.has(token.start);
         if (!macro && !definitionHead)
           unknown.push({
             passage: passage.name,
@@ -358,9 +479,10 @@ export function analyzeStoryCodeEffects(
           });
         continue;
       }
+      const invocation = widgetInvocation(widget);
       const spans = splitArgSpans(token.rawArgs).slice(
         0,
-        widgetInvocation(widget).params.length,
+        invocation.params.length,
       );
       calls.push({
         widget,
@@ -368,10 +490,10 @@ export function analyzeStoryCodeEffects(
         scope,
       });
       // Ordinary widget arguments are evaluated even without a holds contract.
-      for (const [start, end] of spans) {
+      for (const [index, [start, end]] of spans.entries()) {
         const position = mapArgument(token.rawArgs, token.argsStart);
         const sourceOffsets = position.sourceOffsets?.slice(start, end + 1);
-        add(
+        const source = add(
           {
             code: token.rawArgs.slice(start, end),
             goal: 'expression',
@@ -381,7 +503,14 @@ export function analyzeStoryCodeEffects(
           },
           scope,
         );
+        if (!invocation.holds?.[invocation.params[index]!])
+          consumedArguments.set(source, scopes.get(widget)!);
       }
+    }
+    for (let i = passageSourceStart; i < sources.length; i++) {
+      const source = sources[i]!;
+      if (loopOffsets.has(source.offset)) loopLists.add(source);
+      if (loopContext.locals.size) loopContexts.set(source, loopContext);
     }
   }
   const changed = new Map<CodeEffectsScope | undefined, Set<string>>();
@@ -489,9 +618,58 @@ export function analyzeStoryCodeEffects(
         pending.push(target);
       }
   }
-  return {
-    sources,
-    effects: analyzeCodeEffectsBatch(sources, bindings),
-    unknown,
-  };
+  const effects = analyzeCodeEffectsBatch(sources, bindings);
+  // Runtime-owned transfers cannot create hidden aliases in a read-only story.
+  // Any mutation keeps the conservative boundary escapes, including writes
+  // through iteration/widget locals whose source binding is not attributed.
+  if (!effects.some((effect) => effect.mutations.length)) {
+    for (let i = 0; i < sources.length; i++) {
+      const source = sources[i]!;
+      const context = loopContexts.get(source);
+      if (!context) continue;
+      effects[i]!.uncertain = effects[i]!.uncertain.filter((entry) => {
+        if (entry.reason !== 'escape') return true;
+        let ref;
+        try {
+          ref = parseReferencePath(source.code.slice(entry.start, entry.end));
+        } catch (error) {
+          // A valid nested expression may need its class/method context.
+          if (error instanceof CodeSyntaxError) return true;
+          throw error;
+        }
+        if (!ref || ref.sigil !== '@' || ref.nested) return true;
+        const local = context.locals.get(ref.name);
+        const at = pieceOffset(source, entry.start);
+        return (
+          !local ||
+          context.bindings.get(ref.name) !== 1 ||
+          source.scope !== local.scope ||
+          at < local.start ||
+          at >= local.end
+        );
+      });
+    }
+    const unsafeScopes = new Set(blocked);
+    for (let i = 0; i < effects.length; i++) {
+      const scope = sources[i]!.scope;
+      if (scope && effects[i]!.uncertain.length) unsafeScopes.add(scope);
+    }
+    for (let i = 0; i < sources.length; i++) {
+      const source = sources[i]!;
+      const consumer = consumedArguments.get(source);
+      if (!loopLists.has(source) && (!consumer || unsafeScopes.has(consumer)))
+        continue;
+      const ref = parseReferencePath(source.code);
+      if (!ref || ref.nested) continue;
+      if (
+        loopLists.has(source) &&
+        bindings[ref.sigil]?.get(ref.name)?.type !== 'array'
+      )
+        continue;
+      effects[i]!.uncertain = effects[i]!.uncertain.filter(
+        (entry) => entry.reason !== 'escape',
+      );
+    }
+  }
+  return { sources, effects, unknown };
 }

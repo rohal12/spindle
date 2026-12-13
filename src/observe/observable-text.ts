@@ -79,7 +79,9 @@ function selectedLabels(el: HTMLSelectElement): string | string[] {
       (option) =>
         // An empty label attribute falls back to the option's text.
         option.getAttribute('label') ||
-        (option.textContent ?? '').trim().replace(/\s+/g, ' '),
+        (option.textContent ?? '')
+          .replace(/[ \t\n\r\f]+/g, ' ')
+          .replace(/^ | $/g, ''),
     );
   return el.multiple ? labels : (labels[0] ?? '');
 }
@@ -206,9 +208,10 @@ export function observableText(
         }
         out += shown;
       } else {
-        // Source whitespace between blocks isn't a line of its own
-        const collapsed = data.replace(/\s+/g, ' ');
-        out += collapseLeading ? collapsed.trimStart() : collapsed;
+        // Collapse only CSS source whitespace; nonbreaking and typographic
+        // spaces remain visible, including at the beginning of a line.
+        const collapsed = data.replace(/[ \t\n\r\f]+/g, ' ');
+        out += collapseLeading ? collapsed.replace(/^ +/, '') : collapsed;
       }
       return;
     }

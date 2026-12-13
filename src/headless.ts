@@ -286,7 +286,9 @@ async function initializeHead(
  * yield to later scripts and story boot; failures after readiness emit `error`
  * on the window, as in a browser.
  * Classic scripts see a loading document, deferred scripts see interactive,
- * and author DOMContentLoaded callbacks run after the runtime boots once.
+ * and author DOMContentLoaded and window load callbacks run after the runtime
+ * boots once. A fresh host's native load settles before author assets install,
+ * so author listeners receive only the story's lifecycle.
  */
 export async function bootStory(options: BootStoryOptions): Promise<StoryAPI> {
   if (typeof document === 'undefined') {
@@ -322,6 +324,10 @@ export async function bootStory(options: BootStoryOptions): Promise<StoryAPI> {
   const root = document.createElement('div');
   root.id = 'root';
   document.body.replaceChildren(document.importNode(storyData, true), root);
+  const hostReadyState = Object.getOwnPropertyDescriptor(
+    document,
+    'readyState',
+  );
   let finished = false;
   let moduleFailed!: (error: unknown) => void;
   const moduleError = new Promise<never>((_, reject) => {
@@ -338,7 +344,14 @@ export async function bootStory(options: BootStoryOptions): Promise<StoryAPI> {
       );
   };
   const start = async () => {
-    // The host document has already finished parsing. Reproduce the loaded
+    // A fresh DOM host can still have its own load queued. Let it settle
+    // before author listeners exist, so it cannot race or duplicate the
+    // story lifecycle below (or run before the Story API is installed).
+    if (document.readyState !== 'complete')
+      await new Promise<void>((resolve) =>
+        window.addEventListener('load', () => resolve(), { once: true }),
+      );
+    // The host document has finished parsing. Reproduce the loaded
     // story's lifecycle so classic assets can register DOM-ready callbacks,
     // while deferred assets and the format boot see an interactive document.
     Object.defineProperty(document, 'readyState', {
@@ -363,6 +376,7 @@ export async function bootStory(options: BootStoryOptions): Promise<StoryAPI> {
       value: 'complete',
     });
     document.dispatchEvent(new Event('readystatechange'));
+    window.dispatchEvent(new Event('load'));
     return ready;
   };
   try {
@@ -373,6 +387,12 @@ export async function bootStory(options: BootStoryOptions): Promise<StoryAPI> {
     return story;
   } finally {
     finished = true;
+    // Failed startup can stop at loading or interactive. Restore native host
+    // readiness so an isolated module retry does not wait for a load that
+    // already happened.
+    if (hostReadyState)
+      Object.defineProperty(document, 'readyState', hostReadyState);
+    else delete (document as unknown as Record<string, unknown>).readyState;
   }
 }
 

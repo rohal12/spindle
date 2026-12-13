@@ -145,3 +145,25 @@ it.each([
   expect(await page.locator('.passage').innerText()).toBe(expected);
   expect(await page.evaluate(() => Story.observe().text)).toBe(expected);
 });
+
+it('preserves noncollapsible normal-mode spacing in observations (#867)', async () => {
+  await boot({
+    Start:
+      '<span style="display:block">&nbsp;&nbsp;A <b>&nbsp;B</b></span>' +
+      '<span style="white-space:nowrap">C&#8194;&#8195;&#8239;&#12288;D</span>',
+    StoryContext: '<span>Gold:&nbsp;&nbsp;3</span>',
+    Popup: '<span>&nbsp;&nbsp;Dialog&nbsp;&nbsp;name</span>',
+  });
+  const expected = '\u00a0\u00a0A \u00a0B\nC\u2002\u2003\u202f\u3000D';
+  expect(await page.locator('.passage').innerText()).toBe(expected);
+  const seen = await page.evaluate(() => Story.observe());
+  expect(seen.text).toBe(expected);
+  expect(seen.context).toBe('Gold:\u00a0\u00a03');
+  await page.evaluate(async () => {
+    Story.openDialog('Popup');
+    await Story.waitForActions();
+  });
+  expect(await page.evaluate(() => Story.observe().dialogs)).toEqual([
+    { passage: 'Popup', text: '\u00a0\u00a0Dialog\u00a0\u00a0name' },
+  ]);
+});

@@ -120,3 +120,62 @@ it('publishes widget-aware whole-story effects without weakening legacy batches 
     })[0].uncertain,
   ).toEqual([{ start: 0, end: 6, reason: 'escape' }]);
 });
+
+it('publishes read-only runtime loop and widget safety for unrelated member advisories (#869)', async () => {
+  const tooling = await import(
+    pathToFileURL(resolve('dist/pkg/tooling.js')).href
+  );
+  const bindings = {
+    $: new Map(
+      tooling
+        .parseDeclarations('$flags=[]\n$buildings=[{name:"Smelter"}]')
+        .declarations.map((d: { name: string; schema: unknown }) => [
+          d.name,
+          d.schema,
+        ]),
+    ),
+    '%': new Map(),
+  };
+  const passages = [
+    {
+      name: 'Widgets',
+      tags: ['widget'],
+      content:
+        '{widget "BuildingRow" @building}<li>{@building.name}</li>{/widget}',
+    },
+    {
+      name: 'Start',
+      content:
+        '{for @i of [0,1]}{computed _b = $buildings[@i]}{_b.name}{/for}{for @b of $buildings}{BuildingRow @b}{/for}{if $flags.missing}bad{/if}',
+    },
+  ];
+  const result = tooling.analyzeStoryCodeEffects(passages, bindings, {
+    macros: tooling.builtinMacros,
+  });
+  expect(result.unknown).toEqual([]);
+  expect(
+    result.effects.flatMap(
+      (effect: { uncertain: unknown[] }) => effect.uncertain,
+    ),
+  ).toEqual([]);
+  expect(
+    result.sources.map((source: { code: string }) => source.code),
+  ).toContain('$flags.missing');
+  const unsafe = tooling.analyzeStoryCodeEffects(
+    [
+      ...passages,
+      {
+        name: 'Script',
+        tags: ['script'],
+        content: 'Array.prototype.missing = true;',
+      },
+    ],
+    bindings,
+    { macros: tooling.builtinMacros },
+  );
+  expect(
+    unsafe.effects.flatMap(
+      (effect: { uncertain: unknown[] }) => effect.uncertain,
+    ),
+  ).toContainEqual(expect.objectContaining({ reason: 'prototype-write' }));
+});

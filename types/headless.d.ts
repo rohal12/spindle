@@ -26,7 +26,10 @@ export interface BootStoryOptions {
  * DOM hosts must provide a stylesheet resource loader. Excludes the compiled
  * format's runtime. Suspended modules yield to later scripts and story boot.
  * Classic scripts see a loading document; deferred scripts and modules see
- * interactive. DOMContentLoaded is dispatched after the runtime boots.
+ * interactive. DOMContentLoaded is dispatched after the runtime boots, followed
+ * by window load when readyState becomes complete. A fresh host's native load
+ * settles before author assets install, so author listeners run once. Load
+ * listeners can call Story.ready() to release deferred rendering.
  * HTTP modules support JSON imports with native import-attribute validation.
  * Asset initialization failures reject; module failures after readiness emit
  * an `error` event on the window.
