@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Whole-story analysis handles wide markup bodies and branches without exceeding JavaScript's argument limit (#871).
+- Whole-story analysis retains nested display and widget-argument ownership and indexes decoded text boundaries, avoiding quadratic searches across labels and attributes while preserving source offsets (#872).
 - Whole-story shape analysis preserves unrelated missing-member advisories through read-only builtin array loops and widget argument transfers, while retaining uncertainty for aliases, calls and mutations (#869).
 - Whole-story widget analysis indexes definition ownership and head offsets instead of rescanning every definition for each source (#865).
 - Registered dialog close actions and contextual callbacks close their owning stack entry, while `Story.closeDialog()` continues to close the topmost dialog (#866).
