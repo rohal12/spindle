@@ -1,4 +1,4 @@
-import { DecodingMode, EntityDecoder, htmlDecodeTree } from 'entities/decode';
+import { DecodingMode, HtmlEntityDecoder } from 'entities/decode';
 
 /** HTML attribute decoding shared by rendering and DOM-free effect tooling. */
 export function decodedAttributeText(
@@ -16,7 +16,7 @@ export function decodedAttributeText(
     for (let i = 0; i < value.length; i++) sourceOffsets.push(at + offset);
   };
   const preprocess = raw.includes('&');
-  const decoder = new EntityDecoder(htmlDecodeTree, (point) => {
+  const decoder = new HtmlEntityDecoder((point) => {
     append(String.fromCodePoint(point), start);
   });
   for (let i = 0; i < raw.length;) {
