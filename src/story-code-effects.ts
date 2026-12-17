@@ -221,23 +221,29 @@ export function analyzeStoryCodeEffects(
       return owner && scopes.get(owner);
     };
     const pieces = passagePieces(passage.content, metadata);
-    const regions = pieces.filter(
-      (piece): piece is TextPiece => piece.kind === 'text',
-    );
-    const mapArgument = (code: string, offset: number) => {
-      for (const region of [...regions].reverse()) {
-        const index =
-          region.sourceOffsets?.indexOf(offset) ?? offset - region.offset;
-        if (index < 0 || region.text.slice(index, index + code.length) !== code)
-          continue;
-        return {
-          offset,
-          sourceOffsets: Array.from({ length: code.length + 1 }, (_, i) =>
-            pieceOffset(region, index + i),
-          ),
-        };
-      }
-      return { offset };
+    const argumentRegions = new Map<number, TextPiece>();
+    for (const piece of pieces) {
+      if (piece.kind !== 'text') continue;
+      for (const token of piece.tokens)
+        if (token.type === 'macro') argumentRegions.set(token.start, piece);
+    }
+    const positionIn = (
+      region: TextPiece | undefined,
+      offset: number,
+      length: number,
+      prefix = 0,
+    ): PieceBase => {
+      if (!region) return { offset: offset - prefix };
+      // Decoded boundaries are sorted, with repeated offsets for surrogate
+      // pairs. Find the first boundary, as indexOf did, without a linear scan.
+      const index =
+        (region.sourceOffsets
+          ? upperBound(region.sourceOffsets, offset - 1)
+          : offset - region.offset) - prefix;
+      const sourceOffsets = Array.from({ length: length + 1 }, (_, i) =>
+        pieceOffset(region, index + i),
+      );
+      return { offset: sourceOffsets[0]!, sourceOffsets };
     };
     const markup = tokenizeMarkupTolerant(passage.content, {
       macros: metadata,
@@ -260,8 +266,9 @@ export function analyzeStoryCodeEffects(
       const node = nodes.pop()!;
       if (!node.body) continue;
       if (node.body.close) closing.set(node.token.start, node.body.close.start);
-      nodes.push(...node.body.children);
-      for (const branch of node.body.branches) nodes.push(...branch.children);
+      for (const child of node.body.children) nodes.push(child);
+      for (const branch of node.body.branches)
+        for (const child of branch.children) nodes.push(child);
     }
     for (const definition of defs)
       if (!topLevel.has(definition.start))
@@ -271,28 +278,13 @@ export function analyzeStoryCodeEffects(
           end: definition.end,
           reason: 'widget-definition',
         });
-    const displays = (tokens: readonly Token[]) => {
+    const displays = (tokens: readonly Token[], region?: TextPiece) => {
       for (const token of tokens) {
         if (token.type !== 'variable' || !active(token.start)) continue;
         const sigil = SCOPE_SIGILS[token.scope];
         const code = sigil + token.name;
-        let position: PieceBase = { offset: token.nameStart - 1 };
-        for (const region of [...regions].reverse()) {
-          const index =
-            region.sourceOffsets?.indexOf(token.nameStart) ??
-            token.nameStart - region.offset;
-          if (
-            index < 1 ||
-            region.text.slice(index - 1, index + token.name.length) !== code
-          )
-            continue;
-          const sourceOffsets = Array.from(
-            { length: code.length + 1 },
-            (_, i) => pieceOffset(region, index - 1 + i),
-          );
-          position = { offset: sourceOffsets[0]!, sourceOffsets };
-          break;
-        }
+        // Anchor on the name: a decoded sigil may occupy several source units.
+        const position = positionIn(region, token.nameStart, code.length, 1);
         // Display paths use literal dot-separated keys, including numeric
         // indices, rather than JavaScript's member-expression grammar.
         let normalized = '';
@@ -344,7 +336,7 @@ export function analyzeStoryCodeEffects(
       if (!active(piece.offset)) continue;
       if (piece.kind === 'code')
         add({ ...piece, passage: passage.name }, scopeAt(piece.offset));
-      if (piece.kind === 'text') displays(piece.tokens);
+      if (piece.kind === 'text') displays(piece.tokens, piece);
       if (
         piece.kind === 'argument-error' ||
         (piece.kind === 'text' && piece.errors?.length)
@@ -489,9 +481,13 @@ export function analyzeStoryCodeEffects(
         args: spans.map(([start, end]) => token.rawArgs.slice(start, end)),
         scope,
       });
+      const position = positionIn(
+        argumentRegions.get(token.start),
+        token.argsStart,
+        token.rawArgs.length,
+      );
       // Ordinary widget arguments are evaluated even without a holds contract.
       for (const [index, [start, end]] of spans.entries()) {
-        const position = mapArgument(token.rawArgs, token.argsStart);
         const sourceOffsets = position.sourceOffsets?.slice(start, end + 1);
         const source = add(
           {
