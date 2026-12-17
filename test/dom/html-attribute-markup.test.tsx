@@ -318,6 +318,15 @@ describe('escapes and character references in attribute values', () => {
     expect(attr(el, 'i', 'title')).toBe('a & <b &amp; {$v}');
   });
 
+  it('leaves a reference interrupted inside a longer name as written', () => {
+    // As browsers do: `&cent` and `&copy` need no semicolon on their own,
+    // but not as the start of a longer name
+    const el = renderPassage(
+      '<i title="&centerdot x &copysr&lt; &cent; &cent &copy."></i>',
+    );
+    expect(attr(el, 'i', 'title')).toBe('&centerdot x &copysr< ¢ ¢ ©.');
+  });
+
   it('keeps braces that open no markup as written', () => {
     const el = renderPassage(
       `<i data-json='{"a": 1}' data-n="{3}" data-s="{ x }"></i>`,
