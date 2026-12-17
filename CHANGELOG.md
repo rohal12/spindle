@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- HTML attribute values leave a character reference that is cut off inside a longer name as written, as browsers do: `title="&centerdot x"` stays `&centerdot x` instead of becoming `¢erdot x`. The fix comes with `entities` 9.
 - Whole-story shape analysis preserves unrelated missing-member advisories through read-only builtin array loops and widget argument transfers, while retaining uncertainty for aliases, calls and mutations (#869).
 - Whole-story widget analysis indexes definition ownership and head offsets instead of rescanning every definition for each source (#865).
 - Registered dialog close actions and contextual callbacks close their owning stack entry, while `Story.closeDialog()` continues to close the topmost dialog (#866).
