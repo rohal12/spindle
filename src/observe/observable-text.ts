@@ -8,7 +8,11 @@ import {
   styleValue,
   type DetailsSummaries,
 } from '../utils/element-visibility';
-import { isFullyRevealed, revealedText } from '../utils/type-reveal';
+import {
+  isFullyRevealed,
+  revealedText,
+  type TypePrefixes,
+} from '../utils/type-reveal';
 import { getAction } from '../action-registry';
 import { SvgInstances } from './svg-instances';
 
@@ -120,6 +124,14 @@ function controlMarker(el: Element): string {
   return `[${type}${name ? ` ${name}` : ''}: ${shown}]`;
 }
 
+/** Indexes shared by readers of the same synchronous observation. */
+export function observationIndexes(): {
+  summaries: DetailsSummaries;
+  prefixes: TypePrefixes;
+} {
+  return { summaries: new WeakMap(), prefixes: new WeakMap() };
+}
+
 /**
  * The text a reader sees in the element, as lines: blocks and `<br>` break
  * lines, hidden elements are left out, and a native or action-associated control
@@ -131,7 +143,7 @@ export function observableText(
   el: Element,
   skip?: string,
   visibilityRoot?: Element,
-  summaries: DetailsSummaries = new WeakMap(),
+  { summaries, prefixes } = observationIndexes(),
 ): string {
   let out = '';
   const preserved: { start: number; end: number; trimBefore?: boolean }[] = [];
@@ -180,7 +192,7 @@ export function observableText(
           !isRendered(parent, instanceRoot ?? visibilityRoot, true, summaries))
       )
         return;
-      const data = revealedText(node as Text).replace(/\r\n?/g, '\n');
+      const data = revealedText(node as Text, prefixes).replace(/\r\n?/g, '\n');
       const previous = preserved[preserved.length - 1];
       const collapseLeading =
         out === '' ||
@@ -231,7 +243,7 @@ export function observableText(
     ) {
       // Visibility is inherited by the instance and can be overridden inside
       // it; unlike display:none, it does not hide the entire subtree.
-      if (hidesContents(child) || !isFullyRevealed(child)) return;
+      if (hidesContents(child) || !isFullyRevealed(child, prefixes)) return;
       const target = localTarget(child);
       if (
         !target ||
@@ -266,7 +278,7 @@ export function observableText(
       if (child.matches('input[type="hidden" i]')) return;
       if (
         !isRendered(child, instanceRoot ?? visibilityRoot, true, summaries) ||
-        !isFullyRevealed(child)
+        !isFullyRevealed(child, prefixes)
       )
         return;
       if (block) endLine();
@@ -355,8 +367,9 @@ export function observableErrors(
   el: Element,
   skip?: string,
   visibilityRoot?: Element,
-  summaries: DetailsSummaries = new WeakMap(),
+  indexes = observationIndexes(),
 ): string[] {
+  const { summaries } = indexes;
   const left = (e: Element) => {
     for (let at: Element | null = e; at; at = composedParent(at)) {
       if (isHidden(at, false, summaries)) return true;
@@ -372,6 +385,6 @@ export function observableErrors(
         !left(e) &&
         isRendered(e, visibilityRoot, true, summaries),
     )
-    .map((e) => observableText(e, skip, visibilityRoot, summaries).trim())
+    .map((e) => observableText(e, skip, visibilityRoot, indexes).trim())
     .filter(Boolean);
 }
