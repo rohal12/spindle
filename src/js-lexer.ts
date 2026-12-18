@@ -164,6 +164,8 @@ const SigilParser = class extends (Parser as unknown as Base) {
   typeBeforeLast: TokenType = tt.eof;
   /** Look ahead after a `%name` starting a line (off in look-aheads). */
   lookahead = true;
+  /** Computed-target bracket ends, or -1 for an unfinished group. */
+  targetBrackets = new Map<number, number>();
   readToken(code: number): void {
     const self = this as unknown as ParserState;
     // acorn updates it only when parsing; its guesses read it when
@@ -189,7 +191,8 @@ const SigilParser = class extends (Parser as unknown as Base) {
           code === 64 ||
           self.exprAllowed ||
           afterPrefix ||
-          (this.lookahead && transientAssignment(self, end))
+          (this.lookahead &&
+            transientAssignment(self, end, this.targetBrackets))
         ) {
           self.pos = end;
           self.finishToken(tt.name, self.input.charAt(at) + name);
@@ -325,21 +328,47 @@ const SigilParser = class extends (Parser as unknown as Base) {
  * assigned to (`$x = 5⏎%a[i].b = 1`, not the `5 % a` of `$x = 5⏎%a`)?
  * Its target may go on with `.name` and `[…]`.
  */
-function transientAssignment(p: ParserState, end: number): boolean {
+function transientAssignment(
+  p: ParserState,
+  end: number,
+  brackets: Map<number, number>,
+): boolean {
   if (!LINE_BREAK_RE.test(p.input.slice(p.end, p.pos))) return false;
   const q = tokenizerAt(p.input, end, 'statements', { afterOperand: true });
   (q as unknown as { lookahead: boolean }).lookahead = false;
-  let depth = 0;
+  const open: { type: TokenType; start: number }[] = [];
+  const unfinished = () => {
+    for (const group of open)
+      if (group.type === tt.bracketL) brackets.set(group.start, -1);
+    return false;
+  };
   try {
     for (;;) {
       q.nextToken();
       const t = q.type;
-      if (t === tt.eof) return false;
-      if (depth > 0) {
-        if (OPENERS.has(t)) depth++;
-        else if (CLOSERS.has(t)) depth--;
+      if (t === tt.eof) return unfinished();
+      if (t === tt.bracketL) {
+        const close = brackets.get(q.start);
+        if (close === -1) return unfinished();
+        if (close !== undefined) {
+          // Balanced contents leave the surrounding tokenizer context intact.
+          // Read the closing ] normally to restore the operand state, without
+          // rescanning targets nested in an earlier lookahead's suffix.
+          q.pos = close;
+          q.nextToken();
+          continue;
+        }
+      }
+      if (open.length > 0) {
+        if (OPENERS.has(t)) open.push({ type: t, start: q.start });
+        else if (CLOSERS.has(t)) {
+          const group = open[open.length - 1]!;
+          if (CLOSER[group.type.label] !== t.label) return unfinished();
+          open.pop();
+          if (group.type === tt.bracketL) brackets.set(group.start, q.start);
+        }
       } else if (t === tt.bracketL) {
-        depth = 1;
+        open.push({ type: t, start: q.start });
       } else if (t === tt.dot) {
         q.nextToken();
         if (q.type !== tt.name && !q.type.keyword) return false;
@@ -348,7 +377,7 @@ function transientAssignment(p: ParserState, end: number): boolean {
       }
     }
   } catch {
-    return false;
+    return unfinished();
   }
 }
 

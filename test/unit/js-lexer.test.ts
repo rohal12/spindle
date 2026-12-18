@@ -167,6 +167,30 @@ describe('lexJs', () => {
     expect(transients('y\n%c == 1')).toEqual([]);
   });
 
+  it('retains nested transient assignments through computed-target lookahead (#880)', () => {
+    const src =
+      'x\n%outer[(() => { y\n%inner[$key] = 1; return `]${"]"}`; })()] = 2';
+    const refs = pieces(src, 'statements')
+      .filter(([kind]) => kind === 'variable')
+      .map(([, text]) => text);
+    expect(refs).toEqual(['%outer', '%inner', '$key']);
+    expect(
+      parseCode(src, 'statements').refs.map(({ sigil, name }) => sigil + name),
+    ).toEqual(['%outer', '%inner', '$key']);
+  });
+
+  it('retains a long valid computed transient target (#880)', () => {
+    const src = 'x\n%a[' + '0,'.repeat(8000) + '$key] = 1;\ny\n%b = 2';
+    expect(
+      pieces(src, 'statements')
+        .filter(([kind]) => kind === 'variable')
+        .map(([, text]) => text),
+    ).toEqual(['%a', '$key', '%b']);
+    expect(
+      parseCode(src, 'statements').refs.map(({ sigil, name }) => sigil + name),
+    ).toEqual(['%a', '$key', '%b']);
+  });
+
   it('reads a %name after a prefix ++ as a transient, after a postfix one as modulo', () => {
     const kinds = (src: string) => pieces(src).map(([kind]) => kind);
     expect(kinds('++%n')).toEqual(['code', 'variable']);
