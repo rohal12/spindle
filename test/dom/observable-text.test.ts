@@ -754,3 +754,34 @@ it('indexes the summary once even for many visible descendants after a wide hidd
     for (const spy of spies) spy.mockRestore();
   }
 });
+
+it('indexes typewriter prefixes once per text traversal and refreshes after DOM changes (#883)', () => {
+  const root = fixture(
+    '<span data-type-revealed="601"><span hidden>XX</span><!--ignored-->' +
+      '<span>ab</span>'.repeat(600) +
+      '<span hidden>After the visible text</span></span>',
+  );
+  const trailing = root.firstElementChild!.lastElementChild!;
+  const original = Object.getOwnPropertyDescriptor(
+    Element.prototype,
+    'textContent',
+  )!.get!;
+  let reads = 0;
+  const spy = vi
+    .spyOn(Element.prototype, 'textContent', 'get')
+    .mockImplementation(function (this: Element) {
+      reads++;
+      return original.call(this);
+    });
+  try {
+    expect(observableText(root)).toBe('ab'.repeat(299) + 'a');
+    expect(reads).toBeLessThan(600 * 10);
+    expect(spy.mock.contexts.includes(trailing)).toBe(false);
+    root.querySelector('[hidden]')!.textContent = 'XXXX';
+    expect(observableText(root)).toBe('ab'.repeat(298) + 'a');
+    root.firstElementChild!.setAttribute('data-type-revealed', '6');
+    expect(observableText(root)).toBe('ab');
+  } finally {
+    spy.mockRestore();
+  }
+});

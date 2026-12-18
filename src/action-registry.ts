@@ -2,7 +2,7 @@ import {
   isReaderVisible,
   type DetailsSummaries,
 } from './utils/element-visibility';
-import { isFullyRevealed } from './utils/type-reveal';
+import { isFullyRevealed, type TypePrefixes } from './utils/type-reveal';
 import { readOnlyValue } from './execute-mutation';
 import { emit } from './event-emitter';
 import {
@@ -309,6 +309,7 @@ function effectiveAction(action: StoryAction): StoryAction {
 export function isActionVisible(
   action: StoryAction,
   summaries?: DetailsSummaries,
+  prefixes: TypePrefixes = new WeakMap(),
 ): boolean {
   const elements = actionElements(action.id);
   // Older custom actions need not associate a DOM control. Keep those
@@ -316,7 +317,9 @@ export function isActionVisible(
   // filtered against the live DOM.
   return (
     elements.length === 0 ||
-    elements.some((el) => isReaderVisible(el, summaries) && isFullyRevealed(el))
+    elements.some(
+      (el) => isReaderVisible(el, summaries) && isFullyRevealed(el, prefixes),
+    )
   );
 }
 

@@ -1,4 +1,5 @@
 import type { DetailsSummaries } from '../utils/element-visibility';
+import type { TypePrefixes } from '../utils/type-reveal';
 import {
   actionMatches,
   isActionVisible,
@@ -15,7 +16,11 @@ import { getRuntimeErrors } from '../runtime-errors';
 import { storyContextElement } from '../story-context-passage';
 import { innermostOpenDialog, openDialogPanels } from '../triggers';
 import { checkObject, type Fail } from '../utils/field-checks';
-import { observableErrors, observableText } from './observable-text';
+import {
+  observableErrors,
+  observableText,
+  observationIndexes,
+} from './observable-text';
 import { stableKey } from '../utils/stable-key';
 
 /** A JSON value in an observation, detached from live story state. */
@@ -141,10 +146,13 @@ const DIALOG = '.dialog-overlay';
  * The actions a reader can reach: while a dialog is open (it is modal) only
  * those in the innermost one, its close button included.
  */
-function offeredActions(summaries: DetailsSummaries): StoryAction[] {
+function offeredActions(
+  summaries: DetailsSummaries,
+  prefixes: TypePrefixes,
+): StoryAction[] {
   const dialog = innermostOpenDialog();
   return (dialog ? getDialogActions(dialog) : getActions()).filter((action) =>
-    isActionVisible(action, summaries),
+    isActionVisible(action, summaries, prefixes),
   );
 }
 
@@ -155,7 +163,8 @@ export function observe(): Observation {
   if (getRenderedNavigationId() === null) {
     throw new Error('spindle: Story.observe() needs a mounted story');
   }
-  const summaries: DetailsSummaries = new WeakMap();
+  const indexes = observationIndexes();
+  const { summaries, prefixes } = indexes;
   const { currentPassage, navigationId } = useStoryStore.getState();
   const contextEl = storyContextElement();
   const passageEl = document.querySelector('.passage');
@@ -168,7 +177,7 @@ export function observe(): Observation {
   }));
   const dialogs = bodies.map(({ passage, body }) => ({
     passage,
-    text: body ? observableText(body, DIALOG, undefined, summaries) : '',
+    text: body ? observableText(body, DIALOG, undefined, indexes) : '',
   }));
   // The persistent interface can show errors outside the passage. Scan its
   // shared root once, then read dialogs and the hidden StoryContext separately.
@@ -178,12 +187,7 @@ export function observe(): Observation {
     contextEl,
   ].flatMap((el) =>
     el
-      ? observableErrors(
-          el,
-          DIALOG,
-          el === contextEl ? el : undefined,
-          summaries,
-        )
+      ? observableErrors(el, DIALOG, el === contextEl ? el : undefined, indexes)
       : [],
   );
   // The runtime errors shown (as banners) until dismissed, with what failed
@@ -193,13 +197,16 @@ export function observe(): Observation {
   return {
     passage: currentPassage,
     text: passageEl
-      ? observableText(passageEl, DIALOG, undefined, summaries)
+      ? observableText(passageEl, DIALOG, undefined, indexes)
       : '',
     context: contextEl
-      ? observableText(contextEl, undefined, contextEl, summaries)
+      ? observableText(contextEl, undefined, contextEl, indexes)
       : null,
     dialogs,
-    actions: filterObservedActions(offeredActions(summaries), observedRules),
+    actions: filterObservedActions(
+      offeredActions(summaries, prefixes),
+      observedRules,
+    ),
     errors,
     turn: navigationId,
   };
