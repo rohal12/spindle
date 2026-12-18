@@ -160,7 +160,7 @@ These optional passages run whenever a passage is displayed, including revisits:
 | `PassageFooter` | Visible, immediately after the current passage’s content.                                                            |
 | `PassageDone`   | Hidden, after the current passage’s DOM has committed. Use it for code that needs the rendered passage.              |
 
-Header and footer content uses ordinary Spindle markup. `PassageReady` and `PassageDone` can contain `{set}` or `{do}` for their side effects; their text is hidden. The lifecycle passages themselves do not receive these header/footer/done wrappers.
+Header and footer content uses ordinary Spindle markup. `PassageReady` and `PassageDone` can contain `{set}` or `{do}` for their side effects; their text is hidden. Each runs once per navigation when the interface has multiple passage displays. The lifecycle passages themselves do not receive these header/footer/done wrappers.
 
 ## `StoryLoading`
 

@@ -45,7 +45,7 @@ import {
   settleRunningActions,
   type StoryAction,
 } from './action-registry';
-import { getRenderedNavigationId } from './passage-render-state';
+import { passageShown } from './passage-render-state';
 import {
   observe,
   setObservedActions,
@@ -530,22 +530,7 @@ function createStoryAPI(): StoryAPI {
       // Its actions exist only once it is mounted, so wait for that. Compare
       // navigations, not passage names: revisiting the passage shown mounts
       // it anew (#228).
-      const isRendered = () =>
-        getRenderedNavigationId() === useStoryStore.getState().navigationId;
-      if (
-        getRenderedNavigationId() !== null &&
-        !isRendered() &&
-        !useStoryStore.getState().renderDeferred
-      ) {
-        await new Promise<void>((resolve) => {
-          const off = emitterOn('passagerender', () => {
-            if (isRendered()) {
-              off();
-              resolve();
-            }
-          });
-        });
-      }
+      await passageShown(true);
       return getActions();
     },
 

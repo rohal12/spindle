@@ -45,19 +45,17 @@ function packageName(specifier: string): string {
 }
 
 describe.skipIf(!built && !process.env.CI)('package under native Node', () => {
-  const entries = Object.entries(packageJson.exports).map(
-    ([entry, { import: target }]) => ({
-      entry,
-      url: pathToFileURL(resolve(projectRoot, target)).href,
-    }),
-  );
+  const entries = Object.keys(packageJson.exports).map((entry) => ({
+    entry,
+    specifier: '@rohal12/spindle' + entry.slice(1),
+  }));
 
-  it.each(entries)('imports $entry', ({ url }) => {
+  it.each(entries)('imports $entry', ({ specifier }) => {
     expect(() =>
       node([
         '--input-type=module',
         '-e',
-        `await import(${JSON.stringify(url)})`,
+        `await import(${JSON.stringify(specifier)})`,
       ]),
     ).not.toThrow();
   });

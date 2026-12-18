@@ -223,8 +223,10 @@ copyFileSync(
 // are emitted flat in dist/pkg/: they find the worker, headless.js, the format
 // and package.json by URLs relative to themselves. happy-dom and twee-ts are
 // optional peer dependencies, loaded at runtime and never bundled.
-const PLAY_EXTERNAL = /^(node:|happy-dom$|@rohal12\/twee-ts$)/;
+// The automation runner uses a caller-supplied Story and loads YAML in Node.
+const NODE_EXTERNAL = /^(node:|happy-dom$|@rohal12\/twee-ts$|js-yaml$)/;
 for (const [entry, fileName] of [
+  ['src/automation/index.ts', 'automation.js'],
   ['src/play/index.ts', 'play.js'],
   ['src/play/worker.ts', 'play-worker.js'],
 ] as const) {
@@ -242,10 +244,10 @@ for (const [entry, fileName] of [
         fileName: () => fileName,
       },
       rollupOptions: {
-        external: (id) => RUNTIME_DEPS.test(id) || PLAY_EXTERNAL.test(id),
+        external: (id) => RUNTIME_DEPS.test(id) || NODE_EXTERNAL.test(id),
       },
     },
   });
 }
 
-console.log('Built dist/pkg/play.js and dist/pkg/play-worker.js (play)');
+console.log('Built dist/pkg/automation.js, play.js and play-worker.js');

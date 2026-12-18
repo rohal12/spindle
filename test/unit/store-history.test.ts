@@ -100,6 +100,25 @@ describe('history navigation', () => {
     });
   });
 
+  it('rejects a NaN history limit without changing existing moments (#888)', () => {
+    store().init(makeStoryData(), { n: 0 });
+    installStoryAPI();
+    window.Story.goto('B');
+    expect(() => {
+      window.Story.config.maxHistory = Number('auto');
+    }).toThrow(RangeError);
+    expect(window.Story.config.maxHistory).toBe(40);
+
+    window.Story.goto('C');
+    store().goBack();
+    expect(window.Story.passage).toBe('B');
+    expect(store().history.map(({ passage }) => passage)).toEqual([
+      'A',
+      'B',
+      'C',
+    ]);
+  });
+
   it('does not expand snapshots that loading will discard (#628)', () => {
     store().init(makeStoryData(), { n: 0 });
     store().setMaxHistory(2);

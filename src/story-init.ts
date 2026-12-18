@@ -20,7 +20,7 @@ let storyInitContainer: HTMLElement | null = null;
  * Unmount the current StoryInit tree (running its effect cleanups, e.g.
  * pending {timed}/{repeat} timers) and remove its container.
  */
-function unmountStoryInit(): void {
+export function unmountStoryInit(): void {
   if (!storyInitContainer) return;
   render(null, storyInitContainer);
   storyInitContainer.remove();

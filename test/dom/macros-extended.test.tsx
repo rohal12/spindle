@@ -616,7 +616,10 @@ describe('extended macro components', () => {
 
     it('keeps unfinished numeric input while the reader types (#353)', () => {
       useStoryStore.getState().setVariable('n', 10);
-      const el = renderPassage('{numberbox $n}');
+      let el!: HTMLElement;
+      act(() => {
+        el = renderPassage('{numberbox $n}');
+      });
       const input = el.querySelector('input') as HTMLInputElement;
       const type = (text: string) => {
         act(() => {

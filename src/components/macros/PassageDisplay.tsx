@@ -7,6 +7,12 @@ import {
 } from 'preact/hooks';
 import { useStoryStore, type StoryState } from '../../store';
 import {
+  claimPassageLifecycle,
+  recordPassageDisplay,
+  removePassageDisplay,
+} from '../../passage-render-state';
+import type { Passage as PassageData } from '../../parser';
+import {
   useStoryFields,
   FrozenStateContext,
   OutgoingContext,
@@ -784,38 +790,6 @@ function cleanupSnapshots(containerEl: Element | null): void {
   }
 }
 
-/**
- * The navigation each mounted passage display last committed to the page,
- * or null while it shows StoryLoading or is between the passages of a
- * transition (#430).
- */
-const shownNavigations = new Map<symbol, number | null>();
-const shownListeners = new Set<() => void>();
-
-/**
- * Resolves once every passage display shows the current navigation's
- * passage: after the render deferral ends and any transition has mounted
- * the destination. Immediately when there is no passage display.
- */
-export function passageShown(): Promise<void> {
-  const settled = () => {
-    const { navigationId, renderDeferred } = useStoryStore.getState();
-    return (
-      !renderDeferred &&
-      [...shownNavigations.values()].every((id) => id === navigationId)
-    );
-  };
-  if (settled()) return Promise.resolve();
-  return new Promise((resolve) => {
-    const check = () => {
-      if (!settled()) return;
-      shownListeners.delete(check);
-      resolve();
-    };
-    shownListeners.add(check);
-  });
-}
-
 /** Scroll the displayed passage's beginning into view if it is above it. */
 function scrollToPassageStart(containerEl: Element | null): void {
   const el = containerEl?.querySelector('.passage');
@@ -834,6 +808,25 @@ function reduceMotion(config: ResolvedTransition): ResolvedTransition {
     return config;
   }
   return { ...config, duration: Math.min(config.duration, 10), pause: 0 };
+}
+
+function PassageReady({
+  passage,
+  navigationId,
+}: {
+  passage: PassageData;
+  navigationId: number;
+}) {
+  const [ownsReady] = useState(() =>
+    claimPassageLifecycle('ready', navigationId),
+  );
+  return ownsReady ? (
+    <div hidden>
+      <InterfaceContext.Provider value={false}>
+        {renderPassageContent(passage)}
+      </InterfaceContext.Provider>
+    </div>
+  ) : null;
 }
 
 defineMacro({
@@ -1043,16 +1036,9 @@ defineMacro({
 
     const displayKey = useRef(Symbol('passage-display')).current;
     useLayoutEffect(() => {
-      shownNavigations.set(displayKey, shownId);
-      [...shownListeners].forEach((check) => check());
-    }, [shownId]);
-    useLayoutEffect(
-      () => () => {
-        shownNavigations.delete(displayKey);
-        [...shownListeners].forEach((check) => check());
-      },
-      [],
-    );
+      recordPassageDisplay(displayKey, shownId);
+    }, [displayKey, shownId]);
+    useLayoutEffect(() => () => removePassageDisplay(displayKey), [displayKey]);
 
     // When render is deferred, show StoryLoading passage or nothing
     const effectivePassage = renderDeferred
@@ -1104,14 +1090,11 @@ defineMacro({
         class={ctx.className ?? 'story'}
       >
         {!renderDeferred && readyPassage && (
-          <div
-            key={`ready-${navigationId}`}
-            hidden
-          >
-            <InterfaceContext.Provider value={false}>
-              {renderPassageContent(readyPassage)}
-            </InterfaceContext.Provider>
-          </div>
+          <PassageReady
+            key={navigationId}
+            passage={readyPassage}
+            navigationId={navigationId}
+          />
         )}
         <div
           class="passage-container"

@@ -487,7 +487,7 @@ Typewriter effect — reveals text character by character.
 {/type}
 ```
 
-The argument is the delay between characters. Adds a blinking cursor during animation and a `macro-type-done` CSS class when finished.
+The argument is the delay between characters (including composed letters and emoji as single characters). Adds a blinking cursor during animation and a `macro-type-done` CSS class when finished.
 
 ## Composition
 

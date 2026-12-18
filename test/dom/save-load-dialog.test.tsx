@@ -529,14 +529,20 @@ describe('SaveManagerContent', () => {
       expect(status!.classList.contains('error')).toBe(true);
     });
 
-    it('shows error for valid JSON but invalid save format', async () => {
+    it.each([
+      [{ foo: 'bar' }, 'Invalid save file format'],
+      [
+        { formatVersion: -1 },
+        'This save was made by an incompatible version of Spindle',
+      ],
+    ])('reports the save format error for %j (#891)', async (data, message) => {
       renderSaveManager(container, onClose);
       await flush();
 
       const fileInput = container.querySelector(
         'input[type="file"]',
       ) as HTMLInputElement;
-      const file = new File([JSON.stringify({ foo: 'bar' })], 'bad.json', {
+      const file = new File([JSON.stringify(data)], 'bad.json', {
         type: 'application/json',
       });
       Object.defineProperty(fileInput, 'files', {
@@ -551,7 +557,7 @@ describe('SaveManagerContent', () => {
 
       const status = container.querySelector('.saves-status');
       expect(status).not.toBeNull();
-      expect(status!.textContent).toContain('Invalid save file format');
+      expect(status!.textContent).toContain(message);
       expect(status!.classList.contains('error')).toBe(true);
     });
 

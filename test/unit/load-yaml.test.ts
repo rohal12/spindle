@@ -40,7 +40,8 @@ describe('parseAutomationYaml', () => {
       parseAutomationYaml(`name: test\nsteps:\n${steps}`);
 
     it.each([
-      ['an empty assert', '  - assert:\n'],
+      ['a null assert', '  - assert:\n'],
+      ['an empty assert mapping (#890)', '  - assert: {}\n'],
       ['a string assert', '  - assert: "score = 100"\n'],
       ['an array assert', '  - assert: [passage]\n'],
       [

@@ -221,6 +221,17 @@ function lsIndexAdd(key: string, entry: string): void {
   }
 }
 
+/** Restore the record and its index entries if a localStorage edit fails. */
+function lsEdit(keys: string[], edit: () => void): void {
+  const before = keys.map((key) => localStorage.getItem(key));
+  try {
+    edit();
+  } catch (error) {
+    keys.forEach((key, index) => lsRestore(key, before[index] ?? null));
+    throw error;
+  }
+}
+
 /** Remove an ID from an index; an index left empty is removed. */
 function lsIndexRemove(key: string, entry: string): void {
   const arr = lsIndex(key).filter((e) => e !== entry);
@@ -257,23 +268,20 @@ export function createLocalStorageBackend(): StorageBackend {
             : listsOf(previous).filter((list) => !lists.includes(list));
         // A write that fails (the quota) puts back what it changed: a record
         // no index lists is neither shown nor cleared with its story (#443)
-        const touched = [`${prefix}${key}`, ...obsolete, ...lists];
-        const before = touched.map((k) => localStorage.getItem(k));
-        try {
+        lsEdit([`${prefix}${key}`, ...obsolete, ...lists], () => {
           for (const list of obsolete) lsIndexRemove(list, key);
           lsSet(`${prefix}${key}`, value);
           for (const list of lists) lsIndexAdd(list, key);
-        } catch (err) {
-          touched.forEach((k, i) => lsRestore(k, before[i] ?? null));
-          throw err;
-        }
+        });
       },
       async delete(key) {
-        const record = lsGet<T>(`${prefix}${key}`);
-        if (record !== undefined) {
-          for (const list of listsOf(record)) lsIndexRemove(list, key);
-        }
-        lsDel(`${prefix}${key}`);
+        const storageKey = `${prefix}${key}`;
+        const record = lsGet<T>(storageKey);
+        const lists = record === undefined ? [] : listsOf(record);
+        lsEdit([storageKey, ...lists], () => {
+          for (const list of lists) lsIndexRemove(list, key);
+          lsDel(storageKey);
+        });
       },
       async find(field, value) {
         const index = indexes.find((i) => i.field === field)!;

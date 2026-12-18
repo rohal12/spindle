@@ -14,7 +14,7 @@ import {
   isStateReplacementSuperseded,
 } from '../../store';
 import { useStoryFields } from '../../hooks/use-story-fields';
-import { isSaveExport, type SaveRecord } from '../../saves/types';
+import type { SaveRecord } from '../../saves/types';
 import {
   getSavesGrouped,
   createSave,
@@ -354,9 +354,6 @@ export function SaveManagerContent({
     try {
       const text = await file.text();
       const data = JSON.parse(text);
-      if (!isSaveExport(data)) {
-        throw new Error('Invalid save file format');
-      }
       await importSave(data, ifid);
       showStatus('Save imported');
       await refresh();
