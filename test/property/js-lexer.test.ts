@@ -248,9 +248,6 @@ describe('lexJs running time', { timeout: LINEAR_TIMEOUT }, () => {
    * literals and brackets, and `%name` assignments starting lines (which
    * look ahead over the target's member chain).
    */
-  // (A `%name` starting each line in unclosed brackets, `x⏎%a[` repeated,
-  // looks ahead to the end of the code from each: quadratic, and out of
-  // scope.)
   const PATTERNS = [
     '`${',
     '"\\',
@@ -269,6 +266,23 @@ describe('lexJs running time', { timeout: LINEAR_TIMEOUT }, () => {
 
   const lex = (src: string) => () =>
     lexJs(src, { code() {}, literal() {}, variable() {} });
+
+  it.each(['x\n%a[', 'x\n%a[(', 'x\n%a[function () { x\n%a['])(
+    'bounds unfinished transient-target lookahead on %j repeated (#880)',
+    (pattern) => {
+      expectAboutLinear(lex(pattern.repeat(200)), lex(pattern.repeat(1600)), {
+        rounds: 3,
+      });
+    },
+  );
+
+  it.each([')', '}', ']'])(
+    'bounds nested transient targets followed by %j closers (#880)',
+    (closer) => {
+      const input = (n: number) => 'x\n%a['.repeat(n) + closer.repeat(n);
+      expectAboutLinear(lex(input(200)), lex(input(1600)), { rounds: 3 });
+    },
+  );
 
   it.each(PATTERNS)('stays about linear on %j repeated', (pattern) => {
     // 8× the input may take about 8× the time, not a quadratic scan's 64×
