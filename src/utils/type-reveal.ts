@@ -1,20 +1,36 @@
 import { composedElements, composedParent } from './element-visibility';
 
-/** DOM text offsets for one synchronous observation, before the DOM changes. */
-export type TypePrefixes = WeakMap<Node, number>;
+type SiblingPrefixes = {
+  offsets: Map<Node, number>;
+  next: number;
+  length: number;
+};
 
-/** Index all siblings once, including text hidden by CSS, as the clip does. */
+/** DOM text offsets for one synchronous observation, before the DOM changes. */
+export type TypePrefixes = WeakMap<Node, SiblingPrefixes>;
+
+/** Index preceding siblings once, including text hidden by CSS, as the clip does. */
 function textBefore(node: Node, prefixes: TypePrefixes): number {
-  const known = prefixes.get(node);
-  if (known !== undefined) return known;
-  let length = 0;
-  // Happy DOM finds nextSibling with a linear search of the parent's children.
-  for (const child of node.parentNode!.childNodes) {
-    prefixes.set(child, length);
-    if (child.nodeType === 1 || child.nodeType === 3)
-      length += child.textContent?.length ?? 0;
+  const parent = node.parentNode!;
+  let index = prefixes.get(parent);
+  if (!index) {
+    index = { offsets: new Map(), next: 0, length: 0 };
+    prefixes.set(parent, index);
   }
-  return prefixes.get(node)!;
+  const known = index.offsets.get(node);
+  if (known !== undefined) return known;
+
+  // Happy DOM finds nextSibling with a linear search of the parent's children.
+  const siblings = parent.childNodes;
+  while (siblings[index.next] !== node) {
+    const child = siblings[index.next]!;
+    index.offsets.set(child, index.length);
+    if (child.nodeType === 1 || child.nodeType === 3)
+      index.length += child.textContent?.length ?? 0;
+    index.next++;
+  }
+  index.offsets.set(node, index.length);
+  return index.length;
 }
 
 /** Remaining revealed characters at this node, across nested typewriters. */
