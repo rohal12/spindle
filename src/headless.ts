@@ -214,12 +214,14 @@ async function initializeHead(
       }
       moduleUrls.set(script, url);
     }
+    // Resolve classic URLs in encounter order too, before later scripts
+    // can change <base> or mutate this deferred script's src.
+    const sourceUrl = module ? undefined : headScriptUrl(script);
     const run = async () => {
       if (module) {
         await startHeadModule(moduleUrls.get(script)!, onError);
       } else {
         let source = script.textContent ?? '';
-        const sourceUrl = headScriptUrl(script);
         if (sourceUrl !== undefined) {
           const response = await fetch(sourceUrl);
           if (!response.ok)

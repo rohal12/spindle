@@ -21,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- JavaScript transient-target lookahead reuses completed and unfinished bracket scans, avoiding quadratic rescanning of nested editor input while preserving long valid assignments (#880).
+- Headless boots and play sessions capture deferred classic script URLs in encounter order, so later base changes cannot redirect an already encountered script (#881).
+
 - Whole-story analysis handles wide markup bodies and branches without exceeding JavaScript's argument limit (#871).
 - Whole-story analysis retains nested display and widget-argument ownership and indexes decoded text boundaries, avoiding quadratic searches across labels and attributes while preserving source offsets (#872).
 - HTML attribute values leave a character reference that is cut off inside a longer name as written, as browsers do: `title="&centerdot x"` stays `&centerdot x` instead of becoming `¢erdot x`. The fix comes with `entities` 9.
