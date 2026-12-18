@@ -8,7 +8,7 @@ import {
   setDeclaredVariables,
 } from './story-api';
 import { resetIdCounters } from './action-registry';
-import { initializeStory } from './story-init';
+import { initializeStory, unmountStoryInit } from './story-init';
 import { storyContextErrors } from './story-context-passage';
 import { connectTriggersToStore } from './triggers';
 import { prepareSessionRestore } from './saves/save-manager';
@@ -31,7 +31,7 @@ import { setBlockWidget } from './markup/ast';
 import { registerWidgetDefinitions } from './widgets/register-widget-def';
 import { errorMessage } from './utils/error-message';
 import type { ASTNode } from './markup/ast';
-import { passageShown } from './components/macros/PassageDisplay';
+import { passageShown } from './passage-render-state';
 import { usesPassageMacro } from './components/StoryInterface';
 import './macros/register-builtins';
 import builtinCSS from './styles.css?inline';
@@ -260,62 +260,72 @@ export function boot() {
     }
   }
 
-  // Run StoryInit, restore the session if the page was refreshed, and fire
-  // storyinit after all state is settled (defaults + StoryInit + session)
-  initializeStory(prepareSessionRestore(storyData.ifid));
+  // StoryInit can register watchers and change their conditions before the
+  // first render, just as it can on restart.
+  const disconnectTriggers = connectTriggersToStore();
+  let disconnectIds: (() => void) | undefined;
+  try {
+    // Run StoryInit, restore the session if the page was refreshed, and fire
+    // storyinit after all state is settled (defaults + StoryInit + session)
+    initializeStory(prepareSessionRestore(storyData.ifid));
 
-  // Every other passage's markup, now that StoryInit may have defined macros;
-  // so are the variable references, which macros' parameters decide
-  const markup = [
-    ...variableErrors(storyData, schema),
-    ...markupErrors(storyData, (p) => p.name !== 'StoryInit'),
-  ];
-  // StoryContext is display-only: not with the input macros known now either
-  const storyContext = storyData.passages.get('StoryContext');
-  if (storyContext) {
-    markup.push(
-      ...storyContextErrors(storyContext.content, storeVarMacroNames()),
-    );
-  }
-  if (markup.length > 0) stopWithErrors(markup);
-
-  // Reset action ID counters on every navigation (the passage remounts even
-  // when its name is unchanged). Controls that stay mounted, e.g. in
-  // StoryInterface, keep their IDs: allocation skips IDs still registered.
-  let prevNavigationId = useStoryStore.getState().navigationId;
-  useStoryStore.subscribe((state) => {
-    if (state.navigationId !== prevNavigationId) {
-      prevNavigationId = state.navigationId;
-      resetIdCounters();
+    // Every other passage's markup, now that StoryInit may have defined macros;
+    // so are the variable references, which macros' parameters decide
+    const markup = [
+      ...variableErrors(storyData, schema),
+      ...markupErrors(storyData, (p) => p.name !== 'StoryInit'),
+    ];
+    // StoryContext is display-only: not with the input macros known now either
+    const storyContext = storyData.passages.get('StoryContext');
+    if (storyContext) {
+      markup.push(
+        ...storyContextErrors(storyContext.content, storeVarMacroNames()),
+      );
     }
-  });
+    if (markup.length > 0) stopWithErrors(markup);
 
-  // Wire up trigger system: check triggers on variable mutations, reinit on history nav/load
-  connectTriggersToStore();
+    // Reset action ID counters on every navigation (the passage remounts even
+    // when its name is unchanged). Controls that stay mounted, e.g. in
+    // StoryInterface, keep their IDs: allocation skips IDs still registered.
+    let prevNavigationId = useStoryStore.getState().navigationId;
+    disconnectIds = useStoryStore.subscribe((state) => {
+      if (state.navigationId !== prevNavigationId) {
+        prevNavigationId = state.navigationId;
+        resetIdCounters();
+      }
+    });
 
-  // Warn if StoryInterface passage exists but doesn't use {passage}
-  const storyInterfacePassage = storyData.passages.get('StoryInterface');
-  if (
-    storyInterfacePassage &&
-    !usesPassageMacro(storyInterfacePassage.content)
-  ) {
-    console.warn(
-      'spindle: StoryInterface passage does not contain {passage}. ' +
-        'The current passage will not be displayed.',
-    );
+    // Warn if StoryInterface passage exists but doesn't use {passage}
+    const storyInterfacePassage = storyData.passages.get('StoryInterface');
+    if (
+      storyInterfacePassage &&
+      !usesPassageMacro(storyInterfacePassage.content)
+    ) {
+      console.warn(
+        'spindle: StoryInterface passage does not contain {passage}. ' +
+          'The current passage will not be displayed.',
+      );
+    }
+
+    const root = document.getElementById('root');
+    if (!root) {
+      throw new Error('spindle: No <div id="root"> element found.');
+    }
+
+    render(<App />, root);
+  } catch (error) {
+    disconnectTriggers();
+    disconnectIds?.();
+    unmountStoryInit();
+    throw error;
   }
-
-  const root = document.getElementById('root');
-  if (!root) {
-    throw new Error('spindle: No <div id="root"> element found.');
-  }
-
-  render(<App />, root);
 
   // The event follows the render of the passage the story is at: after
   // `ready()` when rendering is deferred (#430), and after a `{goto}` made
   // while the first passage rendered has shown its destination (#505)
-  (getReadyPromise() ?? Promise.resolve()).then(passageShown).then(() => {
-    document.dispatchEvent(new CustomEvent(':storyready'));
-  });
+  (getReadyPromise() ?? Promise.resolve())
+    .then(() => passageShown())
+    .then(() => {
+      document.dispatchEvent(new CustomEvent(':storyready'));
+    });
 }

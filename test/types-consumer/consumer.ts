@@ -8,6 +8,7 @@ import type {
   StoryAPI,
   ToggleConfig,
 } from '@rohal12/spindle';
+import type * as Automation from '@rohal12/spindle/automation';
 import type { TranscriptEntry } from '@rohal12/spindle/headless';
 import type {
   ObservedAction,
@@ -24,6 +25,8 @@ export const checks: [
   Resolved<PlayObservation['actions']>,
   Resolved<ObservedAction['id']>,
   Resolved<TranscriptEntry>,
+  Resolved<ReturnType<typeof Automation.parseAutomationYaml>>,
+  Resolved<Awaited<ReturnType<typeof Automation.runAutomation>>>,
   Resolved<PlaySession['observe']>,
   Resolved<StoryAPI['observe']>,
   Resolved<keyof typeof Tooling>,

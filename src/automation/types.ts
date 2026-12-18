@@ -1,4 +1,4 @@
-import type { ActionMatcher } from '../action-registry';
+import type { ActionMatcher } from '../action-matcher';
 
 export type { ActionMatcher };
 

@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Package consumers can import the YAML parser and runner from `@rohal12/spindle/automation` (#895).
+
 - Tooling exposes `htmlExecutableSources` for native HTML handlers, scripts and executable URLs, with decoded source maps and explicit uncertainty for code that cannot be extracted completely (#854).
 - Tooling exposes `analyzeStoryCodeEffects` and optional widget-local context for batch effect analysis, retaining harmless literal widget parameters without hiding array aliases, mutations or unknown HTML effects (#855).
 - Tooling `pairMarkup` accepts effective macro/widget metadata with explicit hook overrides, including widgets replacing raw builtins and contextual branch ownership (#838).
@@ -20,6 +22,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Story.settings.addToggle`, `addList` and `addRange` accept an optional plain-text `description`. `{settings-controls}` shows it under the setting in a `.settings-description` element that the control references with `aria-describedby`; settings without one render as before.
 
 ### Fixed
+
+- Observations read the mounted passage, and action waits finish when navigation removes the passage display (#885, #886).
+- Failed slot writes restore the previous slot and remove the incomplete save (#887). The Saves dialog reports incompatible backup versions (#891).
+- Invalid history limits leave the current history intact (#888).
+- Headless author module errors after story readiness are delivered to the window (#889).
+- Automation YAML rejects empty assertion mappings (#890).
+- Watchers can see state changes during the first `StoryInit` (#892).
+- The typewriter reveals full graphemes, including combined marks and joined emoji (#893).
+- `PassageReady` and `PassageDone` each run once per navigation across multiple passage displays (#894).
 
 - JavaScript transient-target lookahead reuses completed and unfinished bracket scans, avoiding quadratic rescanning of nested editor input while preserving long valid assignments (#880).
 - Headless boots and play sessions capture deferred classic script URLs in encounter order, so later base changes cannot redirect an already encountered script (#881).

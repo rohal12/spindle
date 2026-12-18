@@ -330,13 +330,17 @@ export async function bootStory(options: BootStoryOptions): Promise<StoryAPI> {
     document,
     'readyState',
   );
-  let finished = false;
+  let reportModuleErrors = false;
+  const onReady = () => {
+    reportModuleErrors = true;
+  };
+  document.addEventListener(':storyready', onReady, { once: true });
   let moduleFailed!: (error: unknown) => void;
   const moduleError = new Promise<never>((_, reject) => {
     moduleFailed = reject;
   });
   const onError = (error: unknown) => {
-    if (!finished) moduleFailed(error);
+    if (!reportModuleErrors) moduleFailed(error);
     else
       window.dispatchEvent(
         new ErrorEvent('error', {
@@ -385,10 +389,11 @@ export async function bootStory(options: BootStoryOptions): Promise<StoryAPI> {
     const story = await Promise.race([start(), moduleError]);
     // DOM-ready initialization can update state before Preact's initial
     // subscriptions mount. Include those renders in the startup barrier.
-    await Promise.race([story.waitForActions(), moduleError]);
+    await story.waitForActions();
     return story;
   } finally {
-    finished = true;
+    reportModuleErrors = true;
+    document.removeEventListener(':storyready', onReady);
     // Failed startup can stop at loading or interactive. Restore native host
     // readiness so an isolated module retry does not wait for a load that
     // already happened.

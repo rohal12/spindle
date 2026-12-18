@@ -385,6 +385,19 @@ async function createSaveNow(
   payload: SavePayload,
   custom: Record<string, unknown> = {},
 ): Promise<SaveRecord> {
+  const record = await newSaveRecord(ifid, playthroughPromise, payload, custom);
+  await (await getBackend()).putSave(record);
+  // Save dialogs open in other tabs list it (#445)
+  announceSlots(ifid);
+  return record;
+}
+
+async function newSaveRecord(
+  ifid: string,
+  playthroughPromise: string | PromiseLike<string>,
+  payload: SavePayload,
+  custom: Record<string, unknown>,
+): Promise<SaveRecord> {
   const requested = await playthroughPromise;
   if (!requested) throw new Error('No playthrough');
   const playthroughId = await livePlaythroughNow(ifid, requested);
@@ -400,11 +413,7 @@ async function createSaveNow(
     custom,
   };
 
-  const record = storedRecord(meta, payload);
-  await (await getBackend()).putSave(record);
-  // Save dialogs open in other tabs list it (#445)
-  announceSlots(ifid);
-  return record;
+  return storedRecord(meta, payload);
 }
 
 /**
@@ -634,6 +643,10 @@ async function withTabLock<T>(name: string, op: () => Promise<T>): Promise<T> {
   }
 }
 
+function withSlotIndexLock<T>(ifid: string, op: () => Promise<T>): Promise<T> {
+  return withTabLock(`spindle-slot-index:${ifid}`, op);
+}
+
 /**
  * Read-modify-write the per-story slot index. Under a lock shared by the
  * story's tabs: two tabs adding a slot at once would both read the old index
@@ -644,7 +657,7 @@ async function updateSlotIndex(
   update: (slots: string[]) => string[],
 ): Promise<void> {
   const backend = await getBackend();
-  await withTabLock(`spindle-slot-index:${ifid}`, async () => {
+  await withSlotIndexLock(ifid, async () => {
     const existing =
       (await backend.getMeta<string[]>(slotIndexKey(ifid))) ?? [];
     const updated = update(existing);
@@ -678,19 +691,65 @@ async function slotRecord(
   return id ? (await getBackend()).getSave(id) : undefined;
 }
 
-/** Make a slot hold the save `saveId`: its pointer, and the slot index. */
-async function fillSlot(
+/**
+ * Publish a new slot record while the save-operation lock is held. Undo
+ * completed writes if a later write fails, and only notify after success.
+ */
+async function writeSlotSave(
   ifid: string,
   slot: string | undefined,
-  saveId: string,
+  record: SaveRecord,
+  previousId: string | undefined,
 ): Promise<void> {
-  await (await getBackend()).setMeta(slotMetaKey(ifid, slot), saveId);
-  // A named slot is recorded in the slot index
-  if (isNamedSlot(slot)) {
-    await updateSlotIndex(ifid, (slots) =>
-      slots.includes(slot) ? slots : [...slots, slot],
-    );
-  }
+  const write = async () => {
+    const backend = await getBackend();
+    const pointer = slotMetaKey(ifid, slot);
+    const index = slotIndexKey(ifid);
+    const slots = isNamedSlot(slot)
+      ? await backend.getMeta<string[]>(index)
+      : undefined;
+    const addedSlot = isNamedSlot(slot) && !slots?.includes(slot);
+    const undo: (() => Promise<void>)[] = [];
+
+    try {
+      await backend.putSave(record);
+      undo.push(() => backend.deleteSave(record.meta.id));
+      await backend.setMeta(pointer, record.meta.id);
+      undo.push(() =>
+        previousId === undefined
+          ? backend.deleteMeta(pointer)
+          : backend.setMeta(pointer, previousId),
+      );
+      if (addedSlot) {
+        await backend.setMeta(index, [...(slots ?? []), slot]);
+        undo.push(() =>
+          slots === undefined
+            ? backend.deleteMeta(index)
+            : backend.setMeta(index, slots),
+        );
+      }
+      if (previousId) await backend.deleteSave(previousId);
+    } catch (error) {
+      const errors = [error];
+      for (const restore of undo.reverse()) {
+        try {
+          await restore();
+        } catch (rollbackError) {
+          errors.push(rollbackError);
+        }
+      }
+      if (errors.length > 1) {
+        throw new AggregateError(
+          errors,
+          'Failed to write and restore save slot',
+        );
+      }
+      throw error;
+    }
+  };
+
+  if (isNamedSlot(slot)) await withSlotIndexLock(ifid, write);
+  else await write();
   announceSlots(ifid);
 }
 
@@ -823,11 +882,11 @@ export function quickSave(
     }
 
     // Create new save
-    const record = await createSaveNow(ifid, ptId, payload, {
+    const record = await newSaveRecord(ifid, ptId, payload, {
       ...slotCustom(slot),
       ...custom,
     });
-    await fillSlot(ifid, slot, record.meta.id);
+    await writeSlotSave(ifid, slot, record, existingId);
 
     return record;
   });
@@ -1103,12 +1162,8 @@ export function importSlotSave(
     const { slot: _exportedSlot, ...custom } = record.meta.custom ?? {};
     record.meta.custom = { ...custom, ...slotCustom(slot) };
 
-    const backend = await getBackend();
     const previousId = await slotSaveId(ifid, slot);
-
-    await backend.putSave(record);
-    await fillSlot(ifid, slot, record.meta.id);
-    if (previousId) await backend.deleteSave(previousId);
+    await writeSlotSave(ifid, slot, record, previousId);
 
     return toSaveInfo(record, slot);
   });

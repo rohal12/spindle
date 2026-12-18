@@ -6,7 +6,8 @@ import type {
   ActionMatcher,
 } from './types';
 import type { StoryAPI } from '../story-api';
-import { actionMatches, type StoryAction } from '../action-registry';
+import type { StoryAction } from '../action-registry';
+import { actionMatches } from '../action-matcher';
 import { errorMessage } from '../utils/error-message';
 import { deepEqual } from '../structural';
 

@@ -1,6 +1,6 @@
 import * as yaml from 'js-yaml';
 import type { AutomationScript, AutomationStep } from './types';
-import { checkActionMatcher } from '../action-registry';
+import { checkActionMatcher } from '../action-matcher';
 import {
   checkFields,
   checkObject,
@@ -26,6 +26,9 @@ function checkAssert(value: unknown, fail: Fail): void {
     Object.keys(ASSERT_FIELDS),
     fail,
   );
+  if (Object.keys(assert).length === 0) {
+    fail('"assert" needs at least one assertion field');
+  }
   checkFields(assert, '"assert"', ASSERT_FIELDS, fail);
   for (const matcher of (assert.actions as unknown[] | undefined) ?? []) {
     checkActionMatcher(matcher, 'an action matcher in "assert.actions"', fail);

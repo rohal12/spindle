@@ -1,16 +1,24 @@
-import type { DetailsSummaries } from '../utils/element-visibility';
+import {
+  isReaderVisible,
+  type DetailsSummaries,
+} from '../utils/element-visibility';
 import type { TypePrefixes } from '../utils/type-reveal';
 import {
-  actionMatches,
   isActionVisible,
-  checkActionMatcher,
   getActions,
   getDialogActions,
-  type ActionMatcher,
   type ActionType,
   type StoryAction,
 } from '../action-registry';
-import { getRenderedNavigationId } from '../passage-render-state';
+import {
+  actionMatches,
+  checkActionMatcher,
+  type ActionMatcher,
+} from '../action-matcher';
+import {
+  getRenderedNavigationId,
+  passageElements,
+} from '../passage-render-state';
 import { useStoryStore } from '../store';
 import { getRuntimeErrors } from '../runtime-errors';
 import { storyContextElement } from '../story-context-passage';
@@ -165,9 +173,12 @@ export function observe(): Observation {
   }
   const indexes = observationIndexes();
   const { summaries, prefixes } = indexes;
-  const { currentPassage, navigationId } = useStoryStore.getState();
+  const { currentPassage, navigationId, renderDeferred } =
+    useStoryStore.getState();
   const contextEl = storyContextElement();
-  const passageEl = document.querySelector('.passage');
+  const passageEl = passageElements(
+    renderDeferred ? undefined : navigationId,
+  ).find((element) => isReaderVisible(element, summaries));
   // A dialog opened from a passage or another dialog renders inside it:
   // each one is read on its own, so the others leave it out. In opening
   // order, which the page's order needn't be

@@ -28,6 +28,7 @@ import { duringEntryRender } from '../triggers';
 import type { ComponentChildren } from 'preact';
 import { memo } from 'preact/compat';
 import {
+  claimPassageLifecycle,
   EntryRenderContext,
   markPassageRendered,
 } from '../passage-render-state';
@@ -179,22 +180,27 @@ export function Passage({
 
   // Defer PassageDone to after DOM commit
   useEffect(() => {
-    if (donePassage) setDoneReady(true);
-    return () => setDoneReady(false);
-  }, [passage.name]);
+    if (
+      donePassage &&
+      navigationId !== undefined &&
+      claimPassageLifecycle('done', navigationId)
+    ) {
+      setDoneReady(true);
+    }
+  }, [passage.name, navigationId]);
 
   // Signal that this passage's DOM is committed (after descendants' layout
   // effects, before paint). Runs once per mount: PassageDisplay keys the
   // Passage so every navigation that shows a passage mounts a new one.
   const elRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    if (navigationId !== undefined) markPassageRendered(navigationId);
-    if (elRef.current) {
-      const element = elRef.current;
-      const emit = () => emitFromRender('passagerender', passage.name, element);
-      if (navigationId !== undefined) duringEntryRender(emit);
-      else emit();
-    }
+    const element = elRef.current;
+    if (!element) return;
+    const emit = () => emitFromRender('passagerender', passage.name, element);
+    const remove = markPassageRendered(navigationId, element);
+    if (navigationId === undefined) emit();
+    else duringEntryRender(emit);
+    return remove;
   }, [passage.name, navigationId]);
 
   // The macros that mount after this passage was left must not run (see

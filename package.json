@@ -37,6 +37,10 @@
       "types": "./types/headless.d.ts",
       "import": "./dist/pkg/headless.js"
     },
+    "./automation": {
+      "types": "./types/automation.d.ts",
+      "import": "./dist/pkg/automation.js"
+    },
     "./play": {
       "types": "./types/play.d.ts",
       "import": "./dist/pkg/play.js"
@@ -48,6 +52,7 @@
     "dist/pkg/tooling.js",
     "dist/pkg/headless.js",
     "dist/pkg/headless-module-hooks.js",
+    "dist/pkg/automation.js",
     "dist/pkg/play.js",
     "dist/pkg/play-worker.js",
     "dist/pkg/story-variables.js",
@@ -79,6 +84,7 @@
     "devalue": "^6.0.2",
     "entities": "^9.0.0",
     "immer": "^11.1.21",
+    "js-yaml": "^5.4.3",
     "micromark": "^4.0.3",
     "micromark-extension-gfm-strikethrough": "^2.1.0",
     "micromark-extension-gfm-table": "^2.1.2",
@@ -114,7 +120,6 @@
     "fast-check": "^4.10.2",
     "happy-dom": "^21.0.4",
     "husky": "^9.1.7",
-    "js-yaml": "^5.4.3",
     "jscpd": "5.4.3",
     "lint-staged": "^17.6.0",
     "peggy": "5.1.1",

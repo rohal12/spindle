@@ -1456,9 +1456,13 @@ export const useStoryStore = create<StoryState>()(
     renderDeferred: false,
 
     setMaxHistory: (limit: number) => {
+      const rounded = Math.round(limit);
+      if (Number.isNaN(rounded)) {
+        throw new RangeError('maxHistory must be a number');
+      }
       let trimmed = false;
       set((state) => {
-        state.maxHistory = Math.max(1, Math.round(limit));
+        state.maxHistory = Math.max(1, rounded);
         // A lower limit takes effect at once
         trimmed = trimHistory(state);
       });

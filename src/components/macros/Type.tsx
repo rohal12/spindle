@@ -1,8 +1,10 @@
 import { defineMacro } from '../../define-macro';
 import { DELAY_PARAMETER } from './macro-args';
 
+let segmenter: Intl.Segmenter | undefined;
+
 /**
- * The clip-path that shows the first `count` characters of `root`'s text in
+ * The clip-path up to the UTF-16 offset `count` in `root`'s text, in
  * reading order: the boxes the browser laid out for them, each wrapped line
  * as far as its last revealed character, as one path in the coordinates of
  * `inner`'s box. Undefined where there is no layout to measure.
@@ -49,21 +51,27 @@ defineMacro({
     const containerRef = useRef<HTMLSpanElement>(null);
     const innerRef = useRef<HTMLSpanElement>(null);
     const [clip, setClip] = useState<string | undefined>();
-    // Null until the content has been measured: zero characters is then a
-    // result (nothing to animate), not a pending measurement.
-    const [measured, setMeasured] = useState<number | null>(null);
-    const totalChars = measured ?? 0;
+    // DOM ranges and observations use UTF-16 offsets. Each tick advances
+    // to the end of one grapheme, even when it spans multiple text nodes.
+    const [boundaries, setBoundaries] = useState<number[] | null>(null);
+    const totalChars = boundaries?.length ?? 0;
     const [visibleChars, setVisibleChars] = useState(0);
+    const visibleOffset = boundaries?.[visibleChars - 1] ?? 0;
     const visibleCharsRef = useRef(0);
     visibleCharsRef.current = visibleChars;
+    const measuredText = useRef<string | undefined>(undefined);
 
-    // Measure after every render: reactive content can become nonempty (or
-    // change length) after mounting. Setting an equal count is a no-op.
     useEffect(() => {
-      if (containerRef.current) {
-        const text = containerRef.current.textContent || '';
-        setMeasured(text.length);
-      }
+      const text = containerRef.current?.textContent ?? '';
+      if (text === measuredText.current) return;
+      measuredText.current = text;
+      segmenter ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+      setBoundaries(
+        Array.from(
+          segmenter.segment(text),
+          ({ index, segment }) => index + segment.length,
+        ),
+      );
     });
 
     // Typewriter interval
@@ -85,7 +93,7 @@ defineMacro({
     }, [totalChars, speed]);
 
     // Empty text can still become reactive text later, which restarts typing
-    const done = measured !== null && visibleChars >= totalChars;
+    const done = boundaries !== null && visibleChars >= totalChars;
 
     // Clip to the characters revealed so far, as laid out: remeasured when
     // the count changes and when the width the text wraps in does.
@@ -96,11 +104,11 @@ defineMacro({
         setClip(undefined);
         return;
       }
-      const measure = () => setClip(revealedPath(root, inner, visibleChars));
+      const measure = () => setClip(revealedPath(root, inner, visibleOffset));
       measure();
       window.addEventListener('resize', measure);
       return () => window.removeEventListener('resize', measure);
-    }, [visibleChars, totalChars, done]);
+    }, [visibleOffset, boundaries, done]);
 
     const cls = [
       'macro-type',
@@ -119,10 +127,10 @@ defineMacro({
         <span
           ref={innerRef}
           class="macro-type-inner"
-          data-type-revealed={done ? undefined : visibleChars}
+          data-type-revealed={done ? undefined : visibleOffset}
           style={{
             display: 'inline',
-            visibility: measured === null ? 'hidden' : 'visible',
+            visibility: boundaries === null ? 'hidden' : 'visible',
             clipPath: clip,
           }}
         >

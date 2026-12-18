@@ -1,9 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import {
-  actionMatches,
-  checkActionMatcher,
-  type StoryAction,
-} from '../../src/action-registry';
+import { actionMatches, checkActionMatcher } from '../../src/action-matcher';
+import type { StoryAction } from '../../src/action-registry';
 
 const link: Omit<StoryAction, 'perform'> = {
   id: 'link:A',

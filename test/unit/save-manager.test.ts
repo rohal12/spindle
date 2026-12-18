@@ -3,7 +3,7 @@ import {
   IncompatibleSaveError,
   SAVE_FORMAT_VERSION,
 } from '../../src/saves/format';
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
   initSaveSystem,
   startNewPlaythrough,
@@ -816,6 +816,67 @@ describe('save-manager', () => {
         expect(await populateKnownSaves(ifid)).toEqual({ [slot ?? '']: true });
       },
     );
+  });
+
+  describe('failed slot writes (#887)', () => {
+    it.each(['slot.new.', 'slotIndex.'])(
+      'rolls back a new named save when writing %s fails',
+      async (keyPrefix) => {
+        const ifid = 'slot-failure-' + keyPrefix;
+        const ptId = await startNewPlaythrough(ifid);
+        const backend = await getBackend();
+        const setMeta = backend.setMeta;
+        const fault = vi
+          .spyOn(backend, 'setMeta')
+          .mockImplementation((key, value) =>
+            key === keyPrefix + ifid
+              ? Promise.reject(new Error('write failed'))
+              : setMeta(key, value),
+          );
+
+        try {
+          await expect(
+            quickSave(ifid, ptId, makePayload(), 'new'),
+          ).rejects.toThrow('write failed');
+          expect(await backend.getMeta(`slot.new.${ifid}`)).toBeUndefined();
+          expect(await backend.getMeta(`slotIndex.${ifid}`)).toBeUndefined();
+          expect(await getSlotSaveInfo(ifid, 'new')).toBeNull();
+          expect(await listSlotSaves(ifid)).toEqual([]);
+          expect(await backend.getSavesByIfid(ifid)).toEqual([]);
+        } finally {
+          fault.mockRestore();
+        }
+        await quickSave(ifid, ptId, makePayload(), 'new');
+        expect(await listSlotSaves(ifid)).toHaveLength(1);
+      },
+    );
+
+    it('restores the previous save and slot when replacing it fails', async () => {
+      const ifid = 'replace-slot-failure';
+      const ptId = await startNewPlaythrough(ifid);
+      const previous = await quickSave(ifid, ptId, makePayload(), 'target');
+      await quickSave(ifid, ptId, makePayload({ passage: 'Other' }), 'source');
+      const exported = await exportSlotSave(ifid, 'source');
+      const backend = await getBackend();
+      const deleteSave = backend.deleteSave;
+      const fault = vi
+        .spyOn(backend, 'deleteSave')
+        .mockImplementation((id) =>
+          id === previous.meta.id
+            ? Promise.reject(new Error('delete failed'))
+            : deleteSave(id),
+        );
+      try {
+        await expect(importSlotSave(exported, ifid, 'target')).rejects.toThrow(
+          'delete failed',
+        );
+        expect((await loadQuickSave(ifid, 'target'))?.passage).toBe('Start');
+        expect(await listSlotSaves(ifid)).toHaveLength(2);
+        expect(await backend.getSavesByIfid(ifid)).toHaveLength(2);
+      } finally {
+        fault.mockRestore();
+      }
+    });
   });
 
   describe('concurrent writes to one slot', () => {
