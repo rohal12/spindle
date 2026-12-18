@@ -3,6 +3,7 @@ import {
   composedElements,
   composedParent,
   isHidden,
+  isTransparent,
   isRendered,
   hidesContents,
   styleValue,
@@ -145,6 +146,12 @@ export function observableText(
   visibilityRoot?: Element,
   { summaries, prefixes } = observationIndexes(),
 ): string {
+  for (let at = el; at !== visibilityRoot;) {
+    const parent = composedParent(at);
+    if (!parent) break;
+    if (isTransparent(parent)) return '';
+    at = parent;
+  }
   let out = '';
   const preserved: { start: number; end: number; trimBefore?: boolean }[] = [];
   const endLine = () => {

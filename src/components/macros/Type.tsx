@@ -1,7 +1,40 @@
 import { defineMacro } from '../../define-macro';
+import {
+  composedElements,
+  FOCUSABLE_SELECTOR,
+  holdTypewriterInert,
+} from '../../utils/element-visibility';
+import { revealedIn, type TypePrefixes } from '../../utils/type-reveal';
 import { DELAY_PARAMETER } from './macro-args';
 
 let segmenter: Intl.Segmenter | undefined;
+
+function updateInert(
+  inner: HTMLElement,
+  held: Map<Element, () => void>,
+  revealed: number | undefined,
+): void {
+  const hidden = new Set<Element>();
+  if (revealed !== undefined) {
+    const prefixes: TypePrefixes = new WeakMap();
+    for (const control of composedElements(inner)) {
+      if (!control.matches(FOCUSABLE_SELECTOR)) continue;
+      const length = control.textContent?.length ?? 0;
+      if (length && revealedIn(inner, control, revealed, prefixes) >= length)
+        continue;
+      hidden.add(control);
+      if (!held.has(control)) {
+        const release = holdTypewriterInert(control);
+        if (release) held.set(control, release);
+      }
+    }
+  }
+  for (const [control, release] of held) {
+    if (hidden.has(control)) continue;
+    held.delete(control);
+    release();
+  }
+}
 
 /**
  * The clip-path up to the UTF-16 offset `count` in `root`'s text, in
@@ -59,6 +92,11 @@ defineMacro({
     const visibleOffset = boundaries?.[visibleChars - 1] ?? 0;
     const visibleCharsRef = useRef(0);
     visibleCharsRef.current = visibleChars;
+    // Empty text can still become reactive text later, which restarts typing.
+    const done = boundaries !== null && visibleChars >= totalChars;
+    const revealRef = useRef<number | undefined>(undefined);
+    revealRef.current = done ? undefined : visibleOffset;
+    const heldControls = useRef(new Map<Element, () => void>()).current;
     useLayoutEffect(() => {
       const inner = innerRef.current;
       if (!inner) return;
@@ -78,15 +116,30 @@ defineMacro({
         );
       };
       // Nested macros can update their text independently of the typewriter.
-      const observer = new MutationObserver(measure);
+      const observer = new MutationObserver(() => {
+        measure();
+        updateInert(inner, heldControls, revealRef.current);
+      });
       observer.observe(inner, {
         childList: true,
         characterData: true,
         subtree: true,
+        attributes: true,
+        attributeFilter: [
+          'href',
+          'tabindex',
+          'contenteditable',
+          'controls',
+          'disabled',
+          'type',
+        ],
       });
       measure();
-      return () => observer.disconnect();
-    }, []);
+      return () => {
+        observer.disconnect();
+        updateInert(inner, heldControls, undefined);
+      };
+    }, [heldControls]);
 
     // Typewriter interval
     useEffect(() => {
@@ -106,8 +159,10 @@ defineMacro({
       return () => clearInterval(timer);
     }, [totalChars, speed]);
 
-    // Empty text can still become reactive text later, which restarts typing
-    const done = boundaries !== null && visibleChars >= totalChars;
+    useLayoutEffect(() => {
+      const inner = innerRef.current;
+      if (inner) updateInert(inner, heldControls, revealRef.current);
+    }, [done, visibleOffset, heldControls]);
 
     // Clip to the characters revealed so far, as laid out: remeasured when
     // the count changes and when the width the text wraps in does.

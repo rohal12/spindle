@@ -228,3 +228,88 @@ it.each([false, true])(
     expect(done.actions.map((a) => a.label)).toEqual(['Secret']);
   },
 );
+
+it('keeps unrevealed links out of the tab order until typing reaches them (#898)', async () => {
+  await page.clock.install();
+  await boot({
+    StoryInterface: '{passage}',
+    Start: '{type 10s}AB [[Next]] tail{/type}',
+    Next: 'Arrived',
+  });
+  await page.clock.pauseAt(new Date());
+  await page.keyboard.press('Tab');
+  const link = page.locator('.macro-type a');
+  expect(await link.evaluate((el) => el === document.activeElement)).toBe(
+    false,
+  );
+  await page.keyboard.press('Enter');
+  expect(await page.evaluate(() => Story.passage)).toBe('Start');
+
+  await page.clock.runFor(70_000);
+  expect(await page.locator('.macro-type').getAttribute('class')).not.toContain(
+    'macro-type-done',
+  );
+  await page.keyboard.press('Tab');
+  expect(await link.evaluate((el) => el === document.activeElement)).toBe(true);
+  await page.keyboard.press('Enter');
+  expect(await page.evaluate(() => Story.passage)).toBe('Next');
+});
+
+it('observes text and controls after their transparent parent becomes visible (#907)', async () => {
+  await boot({
+    StoryInterface: '{passage}',
+    Start:
+      'Before <span id="cue" style="opacity:0"><span style="opacity:1">Hidden cue {button "Choice"}{/button}</span></span> after.',
+  });
+  expect(await page.evaluate(() => Story.observe())).toMatchObject({
+    text: 'Before after.',
+    actions: [],
+  });
+  await page.keyboard.press('Tab');
+  expect(await page.evaluate(() => document.activeElement?.textContent)).toBe(
+    'Choice',
+  );
+  await page.locator('#cue').evaluate((el) => el.removeAttribute('style'));
+  expect(await page.evaluate(() => Story.observe())).toMatchObject({
+    text: 'Before Hidden cue Choice after.',
+    actions: [{ label: 'Choice' }],
+  });
+});
+
+it('registers only rendered links and follows reactive authored action IDs (#903, #906)', async () => {
+  await boot({
+    StoryVariables: '$target = "Missing"\n$state = 1',
+    StoryInterface: '{passage}',
+    Start:
+      '{link "Visit town" $target}{/link} {#btn-{$state} button "Change"}{set $state = 2}{/button}',
+    Town: 'Arrived',
+  });
+  const initial = await page.evaluate(() => Story.observe());
+  expect(initial.errors).toHaveLength(1);
+  expect(initial.actions.map(({ id }) => id)).toEqual(['btn-1']);
+  expect(
+    await page.evaluate(() => Story.getActions().map(({ id }) => id)),
+  ).toEqual(['btn-1']);
+
+  await page.locator('#btn-1').click();
+  await page.waitForSelector('#btn-2[data-action="btn-2"]');
+  expect(
+    await page.evaluate(() => Story.getActions().map(({ id }) => id)),
+  ).toEqual(['btn-2']);
+  await page.evaluate(async () => {
+    Story.set('target', 'Town');
+    await Story.waitForActions();
+  });
+  const shown = await page.evaluate(() => Story.observe());
+  expect(shown.errors).toEqual([]);
+  expect(shown.actions).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        type: 'link',
+        label: 'Visit town',
+        target: 'Town',
+      }),
+      expect.objectContaining({ id: 'btn-2' }),
+    ]),
+  );
+});

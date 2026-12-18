@@ -33,6 +33,22 @@ function textBefore(node: Node, prefixes: TypePrefixes): number {
   return index.length;
 }
 
+/** The reveal remaining at a node inside one typewriter's DOM. */
+export function revealedIn(
+  root: Element,
+  node: Node,
+  count: number,
+  prefixes: TypePrefixes,
+): number {
+  // Shadow content has no measured range until its containing type finishes.
+  if (!root.contains(node)) return 0;
+  for (let child = node; child !== root; child = child.parentNode!) {
+    count -= textBefore(child, prefixes);
+    if (count <= 0) return 0;
+  }
+  return Math.max(0, count);
+}
+
 /** Remaining revealed characters at this node, across nested typewriters. */
 function revealedCharacters(node: Node, prefixes: TypePrefixes): number {
   let available = Infinity;
@@ -40,15 +56,9 @@ function revealedCharacters(node: Node, prefixes: TypePrefixes): number {
   for (let at = element; at; at = composedParent(at)) {
     const count = at.getAttribute('data-type-revealed');
     if (count === null) continue;
-    let left = Number(count);
+    const left = Number(count);
     if (!Number.isFinite(left)) continue;
-    // The visual clip counts DOM text, including text hidden by other CSS.
-    // Shadow content has no measured range until its containing type finishes.
-    if (!at.contains(node)) return 0;
-    for (let child = node; child !== at; child = child.parentNode!) {
-      left -= textBefore(child, prefixes);
-    }
-    available = Math.min(available, Math.max(0, left));
+    available = Math.min(available, revealedIn(at, node, left, prefixes));
   }
   return available;
 }

@@ -76,25 +76,6 @@ export type { StoryAction };
 export type { MacroMetadata };
 export type { NavigationKind };
 
-// Deferred-render promise lifecycle.
-// deferRender() creates a promise; ready() resolves it. A deferRender() while
-// one is pending keeps that promise: boot may already wait on it (#403).
-// index.tsx reads getReadyPromise() AFTER render(), which is after both
-// author JS and storyinit have run.
-let readyResolve: (() => void) | null = null;
-let readyPromise: Promise<void> | null = null;
-
-/** Returns the current deferred-render promise, or null if not deferred. */
-export function getReadyPromise(): Promise<void> | null {
-  return readyPromise;
-}
-
-/** Test-only: reset module-level promise state. */
-export function _resetReadyState(): void {
-  readyResolve = null;
-  readyPromise = null;
-}
-
 /** Lazily created shared Zustand subscription for variableChanged. */
 let variableChangedSubActive = false;
 
@@ -602,17 +583,10 @@ function createStoryAPI(): StoryAPI {
 
     deferRender(): void {
       useStoryStore.getState().deferRender();
-      readyPromise ??= new Promise<void>((resolve) => {
-        readyResolve = resolve;
-      });
     },
 
     ready(): void {
-      if (!readyResolve) return;
       useStoryStore.getState().clearDeferredRender();
-      readyResolve();
-      readyResolve = null;
-      readyPromise = null;
     },
 
     random(): number {

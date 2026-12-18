@@ -35,6 +35,77 @@ const html = storyHtml({
 });
 
 describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
+  it('resolves relative head assets from a compiled HTML path', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'spindle local assets-'));
+    try {
+      const path = join(dir, 'game.html');
+      writeFileSync(
+        path,
+        storyHtml({
+          StoryVariables: '$value = window.fromModule + window.fromClassic',
+          Start: 'Visible {$value}. <span class="secret">Hidden</span>',
+        }).replace(
+          '<body>',
+          '<head><link rel="stylesheet" href="./theme.css"><script src="./classic.js"></script><script type="module" src="./setup.mjs"></script></head><body>',
+        ),
+      );
+      writeFileSync(join(dir, 'classic.js'), 'window.fromClassic = 2');
+      writeFileSync(
+        join(dir, 'setup.mjs'),
+        'import value from "./value.mjs"; window.fromModule = value',
+      );
+      writeFileSync(join(dir, 'value.mjs'), 'export default 40');
+      writeFileSync(join(dir, 'theme.css'), '.secret { display: none }');
+      const session = await openPlaySession({
+        ...(await resolveStoryHtml({ path })),
+        trusted: true,
+      });
+      try {
+        expect((await session.observe()).text).toBe('Visible 42.');
+      } finally {
+        await session.close();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.each([false, true])(
+    'emits readiness after restarting deferred boot (new deferral: %s)',
+    async (deferAgain) => {
+      const deferred = storyHtml({
+        StoryVariables: '$released = false',
+        Start: 'Started',
+        StoryLoading: 'Loading',
+      }).replace(
+        '</tw-storydata>',
+        `<script role="script" type="text/twine-javascript">
+      Story.deferRender();
+      Story.on('beforerestart', () => {
+        if (${deferAgain}) {
+          Story.deferRender();
+          setTimeout(() => { Story.set('released', true); Story.ready(); }, 50);
+        }
+      });
+      setTimeout(() => Story.restart(), 50);
+    </script></tw-storydata>`,
+      );
+      const session = await openPlaySession({
+        html: deferred,
+        trusted: true,
+        stepTimeoutMs: 3000,
+      });
+      try {
+        expect((await session.observe()).text).toBe('Started');
+        expect(await session.get(['released'])).toEqual({
+          released: deferAgain,
+        });
+      } finally {
+        await session.close();
+      }
+    },
+  );
+
   it('agrees with tooling after compiling widgets and local assignments (#838–840)', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'spindle-widget-contract-'));
     const declarations =

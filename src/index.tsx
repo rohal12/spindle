@@ -2,11 +2,7 @@ import { render } from 'preact';
 import { App } from './components/App';
 import { parseStoryData, type StoryData } from './parser';
 import { useStoryStore, enterRuntimePhase } from './store';
-import {
-  installStoryAPI,
-  getReadyPromise,
-  setDeclaredVariables,
-} from './story-api';
+import { installStoryAPI, setDeclaredVariables } from './story-api';
 import { resetIdCounters } from './action-registry';
 import { initializeStory, unmountStoryInit } from './story-init';
 import { storyContextErrors } from './story-context-passage';
@@ -323,7 +319,7 @@ export function boot() {
   // The event follows the render of the passage the story is at: after
   // `ready()` when rendering is deferred (#430), and after a `{goto}` made
   // while the first passage rendered has shown its destination (#505)
-  (getReadyPromise() ?? Promise.resolve())
+  Promise.resolve()
     .then(() => passageShown())
     .then(() => {
       document.dispatchEvent(new CustomEvent(':storyready'));

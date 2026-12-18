@@ -330,7 +330,7 @@ describe('action registration', () => {
   });
 
   describe('a link whose target fails to resolve (#255)', () => {
-    it('is disabled and does not run its body, until the target resolves', () => {
+    it('leaves the registry empty for the link until the target resolves', () => {
       const store = useStoryStore.getState();
       store.setVariable('brokenDest', 'Nowhere');
       store.setVariable('brokenHit', 0);
@@ -349,15 +349,16 @@ describe('action registration', () => {
           );
         });
       show();
-      const broken = () => getActions().find((a) => a.label === 'Broken')!;
+      const broken = () => getActions().find((a) => a.label === 'Broken');
 
       expect(container.querySelector('a')).toBeNull();
-      expect(broken().disabled).toBe(true);
-      act(() => broken().perform());
+      expect(broken()).toBeUndefined();
       expect(useStoryStore.getState().variables['brokenHit']).toBe(0);
 
       act(() => useStoryStore.getState().setVariable('brokenDest', 'Forest'));
-      expect(broken().disabled).toBeUndefined();
+      expect(broken()).toMatchObject({ target: 'Forest' });
+      act(() => broken()?.perform());
+      expect(useStoryStore.getState().variables['brokenHit']).toBe(42);
       act(() => render(null, container));
     });
   });

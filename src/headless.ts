@@ -10,6 +10,7 @@
 import { runInThisContext } from 'node:vm';
 import { register } from 'node:module';
 import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { boot } from './index';
 import { readOnlyValue } from './execute-mutation';
 import { deepClone } from './structural';
@@ -223,12 +224,17 @@ async function initializeHead(
       } else {
         let source = script.textContent ?? '';
         if (sourceUrl !== undefined) {
-          const response = await fetch(sourceUrl);
-          if (!response.ok)
-            throw new Error(
-              `spindle: Could not load head script ${sourceUrl}: ${response.status}`,
-            );
-          source = await response.text();
+          const url = new URL(sourceUrl);
+          if (url.protocol === 'file:') {
+            source = await readFile(url, 'utf8');
+          } else {
+            const response = await fetch(url);
+            if (!response.ok)
+              throw new Error(
+                `spindle: Could not load head script ${sourceUrl}: ${response.status}`,
+              );
+            source = await response.text();
+          }
         }
         // Classic scripts share global lexical bindings too (let/const),
         // which separate eval or Function calls would discard.

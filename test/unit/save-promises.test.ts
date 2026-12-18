@@ -308,6 +308,26 @@ describe('storage operations run in call order', () => {
     expect(await Story.listSaves()).toEqual([]);
   });
 
+  it.each(['clearGameData', 'clearAllData'] as const)(
+    '%s clears the outgoing restart hook save before a new-game save',
+    async (clear) => {
+      Story.goto('Room');
+      let checkpoint: Promise<void> | undefined;
+      Story.on('beforerestart', () => {
+        checkpoint = Story.save('resume');
+      });
+      const cleared = Story.storage[clear]();
+      expect(Story.passage).toBe('Start');
+      const saved = Story.save('new');
+      await Promise.all([cleared, checkpoint, saved]);
+
+      expect(Story.hasSave('resume')).toBe(false);
+      expect(await Story.listSaves()).toMatchObject([
+        { slot: 'new', passage: 'Start' },
+      ]);
+    },
+  );
+
   it('deleting the playthrough a booting game looks up replaces it', async () => {
     await Story.save('a');
     const old = useStoryStore.getState().playthroughId;

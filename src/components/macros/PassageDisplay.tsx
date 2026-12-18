@@ -904,7 +904,12 @@ defineMacro({
     // State machine effect — triggers on every navigation
     useEffect(() => {
       const store = useStoryStore.getState();
-      const { replacementNavigationId, transitionConfig } = store;
+      const {
+        replacementNavigationId,
+        transitionConfig,
+        navigationTransition,
+      } = store;
+      if (store.navigationId !== navigationId) return;
 
       const isFirstLoad = !displayedPassage;
       const isReplacement = navigationId === replacementNavigationId;
@@ -913,10 +918,6 @@ defineMacro({
       if (navigationId === displayed.id) {
         return;
       }
-
-      // Consume once per navigation and share across all displays (including
-      // when tags override it). Initial render doesn't consume the one-shot.
-      const next = store.consumeNextTransition(navigationId);
 
       // Cancel any in-progress transition
       cancelTransition();
@@ -939,7 +940,11 @@ defineMacro({
 
       // Resolve transition from tags → nextTransition → store default → built-in
       const config = reduceMotion(
-        resolveTransition(targetPassage.tags, next, transitionConfig),
+        resolveTransition(
+          targetPassage.tags,
+          navigationTransition,
+          transitionConfig,
+        ),
       );
 
       resolvedTypeRef.current = config.type;

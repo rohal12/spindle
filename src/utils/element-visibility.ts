@@ -33,6 +33,21 @@ export function* composedElements(root: ParentNode): Generator<HTMLElement> {
   }
 }
 
+export const FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'area[href]',
+  'button:not([disabled])',
+  'input:not([disabled]):not([type="hidden"])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  'iframe',
+  'audio[controls]',
+  'video[controls]',
+  'summary',
+  '[contenteditable]',
+  '[tabindex]',
+].join(',');
+
 /** Elements whose content is never text the reader reads. */
 const NOT_TEXT = new Set(['script', 'style', 'template', 'noscript']);
 const SVG_NOT_TEXT = new Set([
@@ -82,7 +97,8 @@ function ensureHiddenDefaults(el: Element): void {
  */
 export function styleValue(
   el: Element,
-  name: 'display' | 'visibility' | 'content-visibility' | 'white-space',
+  name:
+    'display' | 'visibility' | 'content-visibility' | 'white-space' | 'opacity',
 ): string {
   ensureHiddenDefaults(el);
   return (
@@ -120,6 +136,28 @@ function isFirstSummary(el: Element, summaries?: DetailsSummaries): boolean {
   );
 }
 
+/** Opacity hides paint, independent of native keyboard focus. */
+export function isTransparent(el: Element): boolean {
+  const opacity = styleValue(el, 'opacity');
+  if (
+    !opacity ||
+    Number(opacity.replace(/%$/, '')) !== 0 ||
+    styleValue(el, 'display') === 'contents'
+  )
+    return false;
+  // Reader observations track the mounted passage during its built-in fade.
+  return !(
+    el.matches('.passage[data-transition]') &&
+    el
+      .getAnimations?.()
+      .some(
+        (animation) =>
+          'animationName' in animation &&
+          animation.animationName === 'passage-fade-in',
+      )
+  );
+}
+
 /**
  * Whether the element hides its whole subtree, including stylesheet rules.
  * This needs computed styles but no layout, so it also works headlessly.
@@ -137,6 +175,7 @@ export function isHidden(
       display === '') ||
     el.getAttribute('aria-hidden') === 'true' ||
     display === 'none' ||
+    isTransparent(el) ||
     NOT_TEXT.has(el.localName.toLowerCase()) ||
     (el.namespaceURI === 'http://www.w3.org/2000/svg' &&
       SVG_NOT_TEXT.has(el.localName.toLowerCase()) &&
@@ -245,7 +284,29 @@ export function isRendered(
   return !inClosedDetails(el, root, summaries);
 }
 
-/** Visibility shared by reader observations and native control handling. */
+// A control can be clipped by several nested typewriters. Keep its native
+// focus suppressed until each of them releases it.
+const typewriterInert = new WeakMap<Element, number>();
+
+export function holdTypewriterInert(
+  control: Element,
+): (() => void) | undefined {
+  const count = typewriterInert.get(control);
+  if (count === undefined && control.hasAttribute('inert')) return;
+  control.setAttribute('inert', '');
+  typewriterInert.set(control, (count ?? 0) + 1);
+  return () => {
+    const remaining = typewriterInert.get(control)! - 1;
+    if (remaining > 0) {
+      typewriterInert.set(control, remaining);
+    } else {
+      typewriterInert.delete(control);
+      control.removeAttribute('inert');
+    }
+  };
+}
+
+/** Whether an element can be seen by a reader or offered as an action. */
 export function isReaderVisible(
   el: Element,
   summaries: DetailsSummaries = new WeakMap(),
@@ -254,7 +315,11 @@ export function isReaderVisible(
   if (!el.isConnected || !isRendered(el, undefined, checkVisibility, summaries))
     return false;
   for (let at: Element | null = el; at; at = composedParent(at)) {
-    if (isHidden(at, false, summaries) || at.hasAttribute('inert'))
+    // Action visibility checks the typewriter's reveal separately.
+    if (
+      isHidden(at, false, summaries) ||
+      (at.hasAttribute('inert') && !typewriterInert.has(at))
+    )
       return false;
   }
   return true;

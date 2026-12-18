@@ -267,7 +267,7 @@ Set the default transition used for all passage navigations. Pass `null` to reve
 
 ### `Story.setNextTransition(config)`
 
-Set a one-shot transition for the next navigation only. Consumed automatically when any navigation occurs — even if passage tags override the visual result.
+Set a one-shot transition for the next navigation only. The navigation claims the override before its `afternavigate` handlers run, even if passage tags override the visual result. An override set in `afternavigate` applies to the following navigation.
 
 ```
 {do}
@@ -278,7 +278,7 @@ Set a one-shot transition for the next navigation only. Consumed automatically w
 
 ### `Story.save(slot?, custom?)`
 
-Perform a save. When `slot` is provided, saves to a named slot instead of the default autosave slot. Pass `custom` to attach metadata that can be retrieved later via `getSaveInfo()`.
+Perform a save. When `slot` is provided, saves to a named slot instead of the default autosave slot. Pass `custom` to attach metadata that can be retrieved later via `getSaveInfo()`. Metadata must contain JSON-compatible values so that it can round-trip through a save export. The save rejects before replacing the slot if its metadata cannot round-trip.
 
 ```javascript
 Story.save(); // default slot

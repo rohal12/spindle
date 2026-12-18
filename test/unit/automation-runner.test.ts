@@ -192,6 +192,29 @@ describe('automation runner', () => {
     expect(result.errors[0]!.message).toContain('Variable "health"');
   });
 
+  it('describes BigInts and cycles in failures and continues running steps', async () => {
+    const api = mockStoryAPI();
+    const cycle: { self?: unknown } = {};
+    cycle.self = cycle;
+    api.set('number', 42n);
+    api.set('cycle', cycle);
+
+    const result = await runAutomation(api, {
+      name: 'test',
+      steps: [
+        { assert: { variables: { number: 42, cycle: {} } } },
+        { set: { finished: true } },
+      ],
+    });
+
+    expect(result.stepsRun).toBe(2);
+    expect(result.errors.map(({ message }) => message)).toEqual([
+      'Variable "number": expected 42, got 42n',
+      'Variable "cycle": expected {}, got {"self":<ref 0>}',
+    ]);
+    expect(api.get('finished')).toBe(true);
+  });
+
   it('sets variables', async () => {
     const api = mockStoryAPI();
 

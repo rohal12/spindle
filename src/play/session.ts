@@ -11,6 +11,8 @@ import type { Op, Request, WorkerData, WorkerMessage } from './protocol';
 
 export interface PlaySessionOptions {
   html: string;
+  /** Base URL for relative head assets. Defaults to http://localhost/. */
+  documentUrl?: string;
   /** Explicitly allow story JavaScript to access host Node APIs. Default false. */
   trusted?: boolean;
   /** Per call. Default 10_000. */
@@ -101,6 +103,7 @@ export function openPlaySessionWith(
   const timeoutMessage = `spindle: play session timed out after ${stepTimeoutMs} ms (the story may be stuck in a loop)`;
   const workerData: WorkerData = {
     html: options.html,
+    documentUrl: options.documentUrl,
     headlessUrl: urls.headlessUrl.href,
     transcript: options.transcript ?? { limit: 10 },
     transitions: options.transitions ?? false,

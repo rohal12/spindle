@@ -786,7 +786,7 @@ export interface StoryAPI {
   restart(): void;
 
   /**
-   * Save the current state. Pass `slot` for a named save, `custom` for metadata.
+   * Save the current state. Pass `slot` for a named save, `custom` for JSON-compatible metadata.
    * Resolves once the save is persisted (after `aftersave` handlers ran and
    * `hasSave(slot)` is true); rejects if persisting fails, or if the state
    * holds a value a save cannot hold (a function, an instance of an

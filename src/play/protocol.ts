@@ -21,6 +21,7 @@ export type Reply =
 /** The worker's `workerData`. */
 export interface WorkerData {
   html: string;
+  documentUrl?: string;
   /** The URL (as a string) of the module that exports `bootStory`. */
   headlessUrl: string;
   transcript: TranscriptOptions;

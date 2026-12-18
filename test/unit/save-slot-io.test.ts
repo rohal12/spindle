@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { editStored, editStoredRaw } from '../support/encoded-payload';
 import { SAVE_FORMAT_VERSION } from '../../src/saves/format';
+import { IDBFactory } from 'fake-indexeddb';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { decodeSavePayload } from '../../src/saves/save-manager';
 import { useStoryStore, _resetRuntimePhase } from '../../src/store';
@@ -40,6 +41,7 @@ function makeStoryData(ifid: string): StoryData {
  * localStorage as well forces the memory backend.
  */
 const BACKENDS = [
+  { name: 'indexeddb', hide: [] as string[] },
   { name: 'localstorage', hide: [] as string[] },
   { name: 'memory', hide: ['localStorage'] },
 ] as const;
@@ -54,6 +56,8 @@ describe.each(BACKENDS)('Story.exportSave / importSave ($name)', (backend) => {
   }
 
   beforeEach(async () => {
+    if (backend.name === 'indexeddb')
+      vi.stubGlobal('indexedDB', new IDBFactory());
     for (const key of backend.hide) vi.stubGlobal(key, undefined);
     resetBackend();
     expect((await getBackend()).type).toBe(backend.name);
@@ -88,6 +92,41 @@ describe.each(BACKENDS)('Story.exportSave / importSave ($name)', (backend) => {
 
     // Plain JSON: survives a file round-trip unchanged
     expect(JSON.parse(JSON.stringify(data))).toEqual(data);
+  });
+
+  it.each([false, true])(
+    'preserves a working slot when a removed passage appears in imported history (current: %s)',
+    async (removedCurrent) => {
+      Story.goto('Room');
+      if (!removedCurrent) Story.goto('Start');
+      await Story.save('old');
+      const old = await Story.exportSave('old');
+
+      const revised = makeStoryData(ifid);
+      revised.passages.delete('Room');
+      revised.passagesById.delete(2);
+      useStoryStore.getState().init(revised);
+      await Story.save('working', { day: 3 });
+      const original = await Story.getSaveInfo('working');
+
+      await expect(Story.importSave(old, 'working')).rejects.toThrow(
+        /passage "Room"/,
+      );
+      expect(await Story.getSaveInfo('working')).toEqual(original);
+      await Story.load('working');
+      expect(Story.passage).toBe('Start');
+    },
+  );
+
+  it('rejects nonportable metadata before replacing a working save', async () => {
+    await Story.save('working', { day: 3 });
+    const original = await Story.getSaveInfo('working');
+    for (const value of [42n, new Map([['a', 1]]), new Set([2])]) {
+      await expect(Story.save('working', { value })).rejects.toThrow(
+        /JSON-compatible/,
+      );
+      expect(await Story.getSaveInfo('working')).toEqual(original);
+    }
   });
 
   it('exportSave resolves to null for an empty slot', async () => {
@@ -537,6 +576,8 @@ describe.each(BACKENDS)(
     }
 
     beforeEach(async () => {
+      if (backend.name === 'indexeddb')
+        vi.stubGlobal('indexedDB', new IDBFactory());
       for (const key of backend.hide) vi.stubGlobal(key, undefined);
       resetBackend();
       expect((await getBackend()).type).toBe(backend.name);

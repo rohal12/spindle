@@ -4,6 +4,7 @@
  * `dist/pkg/play-worker.js`.
  */
 import { parentPort, workerData } from 'node:worker_threads';
+import { readFile } from 'node:fs/promises';
 import type * as HappyDom from 'happy-dom';
 import type * as Headless from '../headless';
 import { errorMessage } from '../utils/error-message';
@@ -30,7 +31,25 @@ async function installDom(): Promise<void> {
     'happy-dom',
     'play sessions',
   );
-  const window = new Window({ url: 'http://localhost/' });
+  const window = new Window({
+    url: data.documentUrl ?? 'http://localhost/',
+    settings: {
+      fetch: {
+        // Happy DOM's native stylesheet loader uses its own fetch.
+        interceptor: {
+          async beforeAsyncRequest({ request, window }) {
+            const url = new URL(request.url);
+            if (url.protocol !== 'file:') return;
+            try {
+              return new window.Response(await readFile(url));
+            } catch {
+              return new window.Response(null, { status: 404 });
+            }
+          },
+        },
+      },
+    },
+  });
   installWindowEvents(window);
   const global = globalThis as Record<string, unknown>;
   const source = window as unknown as Record<string, unknown>;
