@@ -22,7 +22,11 @@ import {
 import { useStoryStore } from '../store';
 import { getRuntimeErrors } from '../runtime-errors';
 import { storyContextElement } from '../story-context-passage';
-import { innermostOpenDialog, openDialogPanels } from '../triggers';
+import {
+  innermostOpenDialog,
+  interfaceMounted,
+  openDialogPanels,
+} from '../triggers';
 import { checkObject, type Fail } from '../utils/field-checks';
 import {
   observableErrors,
@@ -166,9 +170,9 @@ function offeredActions(
 
 /** What the story shows and offers now. */
 export function observe(): Observation {
-  // Before the first passage is on screen there's nothing to observe, and a
-  // story that failed to boot must not mount StoryContext
-  if (getRenderedNavigationId() === null) {
+  // The first passage can emit passagerender before the interface commits.
+  // An interface without a passage display can still offer its own controls.
+  if (!interfaceMounted() && getRenderedNavigationId() === null) {
     throw new Error('spindle: Story.observe() needs a mounted story');
   }
   const indexes = observationIndexes();
@@ -176,9 +180,20 @@ export function observe(): Observation {
   const { currentPassage, navigationId, renderDeferred } =
     useStoryStore.getState();
   const contextEl = storyContextElement();
-  const passageEl = passageElements(
+  let passageEl: HTMLElement | undefined;
+  let text = '';
+  for (const element of passageElements(
     renderDeferred ? undefined : navigationId,
-  ).find((element) => isReaderVisible(element, summaries));
+  )) {
+    // A descendant can override inherited visibility. Check the text before
+    // skipping a display whose root has visibility:hidden.
+    if (!isReaderVisible(element, summaries, false)) continue;
+    text = observableText(element, DIALOG, undefined, indexes);
+    if (text || isReaderVisible(element, summaries)) {
+      passageEl = element;
+      break;
+    }
+  }
   // A dialog opened from a passage or another dialog renders inside it:
   // each one is read on its own, so the others leave it out. In opening
   // order, which the page's order needn't be
@@ -207,9 +222,7 @@ export function observe(): Observation {
   }
   return {
     passage: currentPassage,
-    text: passageEl
-      ? observableText(passageEl, DIALOG, undefined, indexes)
-      : '',
+    text,
     context: contextEl
       ? observableText(contextEl, undefined, contextEl, indexes)
       : null,

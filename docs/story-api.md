@@ -901,7 +901,7 @@ Local SVG `<use>` references contribute text at each instance position, with vis
 
 Action `value` fields are detached snapshots: JSON trees keep their strings, numbers, booleans, nulls, arrays and objects. Other values use Spindle's stable text description: for example, `1n` becomes `"1n"`, `Symbol('key')` becomes `'Symbol("key")'`, and a cyclic object can become `'{"self":<ref 0>}'`. Unreadable values become `"<unkeyable>"`. These descriptions are for inspection; pass a new input value to `step()` to edit a control. `getActions()` continues to expose the original values.
 
-Before the first passage is on screen, `observe()` throws `spindle: Story.observe() needs a mounted story`.
+Before the story interface or its first passage mounts, `observe()` throws `spindle: Story.observe() needs a mounted story`. If the mounted interface has no passage display, `text` is empty and `actions` can still include interface controls.
 
 ### `Story.step(id, value?)`
 

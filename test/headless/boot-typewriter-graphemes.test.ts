@@ -8,12 +8,20 @@ it('reveals one complete grapheme per tick (#893)', async () => {
   try {
     const Story = await bootStory({
       html: storyHtml({
-        StoryVariables: '',
-        Start: '{type 100ms}A😊<span>e</span>\u0301👩‍👩‍👧‍👦!{/type}',
+        StoryVariables: '$first = "A"',
+        Start: '{type 100ms}{$first}😊<span>e</span>\u0301👩‍👩‍👧‍👦!{/type}',
       }),
     });
     expect(Story.observe().text).toBe('');
-    for (const prefix of ['A', 'A😊', 'A😊é', 'A😊é👩‍👩‍👧‍👦', 'A😊é👩‍👩‍👧‍👦!']) {
+    await vi.advanceTimersByTimeAsync(100);
+    await Story.waitForActions();
+    expect(Story.observe().text).toBe('A');
+
+    Story.set('first', '🙃');
+    await Story.waitForActions();
+    expect(Story.observe().text).toBe('🙃');
+
+    for (const prefix of ['🙃😊', '🙃😊é', '🙃😊é👩‍👩‍👧‍👦', '🙃😊é👩‍👩‍👧‍👦!']) {
       await vi.advanceTimersByTimeAsync(100);
       await Story.waitForActions();
       expect(Story.observe().text).toBe(prefix);

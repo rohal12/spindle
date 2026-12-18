@@ -249,8 +249,9 @@ export function isRendered(
 export function isReaderVisible(
   el: Element,
   summaries: DetailsSummaries = new WeakMap(),
+  checkVisibility = true,
 ): boolean {
-  if (!el.isConnected || !isRendered(el, undefined, true, summaries))
+  if (!el.isConnected || !isRendered(el, undefined, checkVisibility, summaries))
     return false;
   for (let at: Element | null = el; at; at = composedParent(at)) {
     if (isHidden(at, false, summaries) || at.hasAttribute('inert'))

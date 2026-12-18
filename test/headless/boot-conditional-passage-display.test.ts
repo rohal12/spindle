@@ -8,14 +8,15 @@ it('observes the mounted passage and can step into an interface-only destination
     html: storyHtml({
       StoryVariables: '',
       StoryInterface:
-        '<aside class="passage">Sidebar notes</aside>{if Story.passage !== "Next"}{passage}{else}[[Finish]]{/if}',
-      Start: 'Actual passage [[Next]]',
+        '<aside class="passage">Sidebar notes</aside>{if Story.passage !== "Next"}<div style="display:none">{passage}</div><div style="visibility:hidden">{passage}</div>{else}[[Finish]]{/if}',
+      Start:
+        'Invisible <span style="visibility:visible">Actual passage [[Next]]</span>',
       Next: 'Hidden text',
-      Finish: 'The final passage',
+      Finish: '<span style="visibility:visible">The final passage</span>',
     }),
   });
   expect(Story.observe().text).toBe('Actual passage Next');
-  const next = await Story.step('link:Next');
+  const next = await Story.step(Story.observe().actions[0]!.id);
   expect(next.passage).toBe('Next');
   expect(next.text).toBe('');
   expect(next.actions.map(({ id }) => id)).toContain('link:Finish');

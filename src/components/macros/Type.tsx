@@ -59,20 +59,34 @@ defineMacro({
     const visibleOffset = boundaries?.[visibleChars - 1] ?? 0;
     const visibleCharsRef = useRef(0);
     visibleCharsRef.current = visibleChars;
-    const measuredText = useRef<string | undefined>(undefined);
-
-    useEffect(() => {
-      const text = containerRef.current?.textContent ?? '';
-      if (text === measuredText.current) return;
-      measuredText.current = text;
-      segmenter ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' });
-      setBoundaries(
-        Array.from(
-          segmenter.segment(text),
-          ({ index, segment }) => index + segment.length,
-        ),
-      );
-    });
+    useLayoutEffect(() => {
+      const inner = innerRef.current;
+      if (!inner) return;
+      const graphemes = (segmenter ??= new Intl.Segmenter(undefined, {
+        granularity: 'grapheme',
+      }));
+      let measuredText: string | undefined;
+      const measure = () => {
+        const text = inner.textContent ?? '';
+        if (text === measuredText) return;
+        measuredText = text;
+        setBoundaries(
+          Array.from(
+            graphemes.segment(text),
+            ({ index, segment }) => index + segment.length,
+          ),
+        );
+      };
+      // Nested macros can update their text independently of the typewriter.
+      const observer = new MutationObserver(measure);
+      observer.observe(inner, {
+        childList: true,
+        characterData: true,
+        subtree: true,
+      });
+      measure();
+      return () => observer.disconnect();
+    }, []);
 
     // Typewriter interval
     useEffect(() => {
