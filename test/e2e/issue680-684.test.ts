@@ -27,7 +27,11 @@ afterAll(async () => {
   await browser?.close();
 });
 
-async function boot(passages: Record<string, string>, script = '') {
+async function boot(
+  passages: Record<string, string>,
+  script = '',
+  timeout?: number,
+) {
   const html = storyHtml(passages);
   const data = html
     .slice(html.indexOf('<tw-storydata'), html.indexOf('</tw-storydata>') + 15)
@@ -42,15 +46,16 @@ async function boot(passages: Record<string, string>, script = '') {
   await page.route(url, (route) =>
     route.fulfill({ contentType: 'text/html', body: document }),
   );
-  await page.goto(url);
+  await page.goto(url, { timeout });
 }
 
 // These fixtures verify conversion of huge child lists, without spending
 // time laying out tens of thousands of offscreen lines.
 const skipLayout = `document.head.appendChild(Object.assign(document.createElement('style'), {textContent: '.passage { display: none; }'}));`;
 
-// Each of these takes 13-18 s alone, so the 30 s default fails them when the
-// runner is busy (#848's CI, a local full e2e run).
+// Each of these takes 13-18 s alone, so the 30 s defaults fail them when the
+// runner is busy (#848's CI, a local full e2e run). Nearly all of that time
+// is the page load, which has its own 30 s default in Playwright.
 const WIDE_TIMEOUT = 90_000;
 
 it.each([false, true])(
@@ -63,6 +68,7 @@ it.each([false, true])(
         Start: nobr ? `{nobr}${text}{/nobr}` : text,
       },
       skipLayout,
+      WIDE_TIMEOUT,
     );
     await page.waitForSelector('.passage em', { state: 'attached' });
     expect(await page.locator('.passage em').count()).toBe(70_000);
@@ -81,6 +87,7 @@ it.each([false, true])(
         Start: nobr ? `{nobr}${text}{/nobr}` : text,
       },
       skipLayout,
+      WIDE_TIMEOUT,
     );
     await page.waitForSelector('.passage br', { state: 'attached' });
     expect(await page.locator('.passage br').count()).toBe(150_000);
