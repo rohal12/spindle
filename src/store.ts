@@ -543,6 +543,7 @@ function moveInHistory(get: StoreGet, set: StoreSet, step: -1 | 1): void {
     state.historyIndex = target;
     state.currentPassage = state.history[state.historyIndex]!.passage;
     state.navigationId++;
+    captureNextTransition(state);
     state.variables = restoredVars;
     state.temporary = createNamespace();
   });
@@ -1135,6 +1136,8 @@ export interface StoryState {
   loadError: string | null;
   transitionConfig: TransitionConfig | null;
   nextTransition: TransitionConfig | null;
+  /** The one-shot override already claimed by the current navigation. */
+  navigationTransition: TransitionConfig | null;
   nobr: boolean;
   renderDeferred: boolean;
 
@@ -1170,7 +1173,7 @@ export interface StoryState {
    */
   updateVariables: (recipe: (draft: VariableNamespaces) => void) => void;
   trackRender: (passageName: string) => void;
-  restart: () => void;
+  restart: (beforeReplacing?: () => void) => void;
   save: (slot?: string, custom?: Record<string, unknown>) => Promise<void>;
   /**
    * Load the save in a slot and move the game to its playthrough. The switch
@@ -1221,7 +1224,6 @@ export interface StoryState {
   getHistoryVariables: (index: number) => Record<string, unknown>;
   setTransition: (config: TransitionConfig | null) => void;
   setNextTransition: (config: TransitionConfig | null) => void;
-  consumeNextTransition: (navigationId?: number) => TransitionConfig | null;
   deferRender: () => void;
   clearDeferredRender: () => void;
 }
@@ -1404,29 +1406,34 @@ function refreshKnownSaves(set: StoreSet, ifid: string): Promise<void> {
 let stopWatchingSlots: (() => void) | undefined;
 
 /**
- * Queue the clearing of saved data, then restart now: the new playthrough
- * is stored after it, and operations issued from here on belong to the new
- * game. The slot cache empties once the clearing is done, after operations
- * issued before it have updated it.
+ * Restart synchronously. Queue the clear between outgoing restart hooks
+ * and creation of the new playthrough, so each game's saves stay on its
+ * side of the clear.
  */
 function clearAndRestart(
   get: StoreGet,
   set: StoreSet,
-  clearing: Promise<void>,
+  clear: () => Promise<void>,
   message: string,
 ): Promise<void> {
-  const cleared = clearing.then(() => {
-    set((state) => {
-      state.knownSaves = {};
+  const queueClear = () =>
+    clear().then(() => {
+      set((state) => {
+        state.knownSaves = {};
+      });
     });
+  let cleared: Promise<void> | undefined;
+  get().restart(() => {
+    cleared = queueClear();
   });
-  get().restart();
-  return reported(cleared, message);
+  return reported(cleared ?? queueClear(), message);
 }
 
-// All mounted passage displays share the override consumed for a navigation.
-let consumedTransition:
-  { navigationId: number; config: TransitionConfig | null } | undefined;
+/** Claim the override in the navigation update, before callbacks run. */
+function captureNextTransition(state: StoryState): void {
+  state.navigationTransition = state.nextTransition;
+  state.nextTransition = null;
+}
 
 export const useStoryStore = create<StoryState>()(
   storyStore((set, get) => ({
@@ -1452,6 +1459,7 @@ export const useStoryStore = create<StoryState>()(
     loadError: null,
     transitionConfig: null,
     nextTransition: null,
+    navigationTransition: null,
     nobr: false,
     renderDeferred: false,
 
@@ -1486,7 +1494,6 @@ export const useStoryStore = create<StoryState>()(
       variableDefaults: Record<string, unknown> = {},
       transientDefaults: Record<string, unknown> = {},
     ) => {
-      consumedTransition = undefined;
       const startPassage = storyData.passagesById.get(storyData.startNode);
       if (!startPassage) {
         throw new Error(
@@ -1586,6 +1593,7 @@ export const useStoryStore = create<StoryState>()(
         state.temporary = createNamespace();
         state.currentPassage = passageName;
         state.navigationId++;
+        captureNextTransition(state);
 
         // Truncate forward history if we navigated back then chose a new path
         state.history = state.history.slice(0, state.historyIndex + 1);
@@ -1699,7 +1707,7 @@ export const useStoryStore = create<StoryState>()(
       });
     },
 
-    restart: () => {
+    restart: (beforeReplacing) => {
       const { storyData, variableDefaults, transientDefaults } = get();
       if (!storyData) return;
 
@@ -1713,6 +1721,7 @@ export const useStoryStore = create<StoryState>()(
       });
 
       emit('beforerestart');
+      beforeReplacing?.();
 
       // Switch to the new playthrough now, after beforerestart (whose saves
       // belong to the game being left) and before StoryInit, so every save
@@ -1720,8 +1729,6 @@ export const useStoryStore = create<StoryState>()(
       switchToNewPlaythrough(storyData.ifid);
       // A load from a slot issued before the restart must not apply
       replaceStateNow();
-
-      const keepDeferred = get().renderDeferred;
 
       // Clean up all runtime-phase handlers (after beforerestart has fired)
       cleanupRuntimeHandlers();
@@ -1734,9 +1741,7 @@ export const useStoryStore = create<StoryState>()(
         enterStart(state, startPassage.name, initialVars, transientDefaults);
         state.visitCounts = createCounts(null, startPassage.name);
         state.renderCounts = createCounts(null, startPassage.name);
-        if (!keepDeferred) {
-          state.renderDeferred = false;
-        }
+        captureNextTransition(state);
       });
 
       lastNavigationVars = get().variables;
@@ -1868,7 +1873,9 @@ export const useStoryStore = create<StoryState>()(
       if (!storyData) throw new Error('spindle: Story is not initialized.');
 
       // Checked in full (format version, structure) before it is stored
-      const info = await importSlotSave(data, storyData.ifid, slot);
+      const info = await importSlotSave(data, storyData.ifid, slot, (payload) =>
+        assertPassagesExist(storyData, payload),
+      );
       recordKnownSave(set, slot, true);
       return info;
     },
@@ -1880,7 +1887,7 @@ export const useStoryStore = create<StoryState>()(
       return clearAndRestart(
         get,
         set,
-        smClearGameData(storyData.ifid),
+        () => smClearGameData(storyData.ifid),
         'spindle: failed to clear game data',
       );
     },
@@ -1889,7 +1896,7 @@ export const useStoryStore = create<StoryState>()(
       clearAndRestart(
         get,
         set,
-        smClearAllData(),
+        smClearAllData,
         'spindle: failed to clear all data',
       ),
 
@@ -2078,6 +2085,7 @@ export const useStoryStore = create<StoryState>()(
         state.currentPassage = payload.passage;
         state.navigationId++;
         state.replacementNavigationId = state.navigationId;
+        if (prepared || playthroughId) captureNextTransition(state);
         state.variables = createNamespace(
           deepClone(entry?.variables ?? payload.variables),
         );
@@ -2134,25 +2142,6 @@ export const useStoryStore = create<StoryState>()(
       set((state) => {
         state.nextTransition = config as TransitionConfig | null;
       });
-    },
-
-    consumeNextTransition: (navigationId): TransitionConfig | null => {
-      if (
-        navigationId !== undefined &&
-        consumedTransition?.navigationId === navigationId
-      ) {
-        return consumedTransition.config;
-      }
-      const current = get().nextTransition;
-      if (navigationId !== undefined) {
-        consumedTransition = { navigationId, config: current };
-      }
-      if (current !== null) {
-        set((state) => {
-          state.nextTransition = null;
-        });
-      }
-      return current;
     },
 
     deferRender: () => {

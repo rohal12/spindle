@@ -11,6 +11,8 @@ export type StoryInput = { html: string } | { path: string };
 /** The result of {@link resolveStoryHtml}. */
 export interface ResolvedStory {
   html: string;
+  /** The file URL of compiled HTML read from disk. */
+  documentUrl?: string;
   /** Things worth telling the caller; never errors. */
   notes: string[];
 }
@@ -26,6 +28,8 @@ export function resolveStoryHtml(input: StoryInput): Promise<ResolvedStory>;
 /** Options for {@link openPlaySession}. */
 export interface PlaySessionOptions {
   html: string;
+  /** Base URL for relative head assets. Defaults to http://localhost/. */
+  documentUrl?: string;
   /** Explicitly allow story JavaScript to access host Node APIs. Default false. */
   trusted?: boolean;
   /** Per call. Default 10_000. */

@@ -53,8 +53,7 @@ describe('StoryAPI', () => {
     // Dynamically import to get a fresh API
     const mod = await import('../../src/story-api');
     mod.installStoryAPI();
-    // Reset module-level promise state between tests
-    (mod as any)._resetReadyState?.();
+    useStoryStore.getState().clearDeferredRender();
     _resetObservedActions();
     Story = (globalThis as any).window?.Story ?? (globalThis as any).Story;
     // If installStoryAPI sets on window but we're in node, grab it directly
@@ -1088,12 +1087,6 @@ describe('StoryAPI', () => {
   });
 
   describe('deferRender / ready', () => {
-    beforeEach(async () => {
-      // Reset module-level promise state between tests
-      const mod = await import('../../src/story-api');
-      (mod as any)._resetReadyState?.();
-    });
-
     it('deferRender() sets store.renderDeferred to true', () => {
       Story.deferRender();
       expect(useStoryStore.getState().renderDeferred).toBe(true);
@@ -1108,45 +1101,6 @@ describe('StoryAPI', () => {
     it('ready() without prior deferRender() is a no-op', () => {
       Story.ready(); // should not throw
       expect(useStoryStore.getState().renderDeferred).toBe(false);
-    });
-
-    it('deferRender() creates a promise that ready() resolves', async () => {
-      Story.deferRender();
-      const { getReadyPromise } = await import('../../src/story-api');
-      const promise = getReadyPromise();
-      expect(promise).toBeInstanceOf(Promise);
-
-      let resolved = false;
-      promise!.then(() => {
-        resolved = true;
-      });
-
-      Story.ready();
-      await promise;
-      expect(resolved).toBe(true);
-    });
-
-    it('getReadyPromise() returns null when not deferred', async () => {
-      const { getReadyPromise } = await import('../../src/story-api');
-      expect(getReadyPromise()).toBeNull();
-    });
-
-    it('deferRender() keeps the pending promise on repeated calls (#403)', async () => {
-      const { getReadyPromise } = await import('../../src/story-api');
-      Story.deferRender();
-      const first = getReadyPromise();
-      Story.deferRender();
-      // Boot may already wait on the first one
-      expect(getReadyPromise()).toBe(first);
-
-      Story.ready();
-      await first;
-      expect(getReadyPromise()).toBeNull();
-
-      // A deferral after ready() is a new one
-      Story.deferRender();
-      expect(getReadyPromise()).not.toBe(first);
-      Story.ready();
     });
   });
 

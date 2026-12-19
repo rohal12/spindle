@@ -55,7 +55,7 @@ defineMacro({
       authorId: ctx.id,
       label: display,
       target: passage ?? undefined,
-      disabled: failure ? true : undefined,
+      omit: failure !== undefined,
       perform,
     });
 

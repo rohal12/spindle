@@ -1,6 +1,8 @@
 import type { PRNGSnapshot } from '../prng';
 import type { SavedWatcher } from '../triggers';
 import { hasOwn } from '../utils/namespace';
+import { isRecord } from '../utils/field-checks';
+import { deepEqual } from '../structural';
 import {
   checkFormatVersion,
   decodePayload,
@@ -85,8 +87,15 @@ export interface SaveExport {
 
 const INVALID_FILE = 'Invalid save file format';
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+/** Snapshot metadata in the same form on disk and in JSON backups. */
+export function portableCustom(custom: unknown): Record<string, unknown> {
+  try {
+    const json: unknown = JSON.parse(JSON.stringify(custom));
+    if (isRecord(json) && deepEqual(custom, json)) return json;
+  } catch {
+    // Thrown serialization errors and lossy JSON conversions use one message.
+  }
+  throw new Error('Save metadata must contain only JSON-compatible values');
 }
 
 const META_STRINGS = [
@@ -100,11 +109,11 @@ const META_STRINGS = [
 ] as const;
 
 /** decodePayload(), without the warnings for unregistered classes. */
-function decodeQuietly(encoded: unknown): void {
+function decodeQuietly(encoded: unknown): SavePayload {
   const warn = console.warn;
   console.warn = () => {};
   try {
-    decodePayload(encoded);
+    return decodePayload(encoded);
   } finally {
     console.warn = warn;
   }
@@ -114,11 +123,15 @@ function decodeQuietly(encoded: unknown): void {
  * Check data from outside the running story (an imported save) in full:
  * the export's and the payload's format versions, the record's metadata,
  * and that the payload decodes (see decodePayload). Throws an
- * IncompatibleSaveError for a missing or unknown format version, and an
- * "Invalid save file format" error for anything else that is wrong.
- * Anything that passes can be stored and later loaded.
+ * IncompatibleSaveError for a missing or unknown format version, and a
+ * validation error for invalid fields. Return the decoded payload and the
+ * portable metadata alongside the file so import can reuse those checks.
  */
-export function checkSaveExport(value: unknown): asserts value is SaveExport {
+export function readSaveExport(value: unknown): {
+  file: SaveExport;
+  payload: SavePayload;
+  custom: Record<string, unknown>;
+} {
   if (!isRecord(value)) throw new Error(INVALID_FILE);
   // An export from before format versions has `version: 1`: incompatible.
   // Data that is no export at all is invalid.
@@ -135,12 +148,22 @@ export function checkSaveExport(value: unknown): asserts value is SaveExport {
   if (META_STRINGS.some((key) => typeof meta[key] !== 'string')) {
     throw new Error(INVALID_FILE);
   }
+  let payload: SavePayload;
   try {
-    decodeQuietly(save.payload);
+    payload = decodeQuietly(save.payload);
   } catch (err) {
     if (err instanceof IncompatibleSaveError) throw err;
     throw new Error(INVALID_FILE);
   }
+  return {
+    file: value as unknown as SaveExport,
+    payload,
+    custom: portableCustom(meta.custom ?? {}),
+  };
+}
+
+export function checkSaveExport(value: unknown): asserts value is SaveExport {
+  readSaveExport(value);
 }
 
 /** Whether checkSaveExport() accepts `value`. */

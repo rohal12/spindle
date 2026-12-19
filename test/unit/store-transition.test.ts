@@ -98,29 +98,22 @@ describe('useStoryStore — transition state', () => {
     });
   });
 
-  describe('consumeNextTransition()', () => {
-    it('returns the one-shot value and clears it', () => {
-      const config: TransitionConfig = { type: 'fade', duration: 300 };
-      useStoryStore.getState().setNextTransition(config);
-
-      const consumed = useStoryStore.getState().consumeNextTransition();
-      expect(consumed).toEqual(config);
-      expect(useStoryStore.getState().nextTransition).toBeNull();
-    });
-
-    it('returns null when nextTransition is already null', () => {
-      const result = useStoryStore.getState().consumeNextTransition();
-      expect(result).toBeNull();
-      expect(useStoryStore.getState().nextTransition).toBeNull();
-    });
-
-    it('does not affect transitionConfig', () => {
-      const cfg: TransitionConfig = { type: 'fade-through' };
-      useStoryStore.getState().setTransition(cfg);
-      useStoryStore.getState().setNextTransition({ type: 'none' });
-      useStoryStore.getState().consumeNextTransition();
-      expect(useStoryStore.getState().transitionConfig).toEqual(cfg);
-    });
+  it('claims an override on a successful history traversal', () => {
+    const store = () => useStoryStore.getState();
+    store().init(
+      makeStoryData([makePassage(1, 'Start'), makePassage(2, 'Room')]),
+    );
+    const config: TransitionConfig = { type: 'none' };
+    store().setNextTransition(config);
+    store().goBack();
+    expect(store().nextTransition).toEqual(config);
+    store().navigate('Room');
+    expect(store().navigationTransition).toEqual(config);
+    expect(store().nextTransition).toBeNull();
+    store().setNextTransition({ type: 'fade' });
+    store().goBack();
+    expect(store().navigationTransition).toEqual({ type: 'fade' });
+    expect(store().nextTransition).toBeNull();
   });
 
   describe('getSavePayload()', () => {

@@ -1,6 +1,6 @@
 import { glob, readFile, stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import type * as TweeTs from '@rohal12/twee-ts';
 import { errorMessage } from '../utils/error-message';
 import { loadOptional, type Importer } from './optional';
@@ -10,6 +10,8 @@ export type StoryInput = { html: string } | { path: string };
 
 export interface ResolvedStory {
   html: string;
+  /** The file URL of compiled HTML read from disk. */
+  documentUrl?: string;
   /** Things worth telling the caller; never errors. */
   notes: string[];
 }
@@ -159,11 +161,13 @@ export async function resolveStoryHtmlWith(
   env: ResolveEnv,
 ): Promise<ResolvedStory> {
   let html: string;
+  let documentUrl: string | undefined;
   if ('html' in input) {
     html = input.html;
   } else if (HTML_PATH.test(input.path)) {
     try {
       html = await readFile(input.path, 'utf8');
+      documentUrl = pathToFileURL(input.path).href;
     } catch (err) {
       throw new Error(
         `spindle: cannot read story ${input.path}: ${errorMessage(err)}`,
@@ -179,7 +183,7 @@ export async function resolveStoryHtmlWith(
       `The story was compiled with Spindle ${compiledWith}; it runs on the installed Spindle ${env.version}.`,
     );
   }
-  return { html, notes };
+  return { html, notes, ...(documentUrl ? { documentUrl } : {}) };
 }
 
 /**

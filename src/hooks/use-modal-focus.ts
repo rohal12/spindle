@@ -1,4 +1,5 @@
 import {
+  FOCUSABLE_SELECTOR,
   composedChildren,
   composedElements,
   composedParent,
@@ -8,21 +9,6 @@ import {
 } from '../utils/element-visibility';
 import { useLayoutEffect } from 'preact/hooks';
 import type { RefObject } from 'preact';
-
-const FOCUSABLE = [
-  'a[href]',
-  'area[href]',
-  'button:not([disabled])',
-  'input:not([disabled]):not([type="hidden"])',
-  'select:not([disabled])',
-  'textarea:not([disabled])',
-  'iframe',
-  'audio[controls]',
-  'video[controls]',
-  'summary',
-  '[contenteditable]',
-  '[tabindex]',
-].join(',');
 
 /** Only the first summary child of a details element is its native toggle. */
 function isDetailsToggle(
@@ -163,7 +149,7 @@ function focusables(
       const el = element as HTMLElement;
       const nested = el.shadowRoot ?? (el.localName === 'slot' ? el : null);
       const stop =
-        el.matches(FOCUSABLE) &&
+        el.matches(FOCUSABLE_SELECTOR) &&
         isAvailable(el, summaries) &&
         isTabStop(el, radioStops, summaries);
       if (nested) {

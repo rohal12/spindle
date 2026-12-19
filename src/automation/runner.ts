@@ -10,6 +10,7 @@ import type { StoryAction } from '../action-registry';
 import { actionMatches } from '../action-matcher';
 import { errorMessage } from '../utils/error-message';
 import { deepEqual } from '../structural';
+import { stableKey } from '../utils/stable-key';
 
 export interface RunOptions {
   onStep?: (stepIndex: number, step: AutomationStep) => void;
@@ -119,7 +120,7 @@ async function executeStep(
         if (!deepEqual(actual, expected)) {
           errors.push({
             step: index,
-            message: `Variable "${key}": expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`,
+            message: `Variable "${key}": expected ${stableKey(expected)}, got ${stableKey(actual)}`,
           });
         }
       }
@@ -141,7 +142,7 @@ async function executeStep(
         if (!findMatchingAction(actions, matcher)) {
           errors.push({
             step: index,
-            message: `No action matching ${JSON.stringify(matcher)}`,
+            message: `No action matching ${stableKey(matcher)}`,
           });
         }
       }

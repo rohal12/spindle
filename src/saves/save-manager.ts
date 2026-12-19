@@ -8,7 +8,7 @@ import type {
   StorageInfo,
 } from './types';
 import { randomUUID } from '../utils/uuid';
-import { checkSaveExport, estimatePayloadBytes } from './types';
+import { estimatePayloadBytes, portableCustom, readSaveExport } from './types';
 import {
   decodePayload,
   encodePayload,
@@ -372,7 +372,11 @@ export function saveWithHooks<T>(
 function storedRecord(meta: SaveMeta, payload: SavePayload): SaveRecord {
   const encoded = encodePayload(payload);
   return {
-    meta: { ...meta, estimatedBytes: estimatePayloadBytes(encoded) },
+    meta: {
+      ...meta,
+      custom: portableCustom(meta.custom),
+      estimatedBytes: estimatePayloadBytes(encoded),
+    },
     payload: encoded,
   };
 }
@@ -1086,7 +1090,13 @@ function toExport(record: SaveRecord | undefined): SaveExport | undefined {
     formatVersion: SAVE_FORMAT_VERSION,
     ifid: record.meta.ifid,
     exportedAt: new Date().toISOString(),
-    save: record,
+    save: {
+      ...record,
+      meta: {
+        ...record.meta,
+        custom: portableCustom(record.meta.custom ?? {}),
+      },
+    },
   };
 }
 
@@ -1097,18 +1107,24 @@ export const exportSave = readingSave(toExport);
  * a fresh save ID, and the playthrough record created if it doesn't exist yet.
  * The returned record is not stored yet.
  */
-async function prepareImport(data: unknown, ifid: string): Promise<SaveRecord> {
+async function prepareImport(
+  data: unknown,
+  ifid: string,
+  check?: (payload: SavePayload) => void,
+): Promise<SaveRecord> {
   // Callers may pass parsed JSON; check the format version and the full
   // structure before anything is stored or replaced
-  checkSaveExport(data);
-  if (data.ifid !== ifid) {
+  const { file, payload, custom } = readSaveExport(data);
+  if (file.ifid !== ifid) {
     throw new Error(
-      `Save is from a different story (expected IFID ${ifid}, got ${data.ifid})`,
+      `Save is from a different story (expected IFID ${ifid}, got ${file.ifid})`,
     );
   }
+  check?.(payload);
 
   // Re-assign a new ID to avoid collisions
-  const record = deepClone(data.save);
+  const record = deepClone(file.save);
+  record.meta.custom = custom;
   record.meta.id = randomUUID();
   record.meta.updatedAt = new Date().toISOString();
   // The save now belongs to this story: it is listed, loaded and cleared
@@ -1153,9 +1169,10 @@ export function importSlotSave(
   data: unknown,
   ifid: string,
   slot?: string,
+  check?: (payload: SavePayload) => void,
 ): Promise<SaveInfo> {
   return inOrder(async () => {
-    const record = await prepareImport(data, ifid);
+    const record = await prepareImport(data, ifid, check);
 
     // The slot keys in `custom` describe where the save lives, so they follow
     // the target slot rather than the slot the save was exported from.

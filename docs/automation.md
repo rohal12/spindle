@@ -217,7 +217,7 @@ The optional compiler integration uses twee-ts 2.x. `happy-dom` provides the DOM
 
 #### Getting the story's HTML
 
-`resolveStoryHtml(input)` resolves with `{ html, notes }`:
+`resolveStoryHtml(input)` resolves with `html` and `notes`. When reading compiled HTML from a file, it also returns the file URL as `documentUrl`. Pass that URL to `openPlaySession()` so relative head scripts and stylesheets resolve from the story file.
 
 | Input                       | What happens                                                                                                             |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
@@ -303,12 +303,13 @@ A session you forget to close does not keep Node running: the worker does not ho
 ```typescript
 import { openPlaySession, resolveStoryHtml } from '@rohal12/spindle/play';
 
-const { html, notes } = await resolveStoryHtml({ path: 'story/' });
+const { html, notes, documentUrl } = await resolveStoryHtml({ path: 'story/' });
 for (const note of notes) console.warn(note);
 
 // Only opt in after establishing that the story code is trusted.
 const session = await openPlaySession({
   html,
+  documentUrl,
   trusted: true,
   stepTimeoutMs: 5_000,
 });

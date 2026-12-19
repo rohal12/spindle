@@ -23,6 +23,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Imports that refer to removed passages reject before replacing a working save slot (#897). Save metadata must round-trip through JSON across storage backends (#905).
+- Controls inside a typewriter enter keyboard navigation once revealed (#898). Reader observations omit fully transparent authored text and controls (#907).
+- One-shot transitions set in `afternavigate` apply to the following navigation (#899). Clearing storage removes outgoing restart-hook saves, and restarting during deferred startup releases readiness when the new passage renders (#900, #902).
+- Play sessions can resolve relative head assets from a compiled story HTML file (#901).
+- Failed dynamic links stay out of the action registry until their targets resolve, and a mounted control's action ID follows its authored selector (#903, #906).
+- Failed automation assertions describe BigInts and cyclic values and let later steps run (#904).
+
 - Observations read the mounted passage, and action waits finish when navigation removes the passage display (#885, #886).
 - Failed slot writes restore the previous slot and remove the incomplete save (#887). The Saves dialog reports incompatible backup versions (#891).
 - Invalid history limits leave the current history intact (#888).

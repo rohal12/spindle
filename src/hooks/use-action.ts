@@ -17,6 +17,8 @@ import {
 export interface UseActionOptions extends Omit<StoryAction, 'id'> {
   key: string;
   authorId?: string;
+  /** Skip registration while this component has no rendered control. */
+  omit?: boolean;
   /** The exact DOM control, including when authored action IDs collide. */
   element?: { readonly current: Element | null };
 }
@@ -75,7 +77,8 @@ export function renderActionButton(
 export const ActionsDisabledContext = createContext(false);
 
 export function useAction(opts: UseActionOptions): string {
-  const disabled = useContext(ActionsDisabledContext);
+  const contextDisabled = useContext(ActionsDisabledContext);
+  const disabled = contextDisabled || opts.omit === true;
   // The dialog the control renders in, for observe() to scope by
   const dialog = useContext(DialogCloseContext);
   const panel = useContext(DialogPanelContext);
@@ -83,9 +86,11 @@ export function useAction(opts: UseActionOptions): string {
   const performRef = useRef(opts.perform);
   performRef.current = opts.perform;
 
-  // Generate ID only once on first call
-  if (!disabled && !idRef.current) {
-    idRef.current = generateActionId(opts.type, opts.key, opts.authorId);
+  const authorId = opts.authorId || undefined;
+  const lastAuthorId = useRef<string | undefined>(undefined);
+  if (!disabled && (!idRef.current || lastAuthorId.current !== authorId)) {
+    idRef.current = generateActionId(opts.type, opts.key, authorId);
+    lastAuthorId.current = authorId;
   }
 
   const id = idRef.current;

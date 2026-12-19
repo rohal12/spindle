@@ -1,12 +1,20 @@
 // @vitest-environment happy-dom
 import { afterAll, beforeAll, beforeEach, describe, expect, vi } from 'vitest';
 import { test, fc } from '@fast-check/vitest';
-import { useStoryStore, _resetRuntimePhase } from '../../src/store';
+import {
+  useStoryStore,
+  _resetRuntimePhase,
+  missingPassage,
+} from '../../src/store';
 import { installStoryAPI, type StoryAPI } from '../../src/story-api';
 import { resetEmitter } from '../../src/event-emitter';
 import { getBackend, resetBackend } from '../../src/saves/storage';
 import { clearRegistry } from '../../src/class-registry';
-import { encodePayload, SAVE_FORMAT_VERSION } from '../../src/saves/format';
+import {
+  decodePayload,
+  encodePayload,
+  SAVE_FORMAT_VERSION,
+} from '../../src/saves/format';
 import { isSaveExport } from '../../src/saves/types';
 import type { StoryData, Passage } from '../../src/parser';
 import { fcOptions } from './config';
@@ -192,12 +200,22 @@ describe('save export', () => {
   test.prop([corrupted], {
     ...fcOptions,
     numRuns: Math.ceil(fcOptions.numRuns / 3),
-  })('loads whenever the validator accepts it', async (exported) => {
+  })('loads accepted exports whose passages still exist', async (exported) => {
     if (!isSaveExport(exported)) return;
     if (exported.ifid !== IFID) {
       // An export of another story (the validator does not know ours)
       await expect(Story.importSave(exported, 'p')).rejects.toThrow(
         /different story/,
+      );
+      return;
+    }
+    const missing = missingPassage(
+      makeStoryData(),
+      decodePayload(exported.save.payload),
+    );
+    if (missing !== undefined) {
+      await expect(Story.importSave(exported, 'p')).rejects.toThrow(
+        /which this version of the story does not have/,
       );
       return;
     }

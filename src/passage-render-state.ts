@@ -79,15 +79,26 @@ export function passageShown(allowDeferred = false): Promise<void> {
   };
   if (settled()) return Promise.resolve();
   return new Promise((resolve) => {
+    let pending = false;
     const check = () => {
-      if (!settled()) return;
-      unsubscribeDisplay();
-      unsubscribeStore();
-      resolve();
+      if (pending) return;
+      pending = true;
+      // A restart can clear the flag and defer again in the same stack.
+      queueMicrotask(() => {
+        pending = false;
+        if (!settled()) return;
+        unsubscribeDisplay();
+        unsubscribeStore();
+        resolve();
+      });
     };
     const unsubscribeDisplay = shownListeners.subscribe(check);
     const unsubscribeStore = useStoryStore.subscribe((state, previous) => {
-      if (state.renderDeferred !== previous.renderDeferred) check();
+      if (
+        state.renderDeferred !== previous.renderDeferred ||
+        state.navigationId !== previous.navigationId
+      )
+        check();
     });
   });
 }
