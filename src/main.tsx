@@ -2,7 +2,7 @@
 import { boot } from './index';
 
 if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', boot);
+  document.addEventListener('DOMContentLoaded', () => boot());
 } else {
   boot();
 }

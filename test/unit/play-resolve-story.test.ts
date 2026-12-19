@@ -111,6 +111,18 @@ describe('resolveStoryHtmlWith', () => {
     expect((await resolveStoryHtmlWith({ path: file }, env)).html).toBe(html);
   });
 
+  it.each(['.html', '.htm'])(
+    'compiles a project directory ending in %s (#921)',
+    async (extension) => {
+      const dir = join(tmp, `project${extension}`);
+      await mkdir(dir);
+      await writeFile(join(dir, 'story.twee'), TWEE);
+      const result = await resolveStoryHtmlWith({ path: dir }, env);
+      expect(result.html).toContain('name="Next"');
+      expect(result.documentUrl).toBeUndefined();
+    },
+  );
+
   it('compiles a .twee file with the installed format', async () => {
     const { html } = await resolveStoryHtmlWith({ path: tweeFile }, env);
     expect(html).toContain('<tw-storydata');

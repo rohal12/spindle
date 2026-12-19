@@ -378,3 +378,21 @@ it('registers only rendered links and follows reactive authored action IDs (#903
     ]),
   );
 });
+
+it('rejects a dynamic link to a special passage while allowing inclusion (#920)', async () => {
+  await boot({
+    StoryVariables: '$target = "StoryInit"\n$clicked = false',
+    StoryInit: 'Shared text',
+    Start:
+      '{link "Continue" $target}{set $clicked = true}{/link}{include $target}',
+  });
+  const observed = await page.evaluate(() => Story.observe());
+  expect(observed.text).toContain('Shared text');
+  expect(observed.errors).toHaveLength(1);
+  expect(observed.errors[0]).toContain(
+    'Cannot navigate to special passage "StoryInit".',
+  );
+  expect(observed.actions).toEqual([]);
+  expect(await page.getByRole('link', { name: 'Continue' }).count()).toBe(0);
+  expect(await page.evaluate(() => Story.get('clicked'))).toBe(false);
+});

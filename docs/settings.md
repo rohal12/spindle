@@ -131,7 +131,7 @@ Read a setting's current value from JavaScript:
 
 ## Reacting to Changes
 
-Story code that applies a setting (a theme, a text size) listens for the `settingchanged` event, registered in Story JavaScript or `StoryInit`. It fires after a setting's value changed and was stored, with the setting's name and its new value:
+Story code that applies a setting (a theme, a text size) listens for the `settingchanged` event, registered in Story JavaScript or `StoryInit`. It fires after the value changes, with the setting's name and its new value:
 
 ```
 {do}
@@ -147,7 +147,7 @@ It fires for a change made with the controls in the settings dialog (or `{settin
 - when persisted values are applied at startup;
 - when a value is set to the value the setting already has (compared with `===`; for an object or array that means the same object).
 
-So a handler never sees the value a setting starts with. Apply start values by reading them with `Story.settings.get()` once the story is initialized: settings registered in `StoryInit` can be read right after their `add…` call, and every start value, persisted values included, can be read from `StoryInit` onward and in a `storyinit` handler. In Story JavaScript, `Story.settings.get()` right after an `add…` call returns the default, not the persisted value. A common pattern, in `StoryInit`, is one function that applies the settings, called from a `storyinit` handler and from a `settingchanged` handler.
+Apply start values by reading them with `Story.settings.get()` once the story is initialized. Settings registered in `StoryInit` can be read right after their `add…` call, and every start value, persisted values included, can be read from `StoryInit` onward and in a `storyinit` handler. In Story JavaScript, registration makes the default available immediately if the setting has no value yet. A common pattern, in `StoryInit`, is one function that applies the settings, called from a `storyinit` handler and from a `settingchanged` handler.
 
 ```
 {do}
@@ -168,5 +168,7 @@ Handlers follow the same rules as other `Story.on` handlers: those registered in
 ## Persistence
 
 Settings are stored in `localStorage` keyed by the story's IFID. They persist across page refreshes and are independent of the save system.
+
+Explicit `Story.settings.set()` calls in Story JavaScript update the current value immediately. During initialization, Spindle applies those assignments over the saved preferences and persists them under the story's IFID before `StoryInit` runs.
 
 Settings can also be registered from Story JavaScript, which runs before the story data (and its IFID) is available. Persisted values are applied over the registered defaults as soon as the story is initialized.

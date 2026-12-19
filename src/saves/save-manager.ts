@@ -1217,15 +1217,8 @@ export const getStorageInfo = queued(async function getStorageInfoNow(
 
   let totalBytes = 0;
   for (const save of saves) {
-    if (save.meta.estimatedBytes != null) {
-      totalBytes += save.meta.estimatedBytes;
-    } else {
-      // Lazy backfill for saves created before estimatedBytes was added
-      const bytes = estimatePayloadBytes(save.payload);
-      save.meta.estimatedBytes = bytes;
-      await backend.putSave(save);
-      totalBytes += bytes;
-    }
+    totalBytes +=
+      save.meta.estimatedBytes ?? estimatePayloadBytes(save.payload);
   }
 
   return {

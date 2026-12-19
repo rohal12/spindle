@@ -4,6 +4,19 @@ import valueParser, { type Node } from 'postcss-value-parser';
 import { readHeadAsset } from './headless-assets';
 import { errorMessage } from './utils/error-message';
 
+/** Expand imports using the stylesheet or document URL as the base. */
+export async function expandStylesheetImports(
+  source: string,
+  base: string,
+  { inline = false } = {},
+): Promise<string> {
+  if (!/@import\b/i.test(source)) return source;
+  const url = new URL(base);
+  url.hash = '';
+  const importedFrom = new Set(inline ? [] : [url.href]);
+  return (await expand(source, url, importedFrom))?.toString() ?? source;
+}
+
 /** Expand imports before Happy DOM parses a response into a link's sheet. */
 export function interceptStylesheetImports(
   settings: Window['happyDOM']['settings']['fetch'],
@@ -19,11 +32,7 @@ export function interceptStylesheetImports(
     let text: string;
     try {
       text = await response.text();
-      if (/@import\b/i.test(text)) {
-        const base = new URL(response.url || url);
-        base.hash = '';
-        text = (await expand(text, base, new Set()))?.toString() ?? text;
-      }
+      text = await expandStylesheetImports(text, response.url || url);
     } catch (error) {
       pending.set(
         url,
@@ -85,7 +94,7 @@ function urlValue(node: Node | undefined): string | undefined {
 async function expand(
   source: string,
   url: URL,
-  ancestors: Set<string>,
+  importedFrom: ReadonlySet<string>,
 ): Promise<Root | undefined> {
   let sheet;
   try {
@@ -94,7 +103,6 @@ async function expand(
     // Let the DOM's own error-tolerant parser handle malformed CSS.
     return undefined;
   }
-  const importedFrom = new Set(ancestors).add(url.href);
   for (const node of sheet.nodes.slice()) {
     if (node.type === 'comment') continue;
     if (node.type !== 'atrule') break;
@@ -133,7 +141,13 @@ async function expand(
       continue;
     }
     const rules =
-      (await expand(asset.source, asset.url, importedFrom))?.nodes.filter(
+      (
+        await expand(
+          asset.source,
+          asset.url,
+          new Set(importedFrom).add(asset.url.href),
+        )
+      )?.nodes.filter(
         (rule) =>
           rule.type !== 'atrule' || rule.name.toLowerCase() !== 'charset',
       ) ?? [];

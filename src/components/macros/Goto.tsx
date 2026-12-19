@@ -24,7 +24,9 @@ defineMacro({
       try {
         const store = useStoryStore.getState();
         store.navigate(
-          evaluatePassageName(ctx.args.passage, ctx.evaluate!, store),
+          evaluatePassageName(ctx.args.passage, ctx.evaluate!, store, {
+            navigation: true,
+          }),
         );
       } catch (error) {
         logMacroError('goto', error, location);

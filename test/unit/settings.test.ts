@@ -193,6 +193,30 @@ describe('settings registered before the story IFID is known', () => {
     expect(s.getRange('volume')).toBe(50);
   });
 
+  it('persists explicit startup writes under the story IFID (#922)', async () => {
+    localStorage.setItem(
+      'spindle.test-ifid.settings',
+      JSON.stringify({ music: false, theme: 'old', volume: 15 }),
+    );
+    const first = await boot((s) => {
+      s.set('volume', 25);
+      registerAll(s);
+      // An explicit assignment equal to the registered default still wins.
+      s.set('theme', 'light');
+      expect(s.getList('theme')).toBe('light');
+    });
+    expect(first.getAll()).toEqual({
+      music: false,
+      theme: 'light',
+      volume: 25,
+    });
+    expect(localStorage.getItem('spindle.setting."unknown".theme')).toBeNull();
+    expect(localStorage.getItem('spindle.setting."unknown".volume')).toBeNull();
+
+    const reloaded = await boot(registerAll);
+    expect(reloaded.getAll()).toEqual(first.getAll());
+  });
+
   it('keeps unrelated edits made by tabs opened before either edit (#912)', async () => {
     localStorage.setItem(
       'spindle.test-ifid.settings',

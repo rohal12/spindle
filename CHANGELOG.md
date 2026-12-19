@@ -18,11 +18,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Tooling exports `analyzeCodeEffectsBatch` for whole-story shape checks that recognize untouched primitive/unset references and standard array search calls while keeping unknown calls and prototype changes conservative (#805).
 - Passage pieces expose decoded name boundaries through `sourceOffsets` and `pieceOffset`, including JavaScript escapes, UTF-16 surrogate pairs and line continuations. Maps compose through nested labels and attributes while whole-argument navigation/rename spans retain their existing meaning (#793).
 - Tooling exports `indexStrictCodeEnds(source)` for cached strict expression-boundary queries, pruning repeated unmatched plain-code prefixes while preserving completed inner interpolations (#785).
-- `Story.on('settingchanged', (name, value) => …)` fires after a setting's value changed and was stored, whether through the settings controls or `Story.settings.set()`, so story code can apply a setting (a theme, a text size) without polling. It does not fire when settings are registered, when persisted values are applied at startup (read those with `Story.settings.get()` from `storyinit` on), or when a value is set to what it already is.
+- `Story.on('settingchanged', (name, value) => …)` fires after a setting's value changes through the settings controls or `Story.settings.set()`, so story code can apply a setting (a theme, a text size) without polling. It does not fire when settings are registered, when persisted values are applied at startup (read those with `Story.settings.get()` from `storyinit` on), or when a value is set to what it already is.
 - `Story.settings.addToggle`, `addList` and `addRange` accept an optional plain-text `description`. `{settings-controls}` shows it under the setting in a `.settings-description` element that the control references with `aria-describedby`; settings without one render as before.
 
 ### Fixed
 
+- Reading storage statistics estimates the size of legacy saves without writing them back (#917).
+- Headless play loads imports in head styles and Story Stylesheet before the author scripts that use them (#918).
+- Resetting a form restores an initially unselected listbox and its bound value (#919).
+- Dynamic links to special passages show an error before offering an action or running the link body (#920).
+- Play sessions compile project directories whose names end in `.html` or `.htm` (#921).
+- Settings explicitly changed in Story JavaScript persist under the story's IFID and take precedence over stored values during startup (#922).
 - Overwriting an older IndexedDB save keeps its portable metadata and drops legacy fields that cannot be exported as JSON (#909). The Saves dialog rejects backups that refer to removed passages before adding them to the list (#915).
 - Controls mounted in open shadow roots stay out of the keyboard tab order until their typewriter finishes (#910). Dynamic links that reappear keep generated action IDs unique (#914).
 - Play sessions wait for CSS imported by linked stylesheets before running author scripts and initializing the story (#911).

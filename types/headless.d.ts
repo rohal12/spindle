@@ -21,9 +21,10 @@ export interface BootStoryOptions {
  * Boot a compiled story in the current `document` (provided by happy-dom,
  * jsdom, ...) and resolve with the `Story` API once the first passage is
  * shown. One story per module instance: boot each story in its own test file.
- * Retains head assets and awaits applicable external author stylesheets before
- * following head scripts and story defaults. Happy DOM CSS loading is enabled; other
- * DOM hosts must provide a stylesheet resource loader. Excludes the compiled
+ * Retains head assets and awaits applicable stylesheets before following head
+ * scripts. Story Stylesheet imports finish before Story JavaScript and story
+ * defaults. Happy DOM CSS loading is enabled; other DOM hosts must provide a
+ * stylesheet resource loader for links. Excludes the compiled
  * format's runtime. Suspended modules yield to later scripts and story boot.
  * Classic scripts see a loading document; deferred scripts and modules see
  * interactive. DOMContentLoaded is dispatched after the runtime boots, followed

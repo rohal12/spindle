@@ -11,6 +11,7 @@ import { runInThisContext } from 'node:vm';
 import { register } from 'node:module';
 import { randomUUID } from 'node:crypto';
 import { boot } from './index';
+import { parseStoryData } from './parser';
 import { readOnlyValue } from './execute-mutation';
 import { deepClone } from './structural';
 import { isSpecialPassage, useStoryStore } from './store';
@@ -19,7 +20,10 @@ import type { StoryAPI } from './story-api';
 import type { Observation } from './observe/observe';
 import type { Window as HappyDomWindow } from 'happy-dom';
 import { isJavaScriptType } from './utils/script-type';
-import { interceptStylesheetImports } from './headless-css';
+import {
+  expandStylesheetImports,
+  interceptStylesheetImports,
+} from './headless-css';
 import { readHeadAsset } from './headless-assets';
 
 export interface BootStoryOptions {
@@ -109,8 +113,9 @@ async function initializeStylesheets(
   if (settings) settings.enableCSSFileLoading = true;
   const sheets = new Map<string, Error | null>();
   const stop = settings && interceptStylesheetImports(settings.fetch, sheets);
+  const candidates = document.head.querySelectorAll('link[href], style');
   const loading = Promise.all(
-    [...document.head.querySelectorAll('link[href]')].map(async (original) => {
+    [...candidates].map(async (original) => {
       if (
         loaded.has(original) ||
         (before &&
@@ -120,22 +125,38 @@ async function initializeStylesheets(
           ))
       )
         return;
-      const rel = (original.getAttribute('rel') ?? '')
-        .toLowerCase()
-        .split(/\s+/);
       const media = original.getAttribute('media');
       const type = (original.getAttribute('type') ?? '')
         .split(';')[0]!
         .trim()
         .toLowerCase();
+      if (
+        (type && type !== 'text/css') ||
+        original.hasAttribute('disabled') ||
+        (media && view && !view.matchMedia(media).matches)
+      )
+        return;
+      if (original.localName === 'style') {
+        const source = original.textContent ?? '';
+        const expanded = await expandStylesheetImports(
+          source,
+          document.baseURI,
+          {
+            inline: true,
+          },
+        );
+        if (expanded !== source) original.textContent = expanded;
+        loaded.add(original);
+        return;
+      }
+      const rel = (original.getAttribute('rel') ?? '')
+        .toLowerCase()
+        .split(/\s+/);
       const href = original.getAttribute('href')!;
       if (
         /^[\t\n\f\r ]*$/.test(href) ||
         !rel.includes('stylesheet') ||
-        rel.includes('alternate') ||
-        (type && type !== 'text/css') ||
-        original.hasAttribute('disabled') ||
-        (media && view && !view.matchMedia(media).matches)
+        rel.includes('alternate')
       )
         return;
       // Initial installation deferred loading. A fresh link starts the native
@@ -291,9 +312,10 @@ async function initializeHead(
  * `<div id="root">`. Spindle keeps its state in module scope, so a module
  * instance can boot one story; use a separate test file (vitest isolates
  * modules per file) for each fresh story.
- * Head assets are retained; applicable external stylesheets finish loading
- * before following author scripts and story defaults. Happy DOM CSS loading is enabled;
- * other DOM hosts must provide a stylesheet resource loader. Asset loading
+ * Head assets are retained; applicable stylesheets finish loading before
+ * following author scripts. Story Stylesheet imports finish before Story
+ * JavaScript and story defaults. Happy DOM CSS loading is enabled; other DOM
+ * hosts must provide a stylesheet resource loader for links. Asset loading
  * and author script initialization failures reject. Suspended author modules
  * yield to later scripts and story boot; failures after readiness emit `error`
  * on the window, as in a browser.
@@ -374,15 +396,26 @@ export async function bootStory(options: BootStoryOptions): Promise<StoryAPI> {
       configurable: true,
       value: 'loading',
     });
-    // A suspended module can fail while a later script is still starting.
-    // Stop before boot even if that script eventually finishes or yields.
-    await Promise.race([initializeHead(parsed, onError), moduleError]);
+    // A suspended module can fail while later assets are still loading.
+    // Stop before boot even if those assets eventually finish.
+    const data = await Promise.race([
+      initializeHead(parsed, onError).then(async () => {
+        const data = parseStoryData();
+        data.userCSS = await expandStylesheetImports(
+          data.userCSS,
+          document.baseURI,
+          { inline: true },
+        );
+        return data;
+      }),
+      moduleError,
+    ]);
     const ready = new Promise<StoryAPI>((resolve) => {
       document.addEventListener(':storyready', () => resolve(window.Story), {
         once: true,
       });
     });
-    boot();
+    boot(data);
     document.dispatchEvent(new Event('DOMContentLoaded', { bubbles: true }));
     // DOM-ready listeners and modules resumed by them drain their microtasks
     // while the document is still interactive.

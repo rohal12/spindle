@@ -1281,6 +1281,35 @@ describe('save-manager', () => {
   });
 
   describe('getStorageInfo', () => {
+    it('counts a legacy save without restoring it after a concurrent deletion (#917)', async () => {
+      const ifid = 'info-legacy';
+      const ptId = await startNewPlaythrough(ifid);
+      const record = await createSave(ifid, ptId, makePayload());
+      const { id } = record.meta;
+      const backend = await getBackend();
+      const expectedBytes = record.meta.estimatedBytes;
+      delete record.meta.estimatedBytes;
+      await backend.putSave(record);
+
+      const getSaves = backend.getSavesByIfid;
+      const query = vi
+        .spyOn(backend, 'getSavesByIfid')
+        .mockImplementationOnce(async (ifid) => {
+          const saves = await getSaves(ifid);
+          await backend.deleteSave(id);
+          return saves;
+        });
+      try {
+        expect(await getStorageInfo(ifid)).toMatchObject({
+          saveCount: 1,
+          totalBytes: expectedBytes,
+        });
+        expect(await backend.getSave(id)).toBeUndefined();
+      } finally {
+        query.mockRestore();
+      }
+    });
+
     it('returns counts and estimated bytes', async () => {
       const ifid = 'info-test-' + Date.now();
       const ptId = await startNewPlaythrough(ifid);
