@@ -129,6 +129,35 @@ describe.each(BACKENDS)('Story.exportSave / importSave ($name)', (backend) => {
     }
   });
 
+  it.skipIf(backend.name !== 'indexeddb')(
+    'upgrades older metadata on slot overwrite (#909)',
+    async () => {
+      await Story.save('legacy', { day: 3 });
+      const { save } = (await Story.exportSave('legacy'))!;
+      Object.assign(save.meta.custom, {
+        counter: 1n,
+        flags: new Map([['a', 1]]),
+      });
+      await (await getBackend()).putSave(save);
+
+      await Story.load('legacy');
+      await expect(Story.save('legacy', { counter: 2n })).rejects.toThrow(
+        /JSON-compatible/,
+      );
+      Story.set('hp', 42);
+      await Story.save('legacy');
+
+      const updated = (await Story.exportSave('legacy'))!.save;
+      expect(updated.meta.id).toBe(save.meta.id);
+      expect(updated.meta.custom).toEqual({
+        slot: 'legacy',
+        isAutosave: false,
+        day: 3,
+      });
+      expect(decodeSavePayload(updated.payload).variables.hp).toBe(42);
+    },
+  );
+
   it('exportSave resolves to null for an empty slot', async () => {
     expect(await Story.exportSave('nothing-here')).toBeNull();
     expect(await Story.exportSave()).toBeNull();

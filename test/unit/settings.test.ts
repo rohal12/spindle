@@ -30,7 +30,7 @@ describe('settings', () => {
     // Reset settings internals by clearing definitions and values
     const defs = settings.getDefinitions();
     defs.clear();
-    // Reset store with story data so storageKey() works
+    // Reset store with story data so settings have an IFID.
     useStoryStore.getState().init(makeStoryData([makePassage(1, 'Start', '')]));
   });
 
@@ -175,8 +175,10 @@ describe('settings registered before the story IFID is known', () => {
     first.set('music', false);
     first.set('theme', 'dark');
     first.set('volume', 20);
-    expect(localStorage.getItem('spindle.test-ifid.settings')).not.toBeNull();
-    expect(localStorage.getItem('spindle.unknown.settings')).toBeNull();
+    expect(
+      localStorage.getItem('spindle.setting."test-ifid".music'),
+    ).not.toBeNull();
+    expect(localStorage.getItem('spindle.setting."unknown".music')).toBeNull();
 
     const second = await boot(registerAll);
     expect(second.getToggle('music')).toBe(false);
@@ -189,6 +191,23 @@ describe('settings registered before the story IFID is known', () => {
     expect(s.getToggle('music')).toBe(true);
     expect(s.getList('theme')).toBe('light');
     expect(s.getRange('volume')).toBe(50);
+  });
+
+  it('keeps unrelated edits made by tabs opened before either edit (#912)', async () => {
+    localStorage.setItem(
+      'spindle.test-ifid.settings',
+      JSON.stringify({ music: true, theme: 'light', volume: 15 }),
+    );
+    const first = await boot(registerAll);
+    const second = await boot(registerAll);
+
+    first.set('music', false);
+    second.set('theme', 'dark');
+
+    const reloaded = await boot(registerAll);
+    expect(reloaded.getToggle('music')).toBe(false);
+    expect(reloaded.getList('theme')).toBe('dark');
+    expect(reloaded.getRange('volume')).toBe(15);
   });
 
   it('applies persisted values to settings registered after init (StoryInit)', async () => {
@@ -281,13 +300,15 @@ describe('settingchanged event', () => {
         name,
         value,
         settings.get(name),
-        JSON.parse(localStorage.getItem('spindle.test-ifid.settings')!)[name],
+        JSON.parse(localStorage.getItem(`spindle.setting."test-ifid".${name}`)!)
+          .value,
       ]);
     });
     settings.set('theme1', 'dark');
     expect(seen).toEqual([['theme1', 'dark', 'dark', 'dark']]);
     expect(
-      JSON.parse(localStorage.getItem('spindle.test-ifid.settings')!).theme1,
+      JSON.parse(localStorage.getItem('spindle.setting."test-ifid".theme1')!)
+        .value,
     ).toBe('dark');
   });
 

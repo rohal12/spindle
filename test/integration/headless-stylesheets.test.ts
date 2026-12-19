@@ -13,6 +13,20 @@ let base: string;
 const requests: string[] = [];
 const server = createServer((req, res) => {
   requests.push(req.url!);
+  if (req.url === '/assets/imports.css') {
+    res.writeHead(302, { Location: '/theme/main.css' }).end();
+    return;
+  }
+  if (req.url === '/theme/main.css') {
+    res.writeHead(200, { 'Content-Type': 'text/css' });
+    res.end('@import url(palette.css) screen;');
+    return;
+  }
+  if (req.url === '/theme/palette.css') {
+    res.writeHead(200, { 'Content-Type': 'text/css' });
+    res.end(':root { --initial-score: 13; } .secret { display: none; }');
+    return;
+  }
   if (req.url !== '/assets/theme.css') {
     res.writeHead(404).end('Missing stylesheet');
     return;
@@ -62,6 +76,24 @@ it.each(['theme.css', () => `${base}/assets/theme.css`])(
     }
   },
 );
+
+it('resolves imports relative to the redirected stylesheet URL (#911)', async () => {
+  const start = requests.length;
+  const session = await openPlaySession({
+    trusted: true,
+    html: html('<link rel="stylesheet" href="imports.css">'),
+  });
+  try {
+    expect((await session.observe()).text).toBe('Score: 13 / 13');
+    expect(requests.slice(start)).toEqual([
+      '/assets/imports.css',
+      '/theme/main.css',
+      '/theme/palette.css',
+    ]);
+  } finally {
+    await session.close();
+  }
+});
 
 it('preserves stylesheet order and skips disabled, alternate and unrelated links (#819)', async () => {
   const start = requests.length;

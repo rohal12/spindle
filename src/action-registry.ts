@@ -87,6 +87,13 @@ const idCounters = new Map<string, number>();
  */
 const reserved = new Set<string>();
 
+/** Reclaim a generated ID when its control is shown again. */
+export function reclaimActionId(id: string): boolean {
+  if (actions.has(id) || reserved.has(id)) return false;
+  reserved.add(id);
+  return true;
+}
+
 /**
  * The counters reset on every navigation, so a passage's controls get the
  * same IDs each time it is shown. Controls that stay mounted across

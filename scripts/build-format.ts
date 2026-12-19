@@ -207,7 +207,8 @@ await build({
       fileName: () => 'headless.js',
     },
     rollupOptions: {
-      external: (id) => id.startsWith('node:') || RUNTIME_DEPS.test(id),
+      external: (id) =>
+        /^(node:|postcss(?:-value-parser)?$)/.test(id) || RUNTIME_DEPS.test(id),
     },
   },
 });

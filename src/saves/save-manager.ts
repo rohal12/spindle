@@ -436,8 +436,8 @@ async function newSaveRecord(
  * generator or the default "passage - time") is generated again, exactly as
  * for a fresh save, so it never names a passage or state the save no longer
  * holds. A title the player gave the save (renameSave) is kept: it names the
- * save itself rather than describing its content. `custom` is merged, as
- * before, so slot keys and metadata not passed again are kept.
+ * save itself rather than describing its content. Portable custom fields
+ * carry forward, including slot keys, unless explicitly replaced.
  */
 export const overwriteSave = queued(overwriteSaveNow);
 
@@ -465,9 +465,7 @@ async function overwriteSaveNow(
           ? existing.meta.title
           : generateTitle(payload),
       passage: payload.passage,
-      ...(custom != null
-        ? { custom: { ...existing.meta.custom, ...custom } }
-        : {}),
+      custom: { ...legacyCustom(existing.meta.custom), ...custom },
     },
     payload,
   );
@@ -475,6 +473,24 @@ async function overwriteSaveNow(
   // The saves listed elsewhere (open dialogs) are out of date (#428)
   announceSlots(updated.meta.ifid);
   return updated;
+}
+
+/** Older IndexedDB saves could carry fields JSON cannot represent. */
+function legacyCustom(custom: SaveMeta['custom']): Record<string, unknown> {
+  try {
+    return portableCustom(custom);
+  } catch {
+    return Object.fromEntries(
+      Object.entries(custom ?? {}).filter(([key, value]) => {
+        try {
+          portableCustom({ [key]: value });
+          return true;
+        } catch {
+          return false;
+        }
+      }),
+    );
+  }
 }
 
 /**
@@ -1144,9 +1160,13 @@ async function prepareImport(
   return record;
 }
 
-export function importSave(data: unknown, ifid: string): Promise<SaveRecord> {
+export function importSave(
+  data: unknown,
+  ifid: string,
+  check?: (payload: SavePayload) => void,
+): Promise<SaveRecord> {
   return inOrder(async () => {
-    const record = await prepareImport(data, ifid);
+    const record = await prepareImport(data, ifid, check);
     await (await getBackend()).putSave(record);
     announceSlots(ifid);
     return record;
@@ -1217,35 +1237,35 @@ export const getStorageInfo = queued(async function getStorageInfoNow(
 });
 
 export function clearGameData(ifid: string): Promise<void> {
+  clearSession(ifid);
   return inOrder(async () => {
     const backend = await getBackend();
     await backend.deleteSavesByIfid(ifid);
     await backend.deletePlaythroughsByIfid(ifid);
     await backend.deleteMetaByIfid(ifid);
-    clearSession(ifid);
     announceSlots(ifid);
   });
 }
 
-export const clearAllData = queued(clearAllDataNow);
-
-async function clearAllDataNow(): Promise<void> {
-  const backend = await getBackend();
-  await backend.destroy();
-  resetBackend();
-
-  // Clear all Spindle session keys from sessionStorage
+export function clearAllData(): Promise<void> {
+  // Session writes are synchronous. Clear these keys before the restarted
+  // game can write a new checkpoint, while durable saves stay in the queue.
   try {
     const toRemove: string[] = [];
     for (let i = 0; i < sessionStorage.length; i++) {
       const key = sessionStorage.key(i);
-      if (key?.startsWith('spindle.session.')) toRemove.push(key);
+      if (key?.startsWith(SESSION_KEY_PREFIX)) toRemove.push(key);
     }
     for (const key of toRemove) sessionStorage.removeItem(key);
   } catch {
     // no sessionStorage (or access denied): nothing to clear
   }
-  announceSlots(ALL_STORIES);
+  return inOrder(async () => {
+    const backend = await getBackend();
+    await backend.destroy();
+    resetBackend();
+    announceSlots(ALL_STORIES);
+  });
 }
 
 /**

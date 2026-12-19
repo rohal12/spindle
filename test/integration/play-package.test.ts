@@ -5,7 +5,7 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 import { spawnSync } from 'child_process';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join, resolve } from 'path';
 import { pathToFileURL } from 'url';
@@ -56,6 +56,50 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
       );
       writeFileSync(join(dir, 'value.mjs'), 'export default 40');
       writeFileSync(join(dir, 'theme.css'), '.secret { display: none }');
+      const session = await openPlaySession({
+        ...(await resolveStoryHtml({ path })),
+        trusted: true,
+      });
+      try {
+        expect((await session.observe()).text).toBe('Visible 42.');
+      } finally {
+        await session.close();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('loads nested stylesheet imports before scripts and story defaults (#911)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'spindle-imported-styles-'));
+    try {
+      const path = join(dir, 'game.html');
+      writeFileSync(
+        path,
+        storyHtml({
+          StoryVariables: '$score = window.headScore',
+          Start: 'Visible {$score}. <span class="secret">Hidden</span>',
+        }).replace(
+          '<body>',
+          `<head>
+        <link rel="stylesheet" href="./main.css">
+        <script>window.headScore = getComputedStyle(document.documentElement).getPropertyValue('--score').trim();</script>
+      </head><body>`,
+        ),
+      );
+      mkdirSync(join(dir, 'theme'));
+      writeFileSync(
+        join(dir, 'main.css'),
+        '@import "./theme/base.css"; :root { --score: 42; }',
+      );
+      writeFileSync(
+        join(dir, 'theme/base.css'),
+        '@import url("colors.css") screen; :root { --score: 0; }',
+      );
+      writeFileSync(
+        join(dir, 'theme/colors.css'),
+        '@import url(../main.css); .secret { display: none; }',
+      );
       const session = await openPlaySession({
         ...(await resolveStoryHtml({ path })),
         trusted: true,

@@ -53,15 +53,51 @@ export function subscribeSettings(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
-function storageKey(): string {
-  const storyData = useStoryStore.getState().storyData;
-  const ifid = storyData?.ifid || 'unknown';
-  return `spindle.${ifid}.settings`;
+const settingsIfid = () =>
+  useStoryStore.getState().storyData?.ifid || 'unknown';
+const settingsPrefix = (ifid: string) =>
+  `spindle.setting.${JSON.stringify(ifid)}.`;
+
+function storedValues(ifid: string): Record<string, unknown> {
+  const stored = createNamespace();
+  try {
+    const raw = localStorage.getItem(`spindle.${ifid}.settings`);
+    const parsed: unknown = raw ? JSON.parse(raw) : null;
+    if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed))
+      Object.assign(stored, parsed);
+  } catch {
+    // ignore unavailable or corrupted data
+  }
+  const prefix = settingsPrefix(ifid);
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key?.startsWith(prefix)) continue;
+      const raw = localStorage.getItem(key);
+      if (raw === null) continue;
+      try {
+        const name = key.slice(prefix.length);
+        const entry = JSON.parse(raw);
+        if (hasOwn(entry, 'value')) stored[name] = entry.value;
+        else delete stored[name];
+      } catch {
+        // A damaged entry does not affect the other preferences.
+      }
+    }
+  } catch {
+    // storage unavailable
+  }
+  return stored;
 }
 
-function persist(): void {
+function persist(name: string, value: unknown): void {
   try {
-    localStorage.setItem(storageKey(), JSON.stringify(values));
+    // Independent writes also preserve unrelated settings when both tabs
+    // write at the same time. The old settings object serves as a fallback.
+    localStorage.setItem(
+      `${settingsPrefix(settingsIfid())}${name}`,
+      JSON.stringify({ value }),
+    );
   } catch {
     // storage unavailable or full: the setting holds for this session only
   }
@@ -84,21 +120,7 @@ function loadFromStorage(): void {
     return;
   }
   storageLoaded = true;
-  try {
-    const raw = localStorage.getItem(storageKey());
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (
-        typeof parsed === 'object' &&
-        parsed !== null &&
-        !Array.isArray(parsed)
-      ) {
-        values = createNamespace(values, parsed);
-      }
-    }
-  } catch {
-    // ignore corrupted data
-  }
+  values = createNamespace(values, storedValues(settingsIfid()));
 }
 
 /** Register a setting, starting from its default unless it has a value. */
@@ -155,7 +177,7 @@ export const settings = {
       (values[name] === value ||
         (values[name] !== values[name] && value !== value));
     values[name] = value;
-    persist();
+    persist(name, value);
     if (unchanged) return;
     notify();
     emit('settingchanged', name, value);

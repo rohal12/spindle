@@ -2,9 +2,11 @@ import { defineMacro } from '../../define-macro';
 import {
   applyTypewriterInert,
   composedElements,
+  composedParent,
   FOCUSABLE_SELECTOR,
   holdTypewriterInert,
 } from '../../utils/element-visibility';
+import { watchOpenShadowAttachments } from '../../utils/shadow-attachments';
 import { revealedIn, type TypePrefixes } from '../../utils/type-reveal';
 import { DELAY_PARAMETER } from './macro-args';
 
@@ -14,11 +16,13 @@ function updateInert(
   inner: HTMLElement,
   held: Map<Element, () => void>,
   revealed: number | undefined,
+  observeShadow?: (root: ShadowRoot) => void,
 ): void {
   const hidden = new Set<Element>();
   if (revealed !== undefined) {
     const prefixes: TypePrefixes = new WeakMap();
     for (const control of composedElements(inner)) {
+      if (control.shadowRoot) observeShadow?.(control.shadowRoot);
       if (!control.matches(FOCUSABLE_SELECTOR)) continue;
       const length = control.textContent?.length ?? 0;
       if (length && revealedIn(inner, control, revealed, prefixes) >= length)
@@ -114,12 +118,7 @@ defineMacro({
           ),
         );
       };
-      // Nested macros can update their text independently of the typewriter.
-      const observer = new MutationObserver(() => {
-        measure();
-        updateInert(inner, heldControls, revealRef.current);
-      });
-      observer.observe(inner, {
+      const options: MutationObserverInit = {
         childList: true,
         characterData: true,
         subtree: true,
@@ -132,14 +131,42 @@ defineMacro({
           'disabled',
           'type',
           'inert',
+          'slot',
+          'name',
         ],
-      });
-      measure();
+      };
+      // Nested content can change independently of the typewriter, including
+      // controls that a web component inserts in its own tree after mount.
+      const observed = new WeakSet<ShadowRoot>();
+      const observeShadow = (root: ShadowRoot) => {
+        if (observed.has(root)) return;
+        observed.add(root);
+        observer.observe(root, options);
+      };
+      const sync = () => {
+        measure();
+        updateInert(inner, heldControls, revealRef.current, observeShadow);
+      };
+      const observer = new MutationObserver(sync);
+      observer.observe(inner, options);
+      const stopWatching = done
+        ? undefined
+        : watchOpenShadowAttachments((host, root) => {
+            for (let ancestor: Element | null = host; ancestor;) {
+              if (ancestor === inner) {
+                observeShadow(root);
+                break;
+              }
+              ancestor = composedParent(ancestor);
+            }
+          });
+      sync();
       return () => {
+        stopWatching?.();
         observer.disconnect();
         updateInert(inner, heldControls, undefined);
       };
-    }, [heldControls]);
+    }, [done, heldControls]);
 
     // Typewriter interval
     useEffect(() => {
