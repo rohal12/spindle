@@ -105,7 +105,13 @@ it('awaits inline head styles before following scripts and preserves cascade ord
     html: html(`
       <style type="text/less">@import "ignored.less";</style>
       <style media="print">@import "ignored.css";</style>
-      <style>@import "theme.css"; :root { --initial-score: 9; }</style>`),
+      <style>
+        @import "";
+        @import url(" ");
+        @import "http://[";
+        @import "theme.css";
+        :root { --initial-score: 9; background-image: url("//["); }
+      </style>`),
   });
   try {
     expect((await session.observe()).text).toBe('Score: 9 / 9');

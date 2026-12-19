@@ -114,11 +114,11 @@ async function expand(
       (part) => part.type !== 'space' && part.type !== 'comment',
     );
     const href = urlValue(parts.shift());
-    if (href === undefined) {
+    const target = href && !/^[\t\n\f\r ]*$/.test(href) && URL.parse(href, url);
+    if (!target) {
       node.remove();
       continue;
     }
-    const target = new URL(href, url);
     target.hash = '';
     if (importedFrom.has(target.href)) {
       node.remove();
@@ -184,13 +184,14 @@ async function expand(
       if (part.type !== 'function' || part.value.toLowerCase() !== 'url')
         return;
       const href = urlValue(part);
-      if (href && !/^(?:#|[a-z][\w+.-]*:)/i.test(href)) {
-        const absolute = new URL(href, url).href;
+      if (href && !/^(?:[\t\n\f\r ]*$|#|[a-z][\w+.-]*:)/i.test(href)) {
+        const absolute = URL.parse(href, url);
+        if (!absolute) return false;
         part.nodes = [
           {
             type: 'string',
             quote: '"',
-            value: absolute,
+            value: absolute.href,
             sourceIndex: part.sourceIndex,
             sourceEndIndex: part.sourceEndIndex,
           },

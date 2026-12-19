@@ -1,4 +1,4 @@
-import { glob, readFile, stat } from 'node:fs/promises';
+import { glob, open, readFile, stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type * as TweeTs from '@rohal12/twee-ts';
@@ -167,9 +167,14 @@ export async function resolveStoryHtmlWith(
   } else {
     if (HTML_PATH.test(input.path)) {
       try {
-        if (!(await stat(input.path)).isDirectory()) {
-          html = await readFile(input.path, 'utf8');
-          documentUrl = pathToFileURL(input.path).href;
+        const file = await open(input.path, 'r');
+        try {
+          if (!(await file.stat()).isDirectory()) {
+            html = await file.readFile('utf8');
+            documentUrl = pathToFileURL(input.path).href;
+          }
+        } finally {
+          await file.close();
         }
       } catch (err) {
         throw new Error(
