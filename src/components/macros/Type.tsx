@@ -1,5 +1,6 @@
 import { defineMacro } from '../../define-macro';
 import {
+  applyTypewriterInert,
   composedElements,
   FOCUSABLE_SELECTOR,
   holdTypewriterInert,
@@ -23,10 +24,8 @@ function updateInert(
       if (length && revealedIn(inner, control, revealed, prefixes) >= length)
         continue;
       hidden.add(control);
-      if (!held.has(control)) {
-        const release = holdTypewriterInert(control);
-        if (release) held.set(control, release);
-      }
+      if (!held.has(control)) held.set(control, holdTypewriterInert(control));
+      applyTypewriterInert(control);
     }
   }
   for (const [control, release] of held) {
@@ -132,6 +131,7 @@ defineMacro({
           'controls',
           'disabled',
           'type',
+          'inert',
         ],
       });
       measure();

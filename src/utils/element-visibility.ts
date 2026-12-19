@@ -287,21 +287,24 @@ export function isRendered(
 // A control can be clipped by several nested typewriters. Keep its native
 // focus suppressed until each of them releases it.
 const typewriterInert = new WeakMap<Element, number>();
+const TYPEWRITER_INERT_VALUE = 'spindle-typewriter';
 
-export function holdTypewriterInert(
-  control: Element,
-): (() => void) | undefined {
-  const count = typewriterInert.get(control);
-  if (count === undefined && control.hasAttribute('inert')) return;
-  control.setAttribute('inert', '');
-  typewriterInert.set(control, (count ?? 0) + 1);
+/** Keep the control inert if the author has not already set the attribute. */
+export function applyTypewriterInert(control: Element): void {
+  if (!control.hasAttribute('inert'))
+    control.setAttribute('inert', TYPEWRITER_INERT_VALUE);
+}
+
+export function holdTypewriterInert(control: Element): () => void {
+  typewriterInert.set(control, (typewriterInert.get(control) ?? 0) + 1);
   return () => {
     const remaining = typewriterInert.get(control)! - 1;
     if (remaining > 0) {
       typewriterInert.set(control, remaining);
     } else {
       typewriterInert.delete(control);
-      control.removeAttribute('inert');
+      if (control.getAttribute('inert') === TYPEWRITER_INERT_VALUE)
+        control.removeAttribute('inert');
     }
   };
 }
@@ -316,9 +319,11 @@ export function isReaderVisible(
     return false;
   for (let at: Element | null = el; at; at = composedParent(at)) {
     // Action visibility checks the typewriter's reveal separately.
+    const inert = at.getAttribute('inert');
     if (
       isHidden(at, false, summaries) ||
-      (at.hasAttribute('inert') && !typewriterInert.has(at))
+      (inert !== null &&
+        (inert !== TYPEWRITER_INERT_VALUE || !typewriterInert.has(at)))
     )
       return false;
   }

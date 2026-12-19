@@ -255,6 +255,29 @@ it('keeps unrevealed links out of the tab order until typing reaches them (#898)
   expect(await page.evaluate(() => Story.passage)).toBe('Next');
 });
 
+it('preserves changes to authored inert controls during typing', async () => {
+  await page.clock.install();
+  await boot({
+    StoryInterface: '{passage}',
+    Start:
+      '{type 1s}AB <a id="keep" href="#">Keep</a> <a id="release" href="#" inert>Release</a>{/type}',
+  });
+  await page.clock.pauseAt(new Date());
+  await page.evaluate(() => {
+    document.querySelector('#keep')!.setAttribute('inert', '');
+    document.querySelector('#release')!.removeAttribute('inert');
+  });
+
+  await page.keyboard.press('Tab');
+  expect(await page.evaluate(() => document.activeElement?.id)).toBe('');
+
+  await page.clock.runFor(20_000);
+  expect(await page.locator('#keep').getAttribute('inert')).toBe('');
+  expect(await page.locator('#release').getAttribute('inert')).toBeNull();
+  await page.keyboard.press('Tab');
+  expect(await page.evaluate(() => document.activeElement?.id)).toBe('release');
+});
+
 it('observes text and controls after their transparent parent becomes visible (#907)', async () => {
   await boot({
     StoryInterface: '{passage}',
