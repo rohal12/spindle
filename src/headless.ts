@@ -144,10 +144,11 @@ async function initializeStylesheets(
       for (const { name, value } of original.attributes)
         link.setAttribute(name, value);
       link.rel = 'stylesheet';
-      link.href = new URL(href, document.baseURI).href;
-      const url = new URL(link.href);
-      url.hash = '';
-      if (!sheets.has(url.href)) sheets.set(url.href, null);
+      const url = new URL(href, document.baseURI).href;
+      link.href = url;
+      // Happy DOM's fetch hook receives the full request URL, including its
+      // fragment. The import expander handles cycle detection separately.
+      if (!sheets.has(url)) sheets.set(url, null);
       loaded.add(link);
       await new Promise<void>((resolve, reject) => {
         link.addEventListener('load', () => resolve(), { once: true });
@@ -161,7 +162,7 @@ async function initializeStylesheets(
         );
         original.replaceWith(link);
       });
-      const error = sheets.get(url.href);
+      const error = sheets.get(url);
       if (error) throw error;
     }),
   );

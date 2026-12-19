@@ -77,23 +77,26 @@ it.each(['theme.css', () => `${base}/assets/theme.css`])(
   },
 );
 
-it('resolves imports relative to the redirected stylesheet URL (#911)', async () => {
-  const start = requests.length;
-  const session = await openPlaySession({
-    trusted: true,
-    html: html('<link rel="stylesheet" href="imports.css">'),
-  });
-  try {
-    expect((await session.observe()).text).toBe('Score: 13 / 13');
-    expect(requests.slice(start)).toEqual([
-      '/assets/imports.css',
-      '/theme/main.css',
-      '/theme/palette.css',
-    ]);
-  } finally {
-    await session.close();
-  }
-});
+it.each(['imports.css', 'imports.css#theme'])(
+  'resolves imports relative to the redirected stylesheet URL %s (#911)',
+  async (href) => {
+    const start = requests.length;
+    const session = await openPlaySession({
+      trusted: true,
+      html: html(`<link rel="stylesheet" href="${href}">`),
+    });
+    try {
+      expect((await session.observe()).text).toBe('Score: 13 / 13');
+      expect(requests.slice(start)).toEqual([
+        '/assets/imports.css',
+        '/theme/main.css',
+        '/theme/palette.css',
+      ]);
+    } finally {
+      await session.close();
+    }
+  },
+);
 
 it('preserves stylesheet order and skips disabled, alternate and unrelated links (#819)', async () => {
   const start = requests.length;
