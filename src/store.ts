@@ -1244,7 +1244,7 @@ export function missingPassage(
 }
 
 /** Throw if `payload` refers to a passage `storyData` does not have. */
-function assertPassagesExist(
+export function assertPassagesExist(
   storyData: StoryData | null | undefined,
   payload: SavePayload,
 ): void {

@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { IDBFactory } from 'fake-indexeddb';
 import { decodeSavePayload } from '../../src/saves/save-manager';
 import { render } from 'preact';
 import { act } from 'preact/test-utils';
@@ -16,7 +17,11 @@ import {
   renameSave,
   overwriteSave,
 } from '../../src/saves/save-manager';
-import { getBackend, getBackendType } from '../../src/saves/storage';
+import {
+  getBackend,
+  getBackendType,
+  resetBackend,
+} from '../../src/saves/storage';
 import { on as emitterOn } from '../../src/event-emitter';
 import type { StoryData, Passage as PassageData } from '../../src/parser';
 import type { SavePayload, SaveExport } from '../../src/saves/types';
@@ -135,6 +140,10 @@ describe('SaveManagerContent', () => {
     act(() => render(null, container));
     container.remove();
     vi.restoreAllMocks();
+    if (typeof indexedDB !== 'undefined') {
+      resetBackend();
+      vi.unstubAllGlobals();
+    }
   });
 
   it('renders with mode toggle', async () => {
@@ -441,38 +450,54 @@ describe('SaveManagerContent', () => {
       expect(clickSpy).toHaveBeenCalled();
     });
 
-    it('importing a valid save file adds it to the list', async () => {
-      // First create and export a save to get valid data
-      const ptId = useStoryStore.getState().playthroughId;
-      const record = await createSave(IFID, ptId, makePayload());
-      const exported = await exportSave(record.meta.id);
-      const fileContent = JSON.stringify(exported);
+    it.each(['Start', 'Removed'])(
+      'lists an imported save only when its history passage %s exists (#915)',
+      async (passage) => {
+        // First create and export a save to get valid data
+        const ptId = useStoryStore.getState().playthroughId;
+        const payload = makePayload();
+        if (passage !== 'Start') {
+          payload.history.push(payload.history[0]!);
+          payload.history[0] = { ...payload.history[0]!, passage };
+          payload.historyIndex = 1;
+        }
+        const record = await createSave(IFID, ptId, payload);
+        const exported = await exportSave(record.meta.id);
+        const fileContent = JSON.stringify(exported);
 
-      renderSaveManager(container, onClose);
-      await flush();
+        renderSaveManager(container, onClose);
+        await flush();
 
-      const beforeSlots = container.querySelectorAll('.save-slot').length;
+        const beforeSlots = container.querySelectorAll('.save-slot').length;
 
-      // Simulate file selection
-      const fileInput = container.querySelector(
-        'input[type="file"]',
-      ) as HTMLInputElement;
-      const file = new File([fileContent], 'save.json', {
-        type: 'application/json',
-      });
-      Object.defineProperty(fileInput, 'files', {
-        value: [file],
-        configurable: true,
-      });
+        // Simulate file selection
+        const fileInput = container.querySelector(
+          'input[type="file"]',
+        ) as HTMLInputElement;
+        const file = new File([fileContent], 'save.json', {
+          type: 'application/json',
+        });
+        Object.defineProperty(fileInput, 'files', {
+          value: [file],
+          configurable: true,
+        });
 
-      await act(async () => {
-        fileInput.dispatchEvent(new Event('change', { bubbles: true }));
-      });
-      await flush();
+        await act(async () => {
+          fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+        await flush();
 
-      const afterSlots = container.querySelectorAll('.save-slot').length;
-      expect(afterSlots).toBeGreaterThan(beforeSlots);
-    });
+        const afterSlots = container.querySelectorAll('.save-slot').length;
+        if (passage === 'Start') {
+          expect(afterSlots).toBe(beforeSlots + 1);
+        } else {
+          expect(afterSlots).toBe(beforeSlots);
+          expect(
+            container.querySelector('.saves-status.error')?.textContent,
+          ).toContain('passage "Removed"');
+        }
+      },
+    );
 
     it('shows "Save imported" status after successful import', async () => {
       const ptId = useStoryStore.getState().playthroughId;
@@ -881,9 +906,15 @@ describe('SaveManagerContent', () => {
   });
 
   describe('overwrite (Save Here)', () => {
-    it('overwrites existing save with current state', async () => {
-      const ptId = useStoryStore.getState().playthroughId;
-      await createSave(IFID, ptId, makePayload());
+    it('overwrites a save containing legacy metadata with current state (#909)', async () => {
+      vi.stubGlobal('indexedDB', new IDBFactory());
+      resetBackend();
+      await trackStorage();
+      const ptId = await startNewPlaythrough(IFID);
+      useStoryStore.setState({ playthroughId: ptId });
+      const record = await createSave(IFID, ptId, makePayload(), { day: 3 });
+      record.meta.custom.value = new Map([['a', 1]]);
+      await (await getBackend()).putSave(record);
 
       renderSaveManager(container, onClose);
       await flush();
@@ -895,17 +926,20 @@ describe('SaveManagerContent', () => {
       await act(() => saveModeBtn.click());
       await flush();
 
-      const saveHereBtns = [
-        ...container.querySelectorAll('.save-slot-action.primary'),
-      ].filter((b) => b.textContent === 'Save Here');
-      expect(saveHereBtns.length).toBeGreaterThan(0);
+      const saveHere = container.querySelector<HTMLElement>(
+        '.save-slot-action.primary',
+      );
+      expect(saveHere?.textContent).toBe('Save Here');
 
-      await act(async () => (saveHereBtns[0] as HTMLElement).click());
+      await act(async () => saveHere!.click());
       await flush();
 
       const status = container.querySelector('.saves-status');
       expect(status).not.toBeNull();
       expect(status!.textContent).toContain('Save overwritten');
+      expect((await exportSave(record.meta.id))?.save.meta.custom).toEqual({
+        day: 3,
+      });
     });
 
     it('lists a slot save overwritten after a restart under the current playthrough', async () => {

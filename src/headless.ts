@@ -10,7 +10,6 @@
 import { runInThisContext } from 'node:vm';
 import { register } from 'node:module';
 import { randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
 import { boot } from './index';
 import { readOnlyValue } from './execute-mutation';
 import { deepClone } from './structural';
@@ -20,6 +19,8 @@ import type { StoryAPI } from './story-api';
 import type { Observation } from './observe/observe';
 import type { Window as HappyDomWindow } from 'happy-dom';
 import { isJavaScriptType } from './utils/script-type';
+import { interceptStylesheetImports } from './headless-css';
+import { readHeadAsset } from './headless-assets';
 
 export interface BootStoryOptions {
   /**
@@ -106,7 +107,9 @@ async function initializeStylesheets(
   const view = document.defaultView;
   const settings = happyDomSettings();
   if (settings) settings.enableCSSFileLoading = true;
-  await Promise.all(
+  const sheets = new Map<string, Error | null>();
+  const stop = settings && interceptStylesheetImports(settings.fetch, sheets);
+  const loading = Promise.all(
     [...document.head.querySelectorAll('link[href]')].map(async (original) => {
       if (
         loaded.has(original) ||
@@ -141,7 +144,11 @@ async function initializeStylesheets(
       for (const { name, value } of original.attributes)
         link.setAttribute(name, value);
       link.rel = 'stylesheet';
-      link.href = new URL(href, document.baseURI).href;
+      const url = new URL(href, document.baseURI).href;
+      link.href = url;
+      // Happy DOM's fetch hook receives the full request URL, including its
+      // fragment. The import expander handles cycle detection separately.
+      if (!sheets.has(url)) sheets.set(url, null);
       loaded.add(link);
       await new Promise<void>((resolve, reject) => {
         link.addEventListener('load', () => resolve(), { once: true });
@@ -155,8 +162,15 @@ async function initializeStylesheets(
         );
         original.replaceWith(link);
       });
+      const error = sheets.get(url);
+      if (error) throw error;
     }),
   );
+  try {
+    await loading;
+  } finally {
+    stop?.();
+  }
 }
 
 /** Install head content inertly, then run author scripts in the boot realm. */
@@ -222,20 +236,10 @@ async function initializeHead(
       if (module) {
         await startHeadModule(moduleUrls.get(script)!, onError);
       } else {
-        let source = script.textContent ?? '';
-        if (sourceUrl !== undefined) {
-          const url = new URL(sourceUrl);
-          if (url.protocol === 'file:') {
-            source = await readFile(url, 'utf8');
-          } else {
-            const response = await fetch(url);
-            if (!response.ok)
-              throw new Error(
-                `spindle: Could not load head script ${sourceUrl}: ${response.status}`,
-              );
-            source = await response.text();
-          }
-        }
+        const source =
+          sourceUrl === undefined
+            ? (script.textContent ?? '')
+            : (await readHeadAsset(new URL(sourceUrl), 'script')).source;
         // Classic scripts share global lexical bindings too (let/const),
         // which separate eval or Function calls would discard.
         const current = Object.getOwnPropertyDescriptor(

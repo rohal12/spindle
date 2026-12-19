@@ -12,6 +12,7 @@ import {
   followSavedPlaythrough,
   issueStateReplacement,
   isStateReplacementSuperseded,
+  assertPassagesExist,
 } from '../../store';
 import { useStoryFields } from '../../hooks/use-story-fields';
 import type { SaveRecord } from '../../saves/types';
@@ -354,7 +355,9 @@ export function SaveManagerContent({
     try {
       const text = await file.text();
       const data = JSON.parse(text);
-      await importSave(data, ifid);
+      await importSave(data, ifid, (payload) =>
+        assertPassagesExist(storyData, payload),
+      );
       showStatus('Save imported');
       await refresh();
     } catch (err) {

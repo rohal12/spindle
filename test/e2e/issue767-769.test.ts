@@ -278,6 +278,48 @@ it('preserves changes to authored inert controls during typing', async () => {
   expect(await page.evaluate(() => document.activeElement?.id)).toBe('release');
 });
 
+it.each([false, true])(
+  'blocks new shadow controls until the typewriter finishes (existing root: %s, #910)',
+  async (existingRoot) => {
+    await page.clock.install();
+    await boot({
+      StoryInterface: '{passage}',
+      Start: '{type 10s}AB <span id="host"></span>{/type}',
+    });
+    await page.clock.pauseAt(new Date());
+    if (existingRoot) {
+      await page.evaluate(
+        () =>
+          document.querySelector('#host')!.attachShadow({ mode: 'open' }).mode,
+      );
+    }
+    await page.evaluate(() => {
+      const host = document.querySelector('#host')!;
+      const root = host.shadowRoot ?? host.attachShadow({ mode: 'open' });
+      root.innerHTML = '<button>Shadow choice</button>';
+    });
+
+    await page.keyboard.press('Tab');
+    expect(
+      await page.evaluate(
+        () =>
+          document.querySelector('#host')!.shadowRoot!.activeElement
+            ?.textContent,
+      ),
+    ).toBeUndefined();
+
+    await page.clock.runFor(40_000);
+    await page.keyboard.press('Tab');
+    expect(
+      await page.evaluate(
+        () =>
+          document.querySelector('#host')!.shadowRoot!.activeElement
+            ?.textContent,
+      ),
+    ).toBe('Shadow choice');
+  },
+);
+
 it('observes text and controls after their transparent parent becomes visible (#907)', async () => {
   await boot({
     StoryInterface: '{passage}',

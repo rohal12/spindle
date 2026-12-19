@@ -23,6 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Overwriting an older IndexedDB save keeps its portable metadata and drops legacy fields that cannot be exported as JSON (#909). The Saves dialog rejects backups that refer to removed passages before adding them to the list (#915).
+- Controls mounted in open shadow roots stay out of the keyboard tab order until their typewriter finishes (#910). Dynamic links that reappear keep generated action IDs unique (#914).
+- Play sessions wait for CSS imported by linked stylesheets before running author scripts and initializing the story (#911).
+- Settings changed in separate tabs persist independently (#912). Clearing saves preserves the new checkpoint written during restart (#913).
 - Imports that refer to removed passages reject before replacing a working save slot (#897). Save metadata must round-trip through JSON across storage backends (#905).
 - Controls inside a typewriter enter keyboard navigation once revealed (#898). Reader observations omit fully transparent authored text and controls (#907).
 - One-shot transitions set in `afternavigate` apply to the following navigation (#899). Clearing storage removes outgoing restart-hook saves, and restarting during deferred startup releases readiness when the new passage renders (#900, #902).

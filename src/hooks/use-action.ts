@@ -4,6 +4,7 @@ import { h, type ComponentChildren } from 'preact';
 import {
   registerAction,
   generateActionId,
+  reclaimActionId,
   OPTIONAL_ACTION_FIELDS,
   type ActionRegistration,
   type StoryAction,
@@ -88,9 +89,17 @@ export function useAction(opts: UseActionOptions): string {
 
   const authorId = opts.authorId || undefined;
   const lastAuthorId = useRef<string | undefined>(undefined);
-  if (!disabled && (!idRef.current || lastAuthorId.current !== authorId)) {
-    idRef.current = generateActionId(opts.type, opts.key, authorId);
-    lastAuthorId.current = authorId;
+  const omitted = useRef(false);
+  if (!disabled) {
+    if (
+      !idRef.current ||
+      lastAuthorId.current !== authorId ||
+      (omitted.current && !authorId && !reclaimActionId(idRef.current))
+    ) {
+      idRef.current = generateActionId(opts.type, opts.key, authorId);
+      lastAuthorId.current = authorId;
+    }
+    omitted.current = false;
   }
 
   const id = idRef.current;
@@ -115,6 +124,7 @@ export function useAction(opts: UseActionOptions): string {
   // Set when the registration below is new in this commit: it is current
   const fresh = useRef(false);
   useLayoutEffect(() => {
+    omitted.current = disabled;
     if (disabled) return;
     const own = registerAction(buildAction(), dialog, panel, opts.element);
     registration.current = own;
