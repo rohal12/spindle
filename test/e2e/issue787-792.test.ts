@@ -163,6 +163,34 @@ async function values() {
 }
 
 it.each(['button', 'programmatic'])(
+  'restores an initially unselected listbox on a %s reset (#919)',
+  async (method) => {
+    await boot({
+      StoryVariables: '$item = null',
+      Start:
+        '<form id="controls">{#list listbox $item}{option "Sword"}{option "Bow"}{/listbox}' +
+        '<button type="reset" id="reset-button">Reset</button></form>',
+    });
+    const list = page.locator('#list');
+    const selectedIndex = () =>
+      list.evaluate((select) => (select as HTMLSelectElement).selectedIndex);
+    expect(await selectedIndex()).toBe(-1);
+    for (const value of ['Bow', null]) {
+      if (value !== null) await list.selectOption(value);
+      expect(await page.evaluate(() => Story.get('item'))).toBe(value);
+      if (method === 'button') await page.locator('#reset-button').click();
+      else
+        await page.evaluate(() =>
+          document.querySelector<HTMLFormElement>('#controls')!.reset(),
+        );
+      await page.evaluate(() => Story.waitForActions());
+      expect(await page.evaluate(() => Story.get('item'))).toBeNull();
+      expect(await selectedIndex()).toBe(-1);
+    }
+  },
+);
+
+it.each(['button', 'programmatic'])(
   'commits a %s form reset atomically for cross-field watchers (#800)',
   async (method) => {
     await boot({

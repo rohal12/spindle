@@ -36,6 +36,7 @@ const definitions = new Map<string, SettingDef>();
 let values: Record<string, unknown> = createNamespace();
 let storageLoaded = false;
 let unsubscribeStoryData: (() => void) | null = null;
+const startupWrites = new Map<string, unknown>();
 
 const listeners = new Set<() => void>();
 let revision = 0;
@@ -53,8 +54,6 @@ export function subscribeSettings(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
-const settingsIfid = () =>
-  useStoryStore.getState().storyData?.ifid || 'unknown';
 const settingsPrefix = (ifid: string) =>
   `spindle.setting.${JSON.stringify(ifid)}.`;
 
@@ -90,12 +89,12 @@ function storedValues(ifid: string): Record<string, unknown> {
   return stored;
 }
 
-function persist(name: string, value: unknown): void {
+function persist(ifid: string, name: string, value: unknown): void {
   try {
     // Independent writes also preserve unrelated settings when both tabs
     // write at the same time. The old settings object serves as a fallback.
     localStorage.setItem(
-      `${settingsPrefix(settingsIfid())}${name}`,
+      `${settingsPrefix(ifid)}${name}`,
       JSON.stringify({ value }),
     );
   } catch {
@@ -108,7 +107,8 @@ function loadFromStorage(): void {
   // Settings registered from Story JavaScript run before store.init(), when
   // the IFID (and thus the storage key) is not known yet. Defer the load
   // until story data arrives instead of reading `spindle.unknown.settings`.
-  if (!useStoryStore.getState().storyData?.ifid) {
+  const ifid = useStoryStore.getState().storyData?.ifid;
+  if (!ifid) {
     if (!unsubscribeStoryData) {
       unsubscribeStoryData = useStoryStore.subscribe((state) => {
         if (!state.storyData?.ifid) return;
@@ -120,7 +120,13 @@ function loadFromStorage(): void {
     return;
   }
   storageLoaded = true;
-  values = createNamespace(values, storedValues(settingsIfid()));
+  values = createNamespace(values, storedValues(ifid));
+  // Explicit startup writes take precedence over persisted preferences.
+  for (const [name, value] of startupWrites) {
+    values[name] = value;
+    persist(ifid, name, value);
+  }
+  startupWrites.clear();
 }
 
 /** Register a setting, starting from its default unless it has a value. */
@@ -167,17 +173,20 @@ export const settings = {
   },
 
   /**
-   * Store a value, notify the settings controls, then emit `settingchanged`.
-   * Setting the value a setting already has changes nothing and emits
-   * nothing.
+   * Update a value, notify the settings controls, then emit `settingchanged`.
+   * Startup writes are persisted once the story IFID is available.
+   * Setting a value it already has emits nothing.
    */
   set(name: string, value: unknown): void {
+    loadFromStorage();
     const unchanged =
       hasOwn(values, name) &&
       (values[name] === value ||
         (values[name] !== values[name] && value !== value));
     values[name] = value;
-    persist(name, value);
+    const ifid = useStoryStore.getState().storyData?.ifid;
+    if (ifid) persist(ifid, name, value);
+    else startupWrites.set(name, value);
     if (unchanged) return;
     notify();
     emit('settingchanged', name, value);

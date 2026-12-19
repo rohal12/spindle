@@ -18,7 +18,8 @@ import { parseDelay } from '../../utils/parse-delay';
 import type { Span as SourceSpan } from '../../markup/tokens';
 import type { MacroArgs, ParameterDef } from '../../registry';
 import type { StoryState } from '../../store';
-import { noPassageError } from '../../runtime-errors';
+import { isSpecialPassage } from '../../passage-roles';
+import { noPassageError, specialPassageError } from '../../runtime-errors';
 import {
   parseMemberIdentifier,
   parseReferencePath,
@@ -448,7 +449,7 @@ export function passageTarget(arg: string): PassageTarget {
  * The passage a `passage` argument names (`{goto "Hall"}`, `{goto $room}`):
  * the value of its expression. Throws what evaluating it throws, and if no
  * passage of the story `state` holds has that name, an error naming it and
- * the current passage.
+ * the current passage. Navigation also rejects special passages.
  */
 export function evaluatePassageName(
   expr: string | undefined,
@@ -457,11 +458,13 @@ export function evaluatePassageName(
     storyData,
     currentPassage,
   }: Pick<StoryState, 'storyData' | 'currentPassage'>,
+  { navigation = false } = {},
 ): string {
   const name = String(evaluate(expr ?? ''));
   if (storyData && !storyData.passages.has(name)) {
     throw noPassageError(name, currentPassage);
   }
+  if (navigation && isSpecialPassage(name)) throw specialPassageError(name);
   return name;
 }
 

@@ -86,12 +86,13 @@ function subscribeFormReset(
   };
 }
 
-/** Native defaults belong to the binding's initial rendered control value. */
-function setResetDefault(control: FormControl): void {
+/** Set native defaults and return whether a select started unselected. */
+function setResetDefault(control: FormControl): boolean {
   if (control.tagName === 'SELECT') {
     const options = Array.from((control as HTMLSelectElement).options);
     const selected = options.map((option) => option.selected);
     options.forEach((option, i) => (option.defaultSelected = selected[i]!));
+    return !selected.includes(true);
   } else if (
     control.tagName === 'INPUT' &&
     ['checkbox', 'radio'].includes((control as HTMLInputElement).type)
@@ -103,6 +104,7 @@ function setResetDefault(control: FormControl): void {
     (control as HTMLInputElement | HTMLTextAreaElement).defaultValue =
       control.value;
   }
+  return false;
 }
 
 /**
@@ -126,7 +128,10 @@ export function useVariableAction(
   });
   const control = useRef<FormControl | null>(null);
   const [, refresh] = useState(0);
-  const initialized = useRef<FormControl | null>(null);
+  const initialized = useRef<{
+    element: FormControl;
+    unselected?: { value: unknown };
+  } | null>(null);
   const subscription = useRef<{
     element: FormControl;
     form: HTMLFormElement;
@@ -163,11 +168,15 @@ export function useVariableAction(
     subscription.current?.off();
     subscription.current = null;
     if (!element || !onReset) return;
-    if (initialized.current !== element) {
-      setResetDefault(element);
-      initialized.current = element;
+    if (initialized.current?.element !== element) {
+      initialized.current = { element };
+      // Native reset selects the first option when no option is defaultSelected.
+      if (setResetDefault(element)) {
+        initialized.current.unselected = { value: ctx.getValue!() };
+      }
     }
     if (!form) return;
+    const { unselected } = initialized.current;
     subscription.current = {
       element,
       form,
@@ -193,13 +202,19 @@ export function useVariableAction(
               // this binding. No-op writes and changes away and back count too.
               const value = changed
                 ? undefined
-                : resetValue.current.read!(snapshot);
+                : unselected
+                  ? unselected.value
+                  : resetValue.current.read!(snapshot);
               return () => {
                 if (control.current !== element || element.form !== form)
                   return;
                 // A trusted reset may have undone a handler's earlier render.
                 if (changed) refresh((version) => version + 1);
-                else resetValue.current.set!(value);
+                else {
+                  if (unselected)
+                    (element as HTMLSelectElement).selectedIndex = -1;
+                  resetValue.current.set!(value);
+                }
               };
             },
           };

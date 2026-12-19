@@ -28,6 +28,7 @@ defineMacro({
           ctx.args.passage,
           ctx.evaluate!,
           useStoryStore.getState(),
+          { navigation: true },
         );
       } catch (error) {
         failure = { error };

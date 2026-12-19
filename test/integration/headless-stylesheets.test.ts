@@ -98,6 +98,50 @@ it.each(['imports.css', 'imports.css#theme'])(
   },
 );
 
+it('awaits inline head styles before following scripts and preserves cascade order (#918)', async () => {
+  const start = requests.length;
+  const session = await openPlaySession({
+    trusted: true,
+    html: html(`
+      <style type="text/less">@import "ignored.less";</style>
+      <style media="print">@import "ignored.css";</style>
+      <style>
+        @import "";
+        @import url(" ");
+        @import "http://[";
+        @import "theme.css";
+        :root { --initial-score: 9; background-image: url("//["); }
+      </style>`),
+  });
+  try {
+    expect((await session.observe()).text).toBe('Score: 9 / 9');
+    expect(requests.slice(start)).toEqual(['/assets/theme.css']);
+  } finally {
+    await session.close();
+  }
+});
+
+it('awaits Story Stylesheet imports before Story JavaScript and defaults (#918)', async () => {
+  const start = requests.length;
+  const session = await openPlaySession({
+    trusted: true,
+    html: html('').replace(
+      '</tw-storydata>',
+      `<style type="text/twine-css">@import "theme.css";</style>
+      <script type="text/twine-javascript">
+        globalThis.headScore = globalThis.headScore * 10 +
+          Number(getComputedStyle(document.documentElement).getPropertyValue('--initial-score') || 0);
+      </script></tw-storydata>`,
+    ),
+  });
+  try {
+    expect((await session.observe()).text).toBe('Score: 7 / 7');
+    expect(requests.slice(start)).toEqual(['/assets/theme.css']);
+  } finally {
+    await session.close();
+  }
+});
+
 it('preserves stylesheet order and skips disabled, alternate and unrelated links (#819)', async () => {
   const start = requests.length;
   const session = await openPlaySession({

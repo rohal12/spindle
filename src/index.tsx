@@ -140,9 +140,7 @@ function markupErrors(
  * first passage is shown. Call once per page (module state is global).
  * The browser story format calls it from `main.tsx`.
  */
-export function boot() {
-  const storyData = parseStoryData();
-
+export function boot(storyData = parseStoryData()) {
   // Inject built-in styles with an id so they can be disabled at runtime
   const builtinStyle = document.createElement('style');
   builtinStyle.id = 'spindle-styles';

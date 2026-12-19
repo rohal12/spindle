@@ -1,4 +1,4 @@
-import { glob, readFile, stat } from 'node:fs/promises';
+import { glob, open, readFile, stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type * as TweeTs from '@rohal12/twee-ts';
@@ -160,21 +160,29 @@ export async function resolveStoryHtmlWith(
   input: StoryInput,
   env: ResolveEnv,
 ): Promise<ResolvedStory> {
-  let html: string;
+  let html: string | undefined;
   let documentUrl: string | undefined;
   if ('html' in input) {
     html = input.html;
-  } else if (HTML_PATH.test(input.path)) {
-    try {
-      html = await readFile(input.path, 'utf8');
-      documentUrl = pathToFileURL(input.path).href;
-    } catch (err) {
-      throw new Error(
-        `spindle: cannot read story ${input.path}: ${errorMessage(err)}`,
-      );
-    }
   } else {
-    html = await compileTwee(input.path, env);
+    if (HTML_PATH.test(input.path)) {
+      try {
+        const file = await open(input.path, 'r');
+        try {
+          if (!(await file.stat()).isDirectory()) {
+            html = await file.readFile('utf8');
+            documentUrl = pathToFileURL(input.path).href;
+          }
+        } finally {
+          await file.close();
+        }
+      } catch (err) {
+        throw new Error(
+          `spindle: cannot read story ${input.path}: ${errorMessage(err)}`,
+        );
+      }
+    }
+    html ??= await compileTwee(input.path, env);
   }
   const notes: string[] = [];
   const compiledWith = storyFormatVersion(html);
