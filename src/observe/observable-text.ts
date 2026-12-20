@@ -398,7 +398,13 @@ export function observableText(
       return;
     }
     if (block) endLine();
+    const start = out.length;
     for (const c of children) walk(c, whiteSpace, instanceRoot);
+    if (block && out.length === start && rowsWithCells.has(child)) {
+      // A row with one empty cell still occupies a line between other rows.
+      preserved.push({ start, end: start + 1, trimBefore: true });
+      out += '\n';
+    }
     if (block) endLine();
   };
 

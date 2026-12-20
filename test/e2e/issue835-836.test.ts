@@ -107,15 +107,16 @@ it('rejects direct and included context stylesheets while passage styles support
   );
 });
 
-it('keeps authored table cells together and preserves empty columns (#947)', async () => {
+it('keeps authored table cells together and preserves empty cells and rows (#947)', async () => {
   await boot({
     StoryVariables: '$n = 0',
     Start: `<table><tr><td>North</td><td>South</td></tr>
       <tr><td>{$n}</td><td>{$n+1}</td><td></td></tr>
+      <tr><td></td></tr><tr><td></td></tr>
       <tr><td></td><td>End</td><td></td></tr></table>`,
   });
   expect(await page.evaluate(() => Story.observe().text)).toBe(
-    'North\tSouth\n0\t1\t\n\tEnd\t',
+    'North\tSouth\n0\t1\t\n\n\n\tEnd\t',
   );
 });
 
