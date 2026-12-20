@@ -26,7 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Headless classic scripts see the base URL and stylesheets in effect at their position in the head (#941).
 - Prose wrapping consumes separator spaces without creating Markdown hard breaks (#942).
 - Clearing IndexedDB saves commits across all stores even while another tab has the database open (#943).
-- StoryContext styles stay within its own rendered content, including styles from included passages (#944).
+- StoryContext rejects stylesheets in its markup, including those from included passages, so observations cannot restyle the live passage (#944).
 - Headless play preserves relative image and font URLs from valid declarations in malformed imported stylesheets (#945).
 - Passage styles accept minified CSS declarations and still interpolate story values (#946).
 - Observations preserve tabs between table cells, including plain-text and empty cells (#947).

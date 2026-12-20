@@ -4,7 +4,8 @@ import {
   type ComponentChildren,
   type RefObject,
 } from 'preact';
-import { useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useContext, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { DisplayOnlyContext } from '../display-only';
 
 export function isHtmlEncoding(value: unknown): boolean {
   return (
@@ -19,6 +20,17 @@ export function authorElement(
   children: ComponentChildren,
   math: boolean,
 ) {
+  if (tag === 'style' || tag === 'link') {
+    return (
+      <AuthorStyleOrLink
+        key={attributes.key as string | number | undefined}
+        tag={tag}
+        attributes={attributes}
+      >
+        {children}
+      </AuthorStyleOrLink>
+    );
+  }
   return math && tag === 'annotation-xml' ? (
     <HtmlAnnotation
       key={attributes.key as string | number | undefined}
@@ -29,6 +41,34 @@ export function authorElement(
   ) : (
     h(tag, attributes, children)
   );
+}
+
+/** Context markup may use page styles, but mounting a sheet there would
+ * change the page. Check the resolved rel in case it is interpolated.
+ */
+function AuthorStyleOrLink({
+  tag,
+  attributes,
+  children,
+}: {
+  tag: 'style' | 'link';
+  attributes: Record<string, unknown>;
+  children: ComponentChildren;
+}) {
+  const displayOnly = useContext(DisplayOnlyContext);
+  const rel = attributes.REL ?? attributes.rel;
+  if (
+    displayOnly &&
+    (tag === 'style' ||
+      (typeof rel === 'string' &&
+        rel
+          .toLowerCase()
+          .split(/[ \t\n\f\r]+/)
+          .includes('stylesheet')))
+  ) {
+    return <span class="error">StoryContext cannot mount a stylesheet.</span>;
+  }
+  return h(tag, attributes, children);
 }
 
 /**

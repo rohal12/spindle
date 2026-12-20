@@ -102,13 +102,8 @@ export function storyContextElement(): Element | null {
 
   const hidden = document.createElement('div');
   hidden.style.display = 'none';
-  const host = document.createElement('div');
-  hidden.appendChild(host);
-  // A stylesheet anywhere in the context tree, including in an include,
-  // should apply within the context without changing the live passage.
-  const shadow = host.attachShadow({ mode: 'open' });
   const el = document.createElement('div');
-  shadow.appendChild(el);
+  hidden.appendChild(el);
   document.body.appendChild(hidden);
   container = el;
   wrapper = hidden;

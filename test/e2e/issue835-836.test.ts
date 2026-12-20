@@ -80,24 +80,27 @@ it('inherits stylesheet whitespace and reflects live overrides (#835)', async ()
   expect(changed.dialogs).toEqual([{ passage: 'Popup', text: 'A B\nC' }]);
 });
 
-it('contains direct and included context styles while keeping inline interpolation (#944, #946)', async () => {
+it('rejects direct and included context stylesheets while passage styles support interpolation (#944, #946)', async () => {
   await boot({
-    StoryVariables: '$display = "none"',
+    StoryVariables: '$color = "red"\n$relation = "stylesheet"',
     Start:
-      '<style>.colored{color:red}</style><span class="colored">Visible words</span> ' +
+      '<style>.colored{color:{$color}}</style><span class="colored">Visible words</span> ' +
       '<span class="include-hidden">Also visible</span>',
     StoryContext:
-      '<style>.colored{display:{$display}}</style>' +
-      '<span class="colored">Hidden in context</span>{include "Context detail"}',
+      '<style>.colored{display:none}</style>' +
+      '<link REL="{$relation}" href="data:text/css,.colored%7Bdisplay:none%7D">' +
+      '{include "Context detail"}',
     'Context detail':
-      '<style>.include-hidden{display:none}</style>' +
-      '<span class="include-hidden">Also hidden</span>Context',
+      '<style>.include-hidden{display:none}</style>Context detail',
   });
   const visible = page.locator('.passage .colored');
   expect(await visible.innerText()).toBe('Visible words');
   const observed = await page.evaluate(() => Story.observe());
   expect(observed.text).toBe('Visible words Also visible');
-  expect(observed.context).toBe('Context');
+  expect(observed.context).toContain('Context detail');
+  expect(observed.errors).toEqual(
+    Array(3).fill('StoryContext cannot mount a stylesheet.'),
+  );
   expect(await visible.isVisible()).toBe(true);
   expect(await visible.evaluate((el) => getComputedStyle(el).color)).toBe(
     'rgb(255, 0, 0)',

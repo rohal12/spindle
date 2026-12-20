@@ -41,7 +41,7 @@ describe('bootStory with a StoryContext passage', () => {
 
   it('mounts it again when the page lost the element', async () => {
     const el = storyContextElement()!;
-    (el.getRootNode() as ShadowRoot).host.remove();
+    el.parentElement!.remove();
     const again = storyContextElement()!;
     expect(again).not.toBe(el);
     expect(again.isConnected).toBe(true);
@@ -52,13 +52,13 @@ describe('bootStory with a StoryContext passage', () => {
 
   it('unmounts the lost tree and removes its hidden wrapper', async () => {
     const el = storyContextElement()!;
-    const hidden = (el.getRootNode() as ShadowRoot).host.parentElement!;
+    const hidden = el.parentElement!;
     // The element alone leaves the page; its wrapper stays
     el.remove();
     const again = storyContextElement()!;
     expect(again).not.toBe(el);
     expect(hidden.isConnected).toBe(false);
     expect(el.childNodes).toHaveLength(0);
-    expect(again.isConnected).toBe(true);
+    expect(again.parentElement!.isConnected).toBe(true);
   });
 });
