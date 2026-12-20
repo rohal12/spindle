@@ -16,6 +16,7 @@
 //   rawBodyEnd(input, bodyStart, name)  index of the { of the {/name} that
 //       ends a raw (JavaScript) body, or -1
 //   isBlock(name), isRaw(name)  whether a macro takes a body / a raw body
+//   isStandalone(name)  whether a macro has an explicit implementation
 //   isCodeAttribute(name)  whether an attribute value is code (onclick)
 //
 // SIGIL_SCOPES and withSelectors come from tokens.ts (see grammar-shared.ts)
@@ -225,11 +226,12 @@ TokenItem
   / Literal
 
 /** A minified rule can start right at its first declaration, as in {color:red}.
- * Consume only the CSS brace, leaving Spindle values inside the rule active.
+ * Consume only the CSS brace. Registered macro names can also contain a colon.
  */
 StyleDeclarationStart
   = &{ return htmlTextTag === 'style'; }
     "{" &([a-zA-Z] [a-zA-Z0-9_-]* (_c / "/*" (!"*/" .)* "*/")* ":")
+    !(name:MacroName &{ return hooks.isStandalone?.(name.toLowerCase()); })
     { return lexeme('text', location(), { value: LB }); }
 
 /** The closing tag that ends a raw body. */

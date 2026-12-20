@@ -599,6 +599,11 @@ describe('formatPassage', () => {
     ).toBe('One phrase\nanother  \nnext\n');
   });
 
+  it('keeps a literal backslash from becoming a hard break when wrapping (#942)', async () => {
+    const passage = String.raw`One phrase\   another`;
+    expect(await fmt(passage, { maxLineLength: 13 })).toBe(`${passage}\n`);
+  });
+
   it.each([25, 80])(
     'keeps inline HTML attributes intact at width %i (#608)',
     async (maxLineLength) => {

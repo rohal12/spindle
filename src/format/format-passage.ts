@@ -703,6 +703,7 @@ const NO_WRAP = new Set([
   'link',
   'image',
 ]);
+const WRAP_BOUNDARIES = new Set([...NO_WRAP, 'hardBreakEscape']);
 
 /**
  * Wrap lines that exceed maxLen at word boundaries.
@@ -748,11 +749,11 @@ function wrapLines(
     }
 
     const wrapped = wordWrap(trimmed, maxLen, indent);
-    // A new line before inline punctuation can turn prose into a heading,
-    // list, quote, fence, etc. Keep the source line when wrapping adds syntax.
+    // A wrap can turn inline punctuation into block syntax or make a literal
+    // backslash escape the new line. Keep the source line in those cases.
     if (
       wrapped.length > 1 &&
-      markdownLines(wrapped.join('\n'), isBlock, NO_WRAP).size
+      markdownLines(wrapped.join('\n'), isBlock, WRAP_BOUNDARIES).size
     ) {
       result.push(line);
       continue;
