@@ -54,13 +54,15 @@ export function subscribeSettings(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
+const SETTINGS_PREFIX = 'spindle.setting.';
 const settingsPrefix = (ifid: string) =>
-  `spindle.setting.${JSON.stringify(ifid)}.`;
+  `${SETTINGS_PREFIX}${JSON.stringify(ifid)}.`;
+const legacySettingsKey = (ifid: string) => `spindle.${ifid}.settings`;
 
 function storedValues(ifid: string): Record<string, unknown> {
   const stored = createNamespace();
   try {
-    const raw = localStorage.getItem(`spindle.${ifid}.settings`);
+    const raw = localStorage.getItem(legacySettingsKey(ifid));
     const parsed: unknown = raw ? JSON.parse(raw) : null;
     if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed))
       Object.assign(stored, parsed);
@@ -127,6 +129,26 @@ function loadFromStorage(): void {
     persist(ifid, name, value);
   }
   startupWrites.clear();
+}
+
+/** Clear every story's stored settings before the new run starts. */
+export function clearSettings(): void {
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (
+        key.startsWith(SETTINGS_PREFIX) ||
+        /^spindle\..*\.settings$/s.test(key)
+      ) {
+        localStorage.removeItem(key);
+      }
+    }
+  } catch {
+    // Preferences can still be reset in memory when storage is unavailable.
+  }
+  values = createNamespace();
+  for (const [name, def] of definitions) values[name] = def.config.default;
+  startupWrites.clear();
+  notify();
 }
 
 /** Register a setting, starting from its default unless it has a value. */

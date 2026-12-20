@@ -21,6 +21,7 @@ import type {
 } from './saves/types';
 import { executeStoryInit } from './story-init';
 import { emit, type NavigationKind } from './event-emitter';
+import { clearSettings } from './settings';
 import {
   resetTriggers,
   checkTriggersOnNavigation,
@@ -709,7 +710,8 @@ function knownPlaythroughId(): string {
  * switch establishes.
  */
 export function resolvePlaythroughId(): Promise<string> {
-  if (leavingPlaythrough) return leavingPlaythrough;
+  if (leavingPlaythrough?.generation === playthroughGeneration)
+    return leavingPlaythrough.id;
   const current = knownPlaythroughId();
   return playthroughSetup.then((established) => current || established);
 }
@@ -717,9 +719,11 @@ export function resolvePlaythroughId(): Promise<string> {
 /**
  * While the `beforeload` handlers of a load from a slot run, the playthrough
  * the game is leaving: the saves they issue describe that game, even while
- * its pending playthrough switch is being resolved (#416).
+ * its pending playthrough switch is being resolved (#416). If a handler
+ * restarts the game, startup saves follow the new playthrough instead.
  */
-let leavingPlaythrough: Promise<string> | null = null;
+let leavingPlaythrough: { id: Promise<string>; generation: number } | null =
+  null;
 
 function setPlaythroughId(id: string): void {
   if (useStoryStore.getState().playthroughId === id) return;
@@ -832,11 +836,15 @@ function prepareLoad(
   assertTrustedWatchers(payload.watchers ?? []);
   assertTrustedWatchers(payload.replayWatchers ?? []);
   applyReplacement(replacement);
-  leavingPlaythrough = leaving;
+  const outer = leavingPlaythrough;
+  leavingPlaythrough = leaving && {
+    id: leaving,
+    generation: playthroughGeneration,
+  };
   try {
     emit('beforeload', slot);
   } finally {
-    leavingPlaythrough = null;
+    leavingPlaythrough = outer;
   }
 }
 
@@ -1896,7 +1904,11 @@ export const useStoryStore = create<StoryState>()(
       clearAndRestart(
         get,
         set,
-        smClearAllData,
+        () => {
+          const cleared = smClearAllData();
+          clearSettings();
+          return cleared;
+        },
         'spindle: failed to clear all data',
       ),
 

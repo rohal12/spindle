@@ -93,6 +93,43 @@ describe('awaitable Story.save / deleteSave / load', () => {
     expect(Story.passage).toBe('Room');
   });
 
+  it('keeps startup saves in the run restarted by beforeload (#924)', async () => {
+    let backup: Promise<void> | undefined;
+    let startup: Promise<void> | undefined;
+    let restartingFromLoad = false;
+    Story.on('storyinit', () => {
+      if (restartingFromLoad) startup = Story.save('startup');
+    });
+    Story.goto('Room');
+    await Story.save('first');
+    Story.restart();
+    await Story.save('second');
+    const outgoing = (await Story.exportSave('second'))!.save.meta
+      .playthroughId;
+
+    Story.on('beforeload', () => {
+      backup = Story.save('backup');
+      restartingFromLoad = true;
+      Story.restart();
+    });
+    await Story.load('first');
+    await Promise.all([backup, startup]);
+    await Story.save('third');
+
+    expect(Story.passage).toBe('Start');
+    expect((await Story.exportSave('backup'))?.save.meta.playthroughId).toBe(
+      outgoing,
+    );
+    const restarted = (await Story.exportSave('third'))!.save.meta
+      .playthroughId;
+    expect(restarted).not.toBe(outgoing);
+    expect((await Story.exportSave('startup'))?.save.meta.playthroughId).toBe(
+      restarted,
+    );
+    await Story.storage.deletePlaythrough(outgoing);
+    expect(await Story.getSaveInfo('startup')).not.toBeNull();
+  });
+
   // Found by the save model property test (test/property/saves-model)
   it('deleting the current playthrough moves the game to a new one', async () => {
     const ifid = useStoryStore.getState().storyData!.ifid;

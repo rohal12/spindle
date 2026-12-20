@@ -62,9 +62,16 @@ export async function resolve(specifier, context, nextResolve) {
 export async function load(url, context, nextLoad) {
   const entry = inline.get(url);
   if (entry) {
+    const hashbang =
+      /^#![^\r\n\u2028\u2029]*(?:\r\n|[\r\n\u2028\u2029]|$)/.exec(
+        entry.source,
+      )?.[0];
+    const assignment = `import.meta.url = ${JSON.stringify(entry.url)};\n`;
     return {
       format: 'module',
-      source: `import.meta.url = ${JSON.stringify(entry.url)};\n${entry.source}`,
+      source: hashbang
+        ? `${hashbang}${hashbang.length === entry.source.length ? '\n' : ''}${assignment}${entry.source.slice(hashbang.length)}`
+        : assignment + entry.source,
       shortCircuit: true,
     };
   }

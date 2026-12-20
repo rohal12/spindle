@@ -88,10 +88,13 @@ export interface SaveExport {
 const INVALID_FILE = 'Invalid save file format';
 
 /** Snapshot metadata in the same form on disk and in JSON backups. */
-export function portableCustom(custom: unknown): Record<string, unknown> {
+export function portableCustom(
+  custom: unknown,
+  { allowLossy = false } = {},
+): Record<string, unknown> {
   try {
     const json: unknown = JSON.parse(JSON.stringify(custom));
-    if (isRecord(json) && deepEqual(custom, json)) return json;
+    if (isRecord(json) && (allowLossy || deepEqual(custom, json))) return json;
   } catch {
     // Thrown serialization errors and lossy JSON conversions use one message.
   }

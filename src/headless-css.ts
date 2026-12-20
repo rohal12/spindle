@@ -1,4 +1,11 @@
 import type { BrowserWindow, Window } from 'happy-dom';
+import {
+  AttributeAction,
+  isTraversal,
+  parse as parseSelector,
+  SelectorType,
+  type Selector,
+} from 'css-what';
 import { atRule, parse, type Root } from 'postcss';
 import valueParser, { type Node } from 'postcss-value-parser';
 import { readHeadAsset } from './headless-assets';
@@ -91,6 +98,192 @@ function urlValue(node: Node | undefined): string | undefined {
   return undefined;
 }
 
+function cssTokens(nodes: Node[]): Node[] {
+  return nodes.filter(
+    (node) => node.type !== 'space' && node.type !== 'comment',
+  );
+}
+
+// Happy DOM's matches() returns false for both unknown pseudo-classes and
+// supported selectors that happen not to match. Check common CSS pseudos
+// explicitly when a working CSS.supports() is unavailable.
+const simplePseudos = new Set(
+  (
+    'active any-link autofill checked default defined disabled empty enabled ' +
+    'first-child first-of-type focus focus-visible focus-within fullscreen ' +
+    'host hover in-range indeterminate invalid last-child last-of-type link ' +
+    'modal only-child only-of-type open optional out-of-range placeholder-shown ' +
+    'read-only read-write required root scope target valid visited'
+  ).split(' '),
+);
+const legacyPseudoElements = new Set([
+  'after',
+  'before',
+  'first-letter',
+  'first-line',
+]);
+const pseudoElements = new Set([
+  ...legacyPseudoElements,
+  'marker',
+  'placeholder',
+  'selection',
+]);
+const selectorListPseudos = new Set([
+  'has',
+  'host',
+  'host-context',
+  'is',
+  'not',
+  'where',
+]);
+const nthPseudos = new Set([
+  'nth-child',
+  'nth-last-child',
+  'nth-of-type',
+  'nth-last-of-type',
+]);
+
+function supportedSelectorToken(token: Selector): boolean {
+  if (token.type === SelectorType.PseudoElement) {
+    return token.data === null && pseudoElements.has(token.name);
+  }
+  if (token.type === SelectorType.Pseudo) {
+    if (token.data === null)
+      return (
+        simplePseudos.has(token.name) || legacyPseudoElements.has(token.name)
+      );
+    if (Array.isArray(token.data)) {
+      return (
+        selectorListPseudos.has(token.name) &&
+        token.data.every((group) =>
+          supportedSelector(group, token.name === 'has'),
+        )
+      );
+    }
+    if (nthPseudos.has(token.name)) {
+      const nth =
+        /^(?:odd|even|[+-]?\d+|[+-]?\d*n(?:\s*[+-]\s*\d+)?)(?:\s+of\s+([\s\S]+))?$/i.exec(
+          token.data.trim(),
+        );
+      if (!nth) return false;
+      return (
+        !nth[1] ||
+        (token.name.endsWith('-child') &&
+          parseSelector(nth[1]).every((group) => supportedSelector(group)))
+      );
+    }
+    return (
+      (token.name === 'lang' || token.name === 'dir') && !!token.data.trim()
+    );
+  }
+  if (token.type === SelectorType.Attribute)
+    return token.action !== AttributeAction.Not;
+  return (
+    token.type !== SelectorType.Parent &&
+    token.type !== SelectorType.ColumnCombinator
+  );
+}
+
+function supportedSelector(tokens: Selector[], relative = false): boolean {
+  return (
+    tokens.length > 0 &&
+    (relative || !isTraversal(tokens[0]!)) &&
+    !isTraversal(tokens[tokens.length - 1]!) &&
+    tokens.every(supportedSelectorToken)
+  );
+}
+
+function matchesSelectorSupport(nodes: Node[]): boolean {
+  try {
+    const selectors = parseSelector(valueParser.stringify(nodes));
+    return selectors.length === 1 && supportedSelector(selectors[0]!);
+  } catch {
+    return false;
+  }
+}
+
+function matchesDeclaration(probe: HTMLElement, query: string): boolean {
+  try {
+    const sheet = parse(`a{${query}}`);
+    const rule = sheet.first;
+    if (
+      sheet.nodes.length !== 1 ||
+      rule?.type !== 'rule' ||
+      rule.raws.semicolon
+    )
+      return false;
+    const declarations = rule.nodes.filter((node) => node.type !== 'comment');
+    const declaration = declarations[0];
+    if (declarations.length !== 1 || declaration?.type !== 'decl') return false;
+    const property = cssUnescape(declaration.prop);
+    if (
+      property.startsWith('--') &&
+      property.length > 2 &&
+      !declaration.value.trim()
+    )
+      return true;
+    const name = property.startsWith('--') ? property : property.toLowerCase();
+    probe.style.setProperty(name, declaration.value);
+    const supported = !!probe.style.getPropertyValue(name);
+    probe.style.removeProperty(name);
+    return supported;
+  } catch {
+    return false;
+  }
+}
+
+function matchesSupports(condition: Node[]): boolean {
+  const css = document.defaultView?.CSS;
+  const query = valueParser.stringify(condition);
+  if (css?.supports && !css.supports('(spindle-unknown-property: value)')) {
+    // @import also allows a bare declaration inside supports().
+    return css.supports(query) || css.supports(`(${query})`);
+  }
+
+  // Happy DOM's CSS.supports() always returns true. Its declaration parser
+  // does validate property names and values, so use that for feature tests.
+  const probe = document.createElement('div');
+  function evaluate(nodes: Node[]): boolean {
+    const terms = cssTokens(nodes);
+    const [first, second] = terms;
+    if (
+      first?.type === 'word' &&
+      terms.some((term) => term.type === 'div' && term.value === ':')
+    )
+      return matchesDeclaration(probe, valueParser.stringify(nodes));
+    if (first?.type === 'word' && first.value.toLowerCase() === 'not') {
+      return (
+        terms.length === 2 &&
+        second?.type === 'function' &&
+        !second.unclosed &&
+        !evaluate([second])
+      );
+    }
+    if (terms.length === 1 && first?.type === 'function' && !first.unclosed) {
+      if (first.value === '') return evaluate(first.nodes);
+      if (first.value.toLowerCase() === 'selector')
+        return matchesSelectorSupport(first.nodes);
+      return false;
+    }
+    const operator = second?.type === 'word' && second.value.toLowerCase();
+    if (operator !== 'and' && operator !== 'or') return false;
+    if (
+      terms.length % 2 === 0 ||
+      !terms.every((term, index) =>
+        index % 2 === 0
+          ? term.type === 'function' && !term.unclosed
+          : term.type === 'word' && term.value.toLowerCase() === operator,
+      )
+    )
+      return false;
+    const operands = terms.filter((_, index) => index % 2 === 0);
+    return operator === 'and'
+      ? operands.every((term) => evaluate([term]))
+      : operands.some((term) => evaluate([term]));
+  }
+  return evaluate(condition);
+}
+
 async function expand(
   source: string,
   url: URL,
@@ -110,9 +303,7 @@ async function expand(
     if ((name === 'charset' || name === 'layer') && !node.nodes) continue;
     // Imports only take effect before ordinary rules and block at-rules.
     if (name !== 'import' || node.nodes) break;
-    const parts = valueParser(node.params).nodes.filter(
-      (part) => part.type !== 'space' && part.type !== 'comment',
-    );
+    const parts = cssTokens(valueParser(node.params).nodes);
     const href = urlValue(parts.shift());
     const target = href && !/^[\t\n\f\r ]*$/.test(href) && URL.parse(href, url);
     if (!target) {
@@ -128,12 +319,16 @@ async function expand(
     const layer =
       parts[0]?.value.toLowerCase() === 'layer' ? parts.shift() : undefined;
     const condition = parts[0];
-    const supports =
+    if (
       condition?.type === 'function' &&
       condition.value.toLowerCase() === 'supports'
-        ? valueParser.stringify(condition.nodes)
-        : undefined;
-    if (supports !== undefined) parts.shift();
+    ) {
+      parts.shift();
+      if (condition.unclosed || !matchesSupports(condition.nodes)) {
+        node.remove();
+        continue;
+      }
+    }
     const media = parts.length ? node.params.slice(parts[0]!.sourceIndex) : '';
     const asset = await readHeadAsset(target, 'stylesheet');
     if (importedFrom.has(asset.url.href)) {
@@ -155,14 +350,6 @@ async function expand(
     if (media)
       replacement = [
         atRule({ name: 'media', params: media, nodes: replacement }),
-      ];
-    if (supports)
-      replacement = [
-        atRule({
-          name: 'supports',
-          params: `(${supports})`,
-          nodes: replacement,
-        }),
       ];
     if (layer)
       replacement = [

@@ -3,7 +3,7 @@ import { editStored, editStoredRaw } from '../support/encoded-payload';
 import { SAVE_FORMAT_VERSION } from '../../src/saves/format';
 import { IDBFactory } from 'fake-indexeddb';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { decodeSavePayload } from '../../src/saves/save-manager';
+import { decodeSavePayload, exportSave } from '../../src/saves/save-manager';
 import { useStoryStore, _resetRuntimePhase } from '../../src/store';
 import { installStoryAPI, type StoryAPI } from '../../src/story-api';
 import { getBackend, resetBackend } from '../../src/saves/storage';
@@ -79,6 +79,41 @@ describe.each(BACKENDS)('Story.exportSave / importSave ($name)', (backend) => {
     resetBackend();
   });
 
+  it.skipIf(backend.name === 'memory')(
+    'resets preferences across stories before restart and keeps new startup writes (#928)',
+    async () => {
+      const setting = (story: string, name: string) =>
+        `spindle.setting.${JSON.stringify(story)}.${name}`;
+      localStorage.setItem('spindle.other.settings', '{"mode": false}');
+      localStorage.setItem(setting('other', 'mode'), '{"value":false}');
+      localStorage.setItem('unrelated-setting', 'keep');
+      Story.settings.addToggle('reset-mode', { label: 'Mode', default: true });
+      Story.settings.set('reset-mode', false);
+      let atRestart: unknown;
+      const off = Story.on('storyinit', () => {
+        atRestart = Story.settings.get('reset-mode');
+        Story.settings.set('from-startup', 'new');
+      });
+
+      try {
+        await Story.storage.clearAllData();
+
+        expect(atRestart).toBe(true);
+        expect(Story.settings.get('reset-mode')).toBe(true);
+        expect(localStorage.getItem(setting(ifid, 'reset-mode'))).toBeNull();
+        expect(localStorage.getItem('spindle.other.settings')).toBeNull();
+        expect(localStorage.getItem(setting('other', 'mode'))).toBeNull();
+        expect(localStorage.getItem('unrelated-setting')).toBe('keep');
+        expect(localStorage.getItem(setting(ifid, 'from-startup'))).toBe(
+          '{"value":"new"}',
+        );
+      } finally {
+        off();
+        localStorage.removeItem('unrelated-setting');
+      }
+    },
+  );
+
   it('exports a slot as a portable SaveExport', async () => {
     Story.set('hp', 42);
     await saveTo('slot-1', { day: 3 });
@@ -128,6 +163,39 @@ describe.each(BACKENDS)('Story.exportSave / importSave ($name)', (backend) => {
       expect(await Story.getSaveInfo('working')).toEqual(original);
     }
   });
+
+  it.skipIf(backend.name !== 'indexeddb')(
+    'exports legacy JSON representations and drops unserializable fields without rewriting the save (#925)',
+    async () => {
+      await Story.save('legacy', { day: 3 });
+      const { save } = (await Story.exportSave('legacy'))!;
+      const date = new Date('2020-02-01T00:00:00Z');
+      const cycle: { self?: unknown } = {};
+      cycle.self = cycle;
+      Object.assign(save.meta.custom, {
+        nested: { date },
+        counter: 1n,
+        cycle,
+      });
+      const backend = await getBackend();
+      await backend.putSave(save);
+
+      await Story.load('legacy');
+      const backup = (await Story.exportSave('legacy'))!;
+      expect(backup.save.meta.custom).toEqual({
+        slot: 'legacy',
+        isAutosave: false,
+        day: 3,
+        nested: { date: date.toISOString() },
+      });
+      expect((await exportSave(save.meta.id))?.save).toEqual(backup.save);
+      expect(await backend.getSave(save.meta.id)).toEqual(save);
+      await Story.importSave(backup, 'restored');
+      expect((await Story.getSaveInfo('restored'))?.custom.nested).toEqual({
+        date: date.toISOString(),
+      });
+    },
+  );
 
   it.skipIf(backend.name !== 'indexeddb')(
     'upgrades older metadata on slot overwrite (#909)',

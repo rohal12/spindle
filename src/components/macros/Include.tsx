@@ -1,3 +1,4 @@
+import { createContext } from 'preact';
 import { DisplayOnlyContext } from '../../display-only';
 import { useStoryStore } from '../../store';
 import { LateMountContext, useStoryFields } from '../../hooks/use-story-fields';
@@ -9,6 +10,9 @@ import { evaluatePassageName } from './macro-args';
 import { INCLUDE_PARAMETERS } from './include-args';
 import { MacroError } from './MacroError';
 
+const IncludeDepth = createContext(0);
+const MAX_INCLUDE_DEPTH = 32;
+
 defineMacro({
   name: 'include',
   interpolate: true,
@@ -16,6 +20,7 @@ defineMacro({
   parameters: INCLUDE_PARAMETERS,
   render(_props, ctx) {
     const displayOnly = ctx.hooks.useContext(DisplayOnlyContext);
+    const depth = ctx.hooks.useContext(IncludeDepth);
     // Mounting in a passage that was left: it must not count (see
     // LateMountContext)
     const tooLate = ctx.hooks.useContext(LateMountContext)?.() ?? false;
@@ -30,11 +35,18 @@ defineMacro({
         ctx.evaluate!,
         useStoryStore.getState(),
       );
+      if (depth >= MAX_INCLUDE_DEPTH) {
+        failure = {
+          error: new Error(
+            `Cannot include "${passageName}": depth limit (${MAX_INCLUDE_DEPTH})`,
+          ),
+        };
+      }
     } catch (error) {
       failure = { error };
     }
 
-    const passage = storyData?.passages.get(passageName);
+    const passage = failure ? undefined : storyData?.passages.get(passageName);
     // Parse once per included passage: the renderer keys children by AST
     // node identity, so a fresh AST is what remounts the content when the
     // included passage changes, while re-renders of the same passage keep
@@ -47,7 +59,7 @@ defineMacro({
     // Count the inclusion when its content mounts or the passage changes,
     // not on every render (an unrelated variable update re-renders it)
     // (tooLate is read when the effect runs for the content that mounted)
-    const included = !failure && !!passage;
+    const included = !!passage;
     ctx.hooks.useEffect(() => {
       if (included && !displayOnly && !tooLate) {
         useStoryStore.getState().trackRender(passageName);
@@ -70,9 +82,14 @@ defineMacro({
       ? ctx.renderInlineNodes(ast)
       : ctx.renderNodes(ast, nobr ? { nobr: true } : undefined);
 
-    if (nobr) {
-      return ctx.wrap(ctx.h(NobrContext.Provider, { value: true }, content));
-    }
-    return ctx.wrap(content);
+    return ctx.wrap(
+      <IncludeDepth.Provider value={depth + 1}>
+        {nobr ? (
+          <NobrContext.Provider value={true}>{content}</NobrContext.Provider>
+        ) : (
+          content
+        )}
+      </IncludeDepth.Provider>,
+    );
   },
 });

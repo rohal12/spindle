@@ -502,6 +502,8 @@ Render another passage's content inline.
 
 The argument is a quoted passage name or an expression that evaluates to one. An unquoted name (`{include Header}`) stops the story when it starts, as does a quoted name no passage has. An expression that names no passage when it runs shows an error in place of the `{include}`, naming the passage and the passage the `{include}` is in.
 
+Includes can nest up to 32 levels. An include beyond that depth shows an error in its place while the surrounding content stays visible.
+
 Add `inline` to skip markdown processing and render the passage content as inline nodes only:
 
 ```

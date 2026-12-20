@@ -117,6 +117,8 @@ The settings dialog is automatically included in the default menubar. If you use
 
 Settings can also be registered during deferred startup or later in the story. The button appears when the first setting is registered, and any mounted `{settings-controls}` refreshes when a setting is added or redefined. Redefining a setting updates its label, description and control configuration while preserving its current value. Registration does not emit `settingchanged`.
 
+`Story.storage.clearAllData()` clears saved preferences for every story on the same origin and restores the running story's setting defaults before its startup hooks run.
+
 ## Reading Settings
 
 Read a setting's current value from JavaScript:
