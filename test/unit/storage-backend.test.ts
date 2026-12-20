@@ -8,7 +8,11 @@ import {
 } from '../../src/saves/storage';
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb';
 import { decodePayload, encodePayload } from '../../src/saves/format';
-import { quickSave, hasQuickSave } from '../../src/saves/save-manager';
+import {
+  clearAllData,
+  quickSave,
+  hasQuickSave,
+} from '../../src/saves/save-manager';
 import type {
   StorageBackend,
   SaveRecord,
@@ -419,6 +423,41 @@ describe('indexeddb backend transactions (#271)', () => {
       other.close();
     }
   });
+
+  it.each(['indexeddb', 'localstorage'] as const)(
+    'clears both durable save stores with %s active (#956)',
+    async (active) => {
+      const indexed = await getBackend();
+      const fallback = createLocalStorageBackend();
+      localStorage.setItem('unrelated-data', 'keep');
+      const ifid = 'multiple-backends';
+      for (const backend of [indexed, fallback]) {
+        await backend.putPlaythrough(makePlaythroughRecord('pt', ifid));
+        await backend.putSave(makeSaveRecord(backend.type, ifid, 'pt'));
+        await backend.setMeta('slot.example.multiple-backends', backend.type);
+      }
+      if (active === 'localstorage') {
+        const factory = indexedDB;
+        vi.stubGlobal('indexedDB', undefined);
+        resetBackend();
+        expect((await getBackend()).type).toBe(active);
+        vi.stubGlobal('indexedDB', factory);
+      }
+
+      try {
+        await clearAllData();
+        for (const backend of [await getBackend(), fallback]) {
+          expect(await backend.getSave(backend.type)).toBeUndefined();
+          expect(await backend.getSavesByIfid(ifid)).toEqual([]);
+          expect(await backend.getPlaythroughsByIfid(ifid)).toEqual([]);
+          expect(await backend.getAllMetaKeys()).toEqual([]);
+        }
+        expect(localStorage.getItem('unrelated-data')).toBe('keep');
+      } finally {
+        localStorage.removeItem('unrelated-data');
+      }
+    },
+  );
 
   it('rejects a write whose transaction aborts after the request succeeded', async () => {
     const backend = await getBackend();

@@ -103,12 +103,38 @@ function withoutStylesheetLoading<T>(install: () => T): T {
   }
 }
 
+function stylesheetApplies(element: Element): boolean {
+  const media = element.getAttribute('media');
+  const type = (element.getAttribute('type') ?? '')
+    .split(';')[0]!
+    .trim()
+    .toLowerCase();
+  const view = element.ownerDocument.defaultView;
+  return (
+    (!type || type === 'text/css') &&
+    !element.hasAttribute('disabled') &&
+    (!media || !view || view.matchMedia(media).matches)
+  );
+}
+
+/** Happy DOM reads style.sheet for the cascade without checking eligibility. */
+function honorInlineStylesheetAttributes(style: HTMLStyleElement): void {
+  const getSheet = Object.getOwnPropertyDescriptor(
+    document.defaultView!.HTMLStyleElement.prototype,
+    'sheet',
+  )!.get!;
+  Object.defineProperty(style, 'sheet', {
+    configurable: true,
+    get: () =>
+      !style.disabled && stylesheetApplies(style) ? getSheet.call(style) : null,
+  });
+}
+
 /** Load author sheets through the DOM so links retain their native sheets. */
 async function initializeStylesheets(
   loaded: WeakSet<Element>,
   before?: HTMLScriptElement,
 ): Promise<void> {
-  const view = document.defaultView;
   const settings = happyDomSettings();
   if (settings) settings.enableCSSFileLoading = true;
   const sheets = new Map<string, Error | null>();
@@ -125,17 +151,7 @@ async function initializeStylesheets(
           ))
       )
         return;
-      const media = original.getAttribute('media');
-      const type = (original.getAttribute('type') ?? '')
-        .split(';')[0]!
-        .trim()
-        .toLowerCase();
-      if (
-        (type && type !== 'text/css') ||
-        original.hasAttribute('disabled') ||
-        (media && view && !view.matchMedia(media).matches)
-      )
-        return;
+      if (!stylesheetApplies(original)) return;
       if (original.localName === 'style') {
         const source = original.textContent ?? '';
         const expanded = await expandStylesheetImports(
@@ -166,7 +182,7 @@ async function initializeStylesheets(
         link.setAttribute(name, value);
       link.rel = 'stylesheet';
       const url = new URL(href, document.baseURI).href;
-      link.href = url;
+      if (settings) link.href = url;
       // Happy DOM's fetch hook receives the full request URL, including its
       // fragment. The import expander handles cycle detection separately.
       if (!sheets.has(url)) sheets.set(url, null);
@@ -176,12 +192,13 @@ async function initializeStylesheets(
         link.addEventListener(
           'error',
           () =>
-            reject(
-              new Error(`spindle: Could not load head stylesheet ${link.href}`),
-            ),
+            reject(new Error(`spindle: Could not load head stylesheet ${url}`)),
           { once: true },
         );
         original.replaceWith(link);
+        // Happy DOM captures the URL during insertion. Its Attr setter updates
+        // the authored value directly without asking the loader to fetch again.
+        if (settings) link.getAttributeNode('href')!.value = href;
       });
       const error = sheets.get(url);
       if (error) throw error;
@@ -229,8 +246,11 @@ async function initializeHead(
   const installThrough = async (script?: HTMLScriptElement) => {
     while (next < pending.length && (!script || head.contains(script))) {
       const node = pending[next++]!;
-      if ((node as Element).localName === 'base' && document.head.firstChild)
+      const tag = (node as Element).localName;
+      if (tag === 'base' && document.head.firstChild)
         await initializeStylesheets(stylesheets);
+      if (tag === 'style' && happyDomSettings())
+        honorInlineStylesheetAttributes(node as HTMLStyleElement);
       withoutStylesheetLoading(() => document.head.append(node));
     }
   };
@@ -322,8 +342,8 @@ async function initializeHead(
  * `<div id="root">`. Spindle keeps its state in module scope, so a module
  * instance can boot one story; use a separate test file (vitest isolates
  * modules per file) for each fresh story.
- * Head assets are retained; applicable stylesheets finish loading before
- * following author scripts. Story Stylesheet imports finish before Story
+ * Document attributes and head assets are retained. Applicable stylesheets
+ * finish loading before following author scripts. Story Stylesheet imports finish before Story
  * JavaScript and story defaults. Happy DOM CSS loading is enabled; other DOM
  * hosts must provide a stylesheet resource loader for links. Asset loading
  * and author script initialization failures reject. Suspended author modules
@@ -406,6 +426,10 @@ export async function bootStory(options: BootStoryOptions): Promise<StoryAPI> {
       configurable: true,
       value: 'loading',
     });
+    for (const tag of ['documentElement', 'head', 'body'] as const) {
+      for (const { name, value } of parsed[tag].attributes)
+        document[tag].setAttribute(name, value);
+    }
     // A suspended module can fail while later assets are still loading.
     // Stop before boot even if those assets eventually finish.
     const data = await Promise.race([

@@ -240,8 +240,17 @@ function lsIndexRemove(key: string, entry: string): void {
 }
 
 /** The keys of every stored item that start with `prefix`. */
-const lsKeys = (prefix: string): string[] =>
-  Object.keys(localStorage).filter((key) => key.startsWith(prefix));
+const lsKeys = (prefix: string, storage = localStorage): string[] =>
+  Object.keys(storage).filter((key) => key.startsWith(prefix));
+
+function clearLocalStorage(storage: Storage): void {
+  for (const prefix of [
+    ...Object.values(LS_PREFIXES),
+    ...Object.values(LS_INDEX_PREFIXES),
+  ]) {
+    for (const key of lsKeys(prefix, storage)) storage.removeItem(key);
+  }
+}
 
 export function createLocalStorageBackend(): StorageBackend {
   function table<T>(name: TableName, fields: Indexes<T>): Table<T> {
@@ -296,14 +305,9 @@ export function createLocalStorageBackend(): StorageBackend {
     };
   }
 
-  return createBackend('localstorage', makeTables(table), async () => {
-    for (const prefix of [
-      ...Object.values(LS_PREFIXES),
-      ...Object.values(LS_INDEX_PREFIXES),
-    ]) {
-      for (const key of lsKeys(prefix)) lsDel(key);
-    }
-  });
+  return createBackend('localstorage', makeTables(table), async () =>
+    clearLocalStorage(localStorage),
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -442,9 +446,9 @@ function createIDBBackend(): StorageBackend {
 
 let _backend: StorageBackend | null = null;
 
-async function detectBackend(): Promise<StorageBackend> {
+async function availableIndexedDB(): Promise<StorageBackend | undefined> {
   // Even looking up a storage API can throw (a sandboxed frame without
-  // allow-same-origin denies the localStorage property), hence the try.
+  // allow-same-origin can deny IndexedDB access), hence the try.
   try {
     if (typeof indexedDB !== 'undefined') {
       await new Promise<void>((resolve, reject) => {
@@ -459,9 +463,14 @@ async function detectBackend(): Promise<StorageBackend> {
       return createIDBBackend();
     }
   } catch {
-    // fall through
+    // Use fallback storage when IndexedDB is unavailable.
   }
+  return undefined;
+}
 
+async function detectBackend(): Promise<StorageBackend> {
+  const indexed = await availableIndexedDB();
+  if (indexed) return indexed;
   try {
     if (typeof localStorage !== 'undefined') {
       const probeKey = '__spindle_probe__';
@@ -494,6 +503,26 @@ export function getBackend(): Promise<StorageBackend> {
     _backendPromise = pending;
   }
   return _backendPromise;
+}
+
+/** Clear saves stranded in a durable backend that is available but inactive. */
+export async function destroySaveBackends(): Promise<void> {
+  const backend = await getBackend();
+  await backend.destroy();
+  if (backend.type !== 'indexeddb') {
+    const indexed = await availableIndexedDB();
+    await indexed?.destroy();
+  }
+  if (backend.type !== 'localstorage') {
+    let fallback: Storage | undefined;
+    try {
+      fallback = globalThis.localStorage;
+    } catch {
+      // Sandboxed documents can deny access even to the property.
+    }
+    if (fallback) clearLocalStorage(fallback);
+  }
+  resetBackend();
 }
 
 export function resetBackend(): void {

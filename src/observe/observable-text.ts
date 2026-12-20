@@ -136,22 +136,28 @@ export function observationIndexes(): {
 interface TextRange {
   start: number;
   end: number;
-  trimBefore?: boolean;
+  kind?: 'pre-line' | 'row';
 }
 
 function normalizeText(
   out: string,
   preserved: TextRange[],
-  lastCellSeparator: number,
+  lastTableSeparator: number,
+  inCell = false,
 ): string {
-  out = out.slice(0, Math.max(out.trimEnd().length, lastCellSeparator));
+  // Inside a table, only trim collapsible spacing before the separator.
+  const trimmed = inCell
+    ? out.replace(/(?<![ \t\n\f\r])[ \t\n\f\r]+$/, '')
+    : out.trimEnd();
+  out = out.slice(0, Math.max(trimmed.length, lastTableSeparator));
   let range = 0;
   return (
     out
       // Match whole whitespace runs, including those inside long lines, to
       // avoid repeatedly scanning a run that isn't followed by a newline (#792).
-      .replace(/[ \t\f\r]+|\n{3,}/g, (space, at: number) => {
+      .replace(/^\n+|[ \t\f\r]+|\n{3,}/g, (space, at: number) => {
         const end = at + space.length;
+        const leadingLines = at === 0 && space.startsWith('\n');
         let shown = '';
         // A run can cross style boundaries. Normalize only its unprotected
         // pieces, rather than preserving the whole run on any overlap.
@@ -165,20 +171,21 @@ function normalizeText(
             kept ? (protectedPart ? kept.end : kept.start) : end,
           );
           const part = out.slice(at, next);
-          if (protectedPart) shown += part;
+          if (leadingLines) {
+            if (protectedPart && kept.kind === 'row') shown += part;
+          } else if (protectedPart) shown += part;
           else if (space.startsWith('\n'))
             shown += part.length > 2 ? '\n\n' : part;
           else if (
             next !== end ||
             out[end] !== '\n' ||
-            (kept && kept.start === end && !kept.trimBefore)
+            (kept && kept.start === end && kept.kind !== 'pre-line')
           )
             shown += part;
           at = next;
         }
         return shown;
       })
-      .replace(/^\n+/, '')
   );
 }
 
@@ -203,7 +210,8 @@ export function observableText(
   }
   let out = '';
   let preserved: TextRange[] = [];
-  let lastCellSeparator = 0;
+  let lastTableSeparator = 0;
+  let lastRowBreak = -1;
   const rowsWithCells = new WeakSet<Element>();
   const endLine = () => {
     if (out !== '' && !out.endsWith('\n')) out += '\n';
@@ -271,7 +279,7 @@ export function observableText(
             preserved.push({
               start: start + match.index,
               end: start + match.index + match[0].length,
-              trimBefore: true,
+              kind: 'pre-line',
             });
           }
         } else if (shown.length) {
@@ -351,7 +359,7 @@ export function observableText(
           preserved.push({
             start: out.length,
             end: out.length + 1,
-            trimBefore: whiteSpace === 'pre-line',
+            kind: whiteSpace === 'pre-line' ? 'pre-line' : undefined,
           });
         out += '\n';
       }
@@ -375,37 +383,49 @@ export function observableText(
       // insert breaks between cells. Keep even separators for empty cells.
       const previousOut = out;
       const previousRanges = preserved;
-      const previousSeparator = lastCellSeparator;
+      const previousSeparator = lastTableSeparator;
+      const previousRowBreak = lastRowBreak;
       out = '';
       preserved = [];
-      lastCellSeparator = 0;
+      lastTableSeparator = 0;
+      lastRowBreak = -1;
       for (const c of children) walk(c, whiteSpace, instanceRoot);
-      const cell = normalizeText(out, preserved, lastCellSeparator);
+      const cell = normalizeText(out, preserved, lastTableSeparator, true);
       out = previousOut;
       preserved = previousRanges;
-      lastCellSeparator = previousSeparator;
+      lastTableSeparator = previousSeparator;
+      lastRowBreak = previousRowBreak;
       if (rowsWithCells.has(row)) {
         preserved.push({ start: out.length, end: out.length + 1 });
         out += '\t';
-        lastCellSeparator = out.length;
+        lastTableSeparator = out.length;
+      } else if (out.length === lastRowBreak) {
+        // The previous row's line break is structural once there is a next row.
+        preserved.push({
+          start: out.length - 1,
+          end: out.length,
+          kind: 'row',
+        });
+        lastTableSeparator = out.length;
       }
       rowsWithCells.add(row);
       if (cell) {
-        preserved.push({ start: out.length, end: out.length + cell.length });
+        preserved.push({
+          start: out.length,
+          end: out.length + cell.length,
+          kind: cell.startsWith('\n') ? 'row' : undefined,
+        });
         out += cell;
-        if (cell.endsWith('\t')) lastCellSeparator = out.length;
+        if (/[\t\n]$/.test(cell)) lastTableSeparator = out.length;
       }
       return;
     }
     if (block) endLine();
-    const start = out.length;
     for (const c of children) walk(c, whiteSpace, instanceRoot);
-    if (block && out.length === start && rowsWithCells.has(child)) {
-      // A row with one empty cell still occupies a line between other rows.
-      preserved.push({ start, end: start + 1, trimBefore: true });
+    if (block && rowsWithCells.has(child)) {
       out += '\n';
-    }
-    if (block) endLine();
+      lastRowBreak = out.length;
+    } else if (block) endLine();
   };
 
   try {
@@ -413,7 +433,7 @@ export function observableText(
   } finally {
     instances.dispose();
   }
-  return normalizeText(out, preserved, lastCellSeparator);
+  return normalizeText(out, preserved, lastTableSeparator);
 }
 
 /**

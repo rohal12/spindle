@@ -94,6 +94,20 @@ describe('tokenizeMarkup', () => {
         { type: 'html', tag: 'style', isClose: true },
       ]);
     });
+
+    it('preserves CSS at-rules and local expressions inside a style block (#950)', () => {
+      expect(
+        tokenizeMarkup(
+          '<style>.word{@media(color){@starting-style{color:{@color ?? {value: "red"}.value}}}}</style>',
+        ),
+      ).toMatchObject([
+        { type: 'html', tag: 'style', isClose: false },
+        { type: 'text', value: '.word{@media(color){@starting-style{color:' },
+        { type: 'expression', expression: '@color ?? {value: "red"}.value' },
+        { type: 'text', value: '}}}' },
+        { type: 'html', tag: 'style', isClose: true },
+      ]);
+    });
   });
 
   describe('text', () => {

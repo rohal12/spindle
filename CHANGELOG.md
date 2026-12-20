@@ -23,6 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Passage styles accept nested CSS at-rules and still interpolate local values (#950).
+- Headless play honors inline head stylesheet media and type attributes (#951).
+- Headless play preserves authored document attributes and stylesheet link `href` values (#952, #955).
+- Table observations preserve empty edge rows and visible spaces at internal cell boundaries (#953, #954).
+- Clearing all data removes saves from both available durable storage backends (#956).
 - Headless classic scripts see the base URL and stylesheets in effect at their position in the head (#941).
 - Prose wrapping consumes separator spaces without creating Markdown hard breaks (#942).
 - Clearing IndexedDB saves commits across all stores even while another tab has the database open (#943).

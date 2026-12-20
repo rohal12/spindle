@@ -15,7 +15,7 @@ import {
   IncompatibleSaveError,
   SAVE_FORMAT_VERSION,
 } from './format';
-import { getBackend, resetBackend, META_PREFIXES } from './storage';
+import { destroySaveBackends, getBackend, META_PREFIXES } from './storage';
 import { deepClone } from '../structural';
 import { emit } from '../event-emitter';
 import { withoutDraws } from '../prng';
@@ -1257,9 +1257,7 @@ export function clearAllData(): Promise<void> {
     // no sessionStorage (or access denied): nothing to clear
   }
   return inOrder(async () => {
-    const backend = await getBackend();
-    await backend.destroy();
-    resetBackend();
+    await destroySaveBackends();
     announceSlots(ALL_STORIES);
   });
 }
