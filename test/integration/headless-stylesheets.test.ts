@@ -211,6 +211,8 @@ it.each([
   ':popover-open',
   'my-widget::part(label)',
   'my-widget::part(foo/**/bar)',
+  String.raw`my-widget::part(\31 foo)`,
+  String.raw`my-widget::part(foo\)bar):not(:hover:active)::before::marker`,
 ])(
   'expands imports guarded by supported selector %s (#937)',
   async (selector) => {
@@ -220,6 +222,11 @@ it.each([
         @import "missing.css" supports(selector(my-widget::part()));
         @import "missing.css" supports(selector(my-widget::part(foo, bar)));
         @import "missing.css" supports(selector(my-widget::part(2foo)));
+        @import "missing.css" supports(selector(my-widget::part(foo) > span));
+        @import "missing.css" supports(selector(my-widget::part(foo).active));
+        @import "missing.css" supports(selector(my-widget::part(foo):first-child));
+        @import "missing.css" supports(selector(my-widget::part(foo)::before::after));
+        @import "missing.css" supports(selector(:is(my-widget::part(foo))));
         @import "theme.css" supports(selector(${selector}));
       </style>`),
     });

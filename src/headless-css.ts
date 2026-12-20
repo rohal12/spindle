@@ -143,6 +143,18 @@ const nthPseudos = new Set([
   'nth-of-type',
   'nth-last-of-type',
 ]);
+const partExcludedPseudos = new Set([
+  'empty',
+  'first-child',
+  'first-of-type',
+  'host',
+  'last-child',
+  'last-of-type',
+  'only-child',
+  'only-of-type',
+  'root',
+  'scope',
+]);
 
 // CSS identifiers may start with an escape (including an escaped digit).
 const identifierEscape = String.raw`\\(?:[\da-fA-F]{1,6}(?:\r\n|[\t\n\f\r ])?|[^\da-fA-F\n\f\r])`;
@@ -167,7 +179,7 @@ function supportedSelectorToken(token: Selector): boolean {
   if (token.type === SelectorType.PseudoElement) {
     return token.data === null
       ? pseudoElements.has(token.name)
-      : token.name === 'part' && supportedPartNames(token.data);
+      : token.name === 'part' && token.data === '_';
   }
   if (token.type === SelectorType.Pseudo) {
     if (token.data === null)
@@ -178,7 +190,7 @@ function supportedSelectorToken(token: Selector): boolean {
       return (
         selectorListPseudos.has(token.name) &&
         token.data.every((group) =>
-          supportedSelector(group, token.name === 'has'),
+          supportedSelector(group, token.name === 'has', false),
         )
       );
     }
@@ -191,7 +203,9 @@ function supportedSelectorToken(token: Selector): boolean {
       return (
         !nth[1] ||
         (token.name.endsWith('-child') &&
-          parseSelector(nth[1]).every((group) => supportedSelector(group)))
+          parseSelector(nth[1]).every((group) =>
+            supportedSelector(group, false, false),
+          ))
       );
     }
     return (
@@ -206,7 +220,70 @@ function supportedSelectorToken(token: Selector): boolean {
   );
 }
 
-function supportedSelector(tokens: Selector[], relative = false): boolean {
+function partQualifier(token: Selector): boolean {
+  if (token.type !== SelectorType.Pseudo) return false;
+  if (token.data === null)
+    return (
+      simplePseudos.has(token.name) && !partExcludedPseudos.has(token.name)
+    );
+  if (!Array.isArray(token.data))
+    return token.name === 'lang' || token.name === 'dir';
+  return (
+    (token.name === 'is' || token.name === 'not' || token.name === 'where') &&
+    token.data.every((group) =>
+      group.every(
+        (qualifier) => isTraversal(qualifier) || partQualifier(qualifier),
+      ),
+    )
+  );
+}
+
+function pseudoElementName(token: Selector): string | undefined {
+  if (
+    token.type === SelectorType.PseudoElement ||
+    (token.type === SelectorType.Pseudo && legacyPseudoElements.has(token.name))
+  )
+    return token.name;
+  return undefined;
+}
+
+function supportedPartSuffix(tokens: Selector[]): boolean {
+  let pseudoElement: string | undefined;
+  for (const token of tokens) {
+    if (!pseudoElement && partQualifier(token)) continue;
+    const next = pseudoElementName(token);
+    if (!next || next === 'part') return false;
+    if (
+      pseudoElement &&
+      !(
+        (pseudoElement === 'before' || pseudoElement === 'after') &&
+        next === 'marker'
+      )
+    )
+      return false;
+    pseudoElement = next;
+  }
+  return true;
+}
+
+function supportedSelector(
+  tokens: Selector[],
+  relative = false,
+  allowPart = true,
+): boolean {
+  const part = tokens.findIndex(
+    (token) =>
+      token.type === SelectorType.PseudoElement && token.name === 'part',
+  );
+  if (
+    part !== -1 &&
+    (!allowPart ||
+      tokens
+        .slice(0, part)
+        .some((token) => pseudoElementName(token) !== undefined) ||
+      !supportedPartSuffix(tokens.slice(part + 1)))
+  )
+    return false;
   return (
     tokens.length > 0 &&
     (relative || !isTraversal(tokens[0]!)) &&
@@ -217,7 +294,20 @@ function supportedSelector(tokens: Selector[], relative = false): boolean {
 
 function matchesSelectorSupport(nodes: Node[]): boolean {
   try {
-    const selectors = parseSelector(valueParser.stringify(nodes));
+    const source = valueParser.stringify(nodes, (node) => {
+      if (
+        node.type !== 'function' ||
+        node.unclosed ||
+        cssUnescape(node.value).toLowerCase() !== 'part'
+      )
+        return;
+      // css-what unescapes the argument before returning it. Validate the
+      // original spelling so an escaped digit or punctuation can start a name.
+      return supportedPartNames(valueParser.stringify(node.nodes))
+        ? 'part(_)'
+        : 'part()';
+    });
+    const selectors = parseSelector(source);
     return selectors.length === 1 && supportedSelector(selectors[0]!);
   } catch {
     return false;
