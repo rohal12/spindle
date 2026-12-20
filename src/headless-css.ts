@@ -6,7 +6,14 @@ import {
   SelectorType,
   type Selector,
 } from 'css-what';
-import { atRule, parse, type Root } from 'postcss';
+import {
+  atRule,
+  comment,
+  parse,
+  stringify,
+  type AnyNode,
+  type Root,
+} from 'postcss';
 import safeParse from 'postcss-safe-parser';
 import valueParser, { type Node } from 'postcss-value-parser';
 import { readHeadAsset } from './headless-assets';
@@ -22,7 +29,13 @@ export async function expandStylesheetImports(
   const url = new URL(base);
   url.hash = '';
   const importedFrom = new Set(inline ? [] : [url.href]);
-  return (await expand(source, url, importedFrom)).toString();
+  const rawTails = new WeakMap<AnyNode, string>();
+  const sheet = await expand(source, url, importedFrom, rawTails);
+  let css = '';
+  stringify(sheet, (part, node) => {
+    css += (node && rawTails.get(node)) ?? part;
+  });
+  return css;
 }
 
 /** Expand imports before Happy DOM parses a response into a link's sheet. */
@@ -400,25 +413,50 @@ async function expand(
   source: string,
   url: URL,
   importedFrom: ReadonlySet<string>,
+  rawTails: WeakMap<AnyNode, string>,
   active = true,
 ): Promise<Root> {
   let sheet: Root;
+  let recovered = false;
   try {
     sheet = parse(source, { from: url.href });
   } catch {
     // Recover import rules even when later declarations are malformed.
     // safeParse always returns a root. Its types also allow a PostCSS document.
     sheet = safeParse(source, { from: url.href }) as Root;
+    recovered = true;
   }
-  for (const node of sheet.nodes.slice()) {
+  const firstOrdinaryRule = sheet.nodes.findIndex((node) => {
     // The recovery parser can preserve invalid statements as raw text.
-    if (node.raws.before && /[^\t\n\f\r ]/.test(node.raws.before)) break;
-    if (node.type === 'comment') continue;
-    if (node.type !== 'atrule') break;
-    const name = node.name.toLowerCase();
-    if ((name === 'charset' || name === 'layer') && !node.nodes) continue;
+    if (node.raws.before && /[^\t\n\f\r ]/.test(node.raws.before)) return true;
+    if (node.type === 'comment') return false;
     // Imports only take effect before ordinary rules and block at-rules.
-    if (name !== 'import' || node.nodes) break;
+    return (
+      node.type !== 'atrule' ||
+      !!node.nodes ||
+      !['charset', 'layer', 'import'].includes(node.name.toLowerCase())
+    );
+  });
+  const leading = sheet.nodes.slice(
+    0,
+    firstOrdinaryRule === -1 ? sheet.nodes.length : firstOrdinaryRule,
+  );
+  if (recovered) {
+    const end = leading[leading.length - 1]?.source?.end?.offset ?? 0;
+    const tail = (sheet.source?.input.css ?? source).slice(end);
+    for (const node of sheet.nodes.slice(leading.length)) node.remove();
+    sheet.raws.after = '';
+    if (tail) {
+      // Use a node so the original tail moves with the imported rules and
+      // stays inside any media or layer wrapper.
+      const preserved = comment({ text: '', raws: { before: '' } });
+      rawTails.set(preserved, tail);
+      sheet.append(preserved);
+    }
+  }
+  for (const node of leading) {
+    if (node.type !== 'atrule' || node.name.toLowerCase() !== 'import')
+      continue;
     const parts = cssTokens(valueParser(node.params).nodes);
     const href = urlValue(parts.shift());
     const target = href && !/^[\t\n\f\r ]*$/.test(href) && URL.parse(href, url);
@@ -464,6 +502,7 @@ async function expand(
       asset.source,
       asset.url,
       new Set(importedFrom).add(asset.url.href),
+      rawTails,
       matchesMedia,
     );
     let replacement = imported.nodes.filter(
@@ -471,7 +510,7 @@ async function expand(
     );
     if (media)
       replacement = [
-        atRule({ name: 'media', params: media, nodes: replacement }),
+        atRule({ name: 'media', params: media }).append(replacement),
       ];
     if (layer)
       replacement = [
@@ -479,8 +518,7 @@ async function expand(
           name: 'layer',
           params:
             layer.type === 'function' ? valueParser.stringify(layer.nodes) : '',
-          nodes: replacement,
-        }),
+        }).append(replacement),
       ];
     node.replaceWith(...replacement);
   }

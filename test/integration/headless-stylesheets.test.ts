@@ -11,6 +11,8 @@ const { openPlaySession } = (await import(
 )) as typeof Play;
 let base: string;
 const requests: string[] = [];
+const malformedCss =
+  '@import "theme.css"; :root { --initial-score: 11; color: red --initial-score: 19; }';
 const server = createServer((req, res) => {
   requests.push(req.url!);
   if (req.url === '/assets/imports.css') {
@@ -33,6 +35,11 @@ const server = createServer((req, res) => {
   if (req.url === '/assets/print.css') {
     res.writeHead(200, { 'Content-Type': 'text/css' });
     res.end('@import "missing-nested.css";');
+    return;
+  }
+  if (req.url === '/assets/malformed.css') {
+    res.writeHead(200, { 'Content-Type': 'text/css' });
+    res.end(malformedCss);
     return;
   }
   if (req.url !== '/assets/theme.css') {
@@ -206,6 +213,21 @@ it('expands leading imports before malformed declarations (#936)', async () => {
     await session.close();
   }
 });
+
+it.each([malformedCss, '@import "malformed.css" screen;'])(
+  'leaves malformed declarations for the DOM to recover with %s (#936)',
+  async (source) => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: html(`<style>${source}</style>`),
+    });
+    try {
+      expect((await session.observe()).text).toBe('Score: 11 / 11');
+    } finally {
+      await session.close();
+    }
+  },
+);
 
 it.each([
   ':popover-open',
