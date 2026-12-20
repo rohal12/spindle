@@ -25,6 +25,7 @@ const sources: Record<string, string> = {
     export const b = 2; export function read() { return a; }`,
   '/assets/throws.js': `throw new Error('author module failed');`,
   '/assets/classic.js': `globalThis.headValue = 10;`,
+  '/assets/classic-import.js': `globalThis.classicImport = import('./value.js').then(m => m.value);`,
   '/assets/config.json': '{"score":7}',
   '/assets/json.js': `import config from './config.json' with { type: 'json' };
     globalThis.headValue = config.score;`,
@@ -36,6 +37,10 @@ const server = createServer((req, res) => {
   requests.push(url);
   if (url === '/redirect.js') {
     res.writeHead(302, { location: '/assets/main.js' }).end();
+    return;
+  }
+  if (url === '/classic-redirect.js') {
+    res.writeHead(302, { location: '/assets/classic-import.js' }).end();
     return;
   }
   const source = sources[url];
@@ -64,6 +69,40 @@ function html(head: string): string {
     `<head><base href="${base}/assets/">${head}</head><body>`,
   );
 }
+
+it.each([
+  [
+    '<script>globalThis.classicImport = import("data:text/javascript,export default 73").then(m => m.default);</script>',
+  ],
+  [
+    '<script>globalThis.classicImport = import("./value.js").then(m => m.value);</script>',
+  ],
+  ['<script defer src="../classic-redirect.js"></script>'],
+])(
+  'loads dynamic imports from classic head scripts (#959): %s',
+  async (classic) => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: html(`${classic}
+      <script type="module">import './value.js';</script>
+      <script>document.querySelector('base').href = '${base}/selected/';</script>`).replace(
+        '</tw-storydata>',
+        `<script type="text/twine-javascript" role="script">
+        Story.deferRender();
+        globalThis.classicImport.then(value => {
+          if (globalThis.valueRuns !== 1) throw new Error('dependency reran');
+          Story.set('health', value);
+        }, error => Story.set('health', error.code || error.message)).finally(() => Story.ready());
+      </script></tw-storydata>`,
+      ),
+    });
+    try {
+      expect((await session.observe()).text).toBe('Health: 73');
+    } finally {
+      await session.close();
+    }
+  },
+);
 
 it.each([
   '<script type="module" src="json.js"></script>',

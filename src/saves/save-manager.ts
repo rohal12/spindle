@@ -15,7 +15,12 @@ import {
   IncompatibleSaveError,
   SAVE_FORMAT_VERSION,
 } from './format';
-import { destroySaveBackends, getBackend, META_PREFIXES } from './storage';
+import {
+  clearSaveBackendsByIfid,
+  destroySaveBackends,
+  getBackend,
+  META_PREFIXES,
+} from './storage';
 import { deepClone } from '../structural';
 import { emit } from '../event-emitter';
 import { withoutDraws } from '../prng';
@@ -1235,11 +1240,11 @@ export const getStorageInfo = queued(async function getStorageInfoNow(
 export function clearGameData(ifid: string): Promise<void> {
   clearSession(ifid);
   return inOrder(async () => {
-    const backend = await getBackend();
-    await backend.deleteSavesByIfid(ifid);
-    await backend.deletePlaythroughsByIfid(ifid);
-    await backend.deleteMetaByIfid(ifid);
-    announceSlots(ifid);
+    try {
+      await clearSaveBackendsByIfid(ifid);
+    } finally {
+      announceSlots(ifid);
+    }
   });
 }
 

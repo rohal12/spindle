@@ -7,7 +7,7 @@
  * loading the compiled HTML alone never starts Spindle. This entry runs the
  * same boot sequence directly.
  */
-import { runInThisContext } from 'node:vm';
+import { constants, runInThisContext } from 'node:vm';
 import { register } from 'node:module';
 import { randomUUID } from 'node:crypto';
 import { boot } from './index';
@@ -25,6 +25,7 @@ import {
   interceptStylesheetImports,
 } from './headless-css';
 import { readHeadAsset } from './headless-assets';
+import { loadOptional } from './play/optional';
 
 export interface BootStoryOptions {
   /**
@@ -81,6 +82,18 @@ function headScriptUrl(script: HTMLScriptElement): string | undefined {
   return src === null ? undefined : new URL(src, document.baseURI).href;
 }
 
+function registerHeadModuleHooks(
+  inline: [string, { source: string; base: string; url: string }][],
+  fetchHttp: boolean,
+): void {
+  // The package build copies the Node hook beside this entry point.
+  const hooksFile = './headless-module-hooks.js';
+  const url = new URL(hooksFile, import.meta.url);
+  // Each registration needs its own module state in the loader thread.
+  url.searchParams.set('instance', randomUUID());
+  register(url, { data: { inline, fetchHttp } });
+}
+
 function happyDomSettings() {
   return (document.defaultView as unknown as HappyDomWindow | null)?.happyDOM
     ?.settings;
@@ -119,10 +132,12 @@ function stylesheetApplies(element: Element): boolean {
   );
 }
 
-/** Happy DOM reads style.sheet for the cascade without checking eligibility. */
-function honorInlineStylesheetAttributes(style: HTMLStyleElement): void {
+/** Happy DOM reads sheet for the cascade without checking eligibility. */
+function honorStylesheetAttributes(
+  style: HTMLStyleElement | HTMLLinkElement,
+): void {
   const getSheet = Object.getOwnPropertyDescriptor(
-    document.defaultView!.HTMLStyleElement.prototype,
+    Object.getPrototypeOf(style),
     'sheet',
   )!.get!;
   Object.defineProperty(style, 'sheet', {
@@ -141,7 +156,7 @@ async function initializeStylesheets(
   const sheets = new Map<string, Error | null>();
   const stop = settings && interceptStylesheetImports(settings.fetch, sheets);
   const candidates = document.head.querySelectorAll('link[href], style');
-  const loading = Promise.all(
+  const loading = Promise.allSettled(
     [...candidates].map(async (original) => {
       if (
         loaded.has(original) ||
@@ -176,47 +191,97 @@ async function initializeStylesheets(
         rel.includes('alternate')
       )
         return;
-      // Initial installation deferred loading. A fresh link starts the native
-      // loader; resolving explicitly also handles shims ignoring <base>.
-      const link = document.createElement('link');
-      for (const { name, value } of original.attributes)
-        link.setAttribute(name, value);
-      link.rel = 'stylesheet';
+      const link = settings
+        ? (original as HTMLLinkElement)
+        : document.createElement('link');
       const url = new URL(href, document.baseURI).href;
-      if (settings) link.href = url;
       // Happy DOM's fetch hook receives the full request URL, including its
       // fragment. The import expander handles cycle detection separately.
       if (!sheets.has(url)) sheets.set(url, null);
       loaded.add(link);
       await new Promise<void>((resolve, reject) => {
-        link.addEventListener('load', () => resolve(), { once: true });
+        const listeners = new AbortController();
+        link.addEventListener(
+          'load',
+          () => {
+            listeners.abort();
+            resolve();
+          },
+          { signal: listeners.signal },
+        );
         link.addEventListener(
           'error',
-          () =>
-            reject(new Error(`spindle: Could not load head stylesheet ${url}`)),
-          { once: true },
+          () => {
+            listeners.abort();
+            reject(new Error(`spindle: Could not load head stylesheet ${url}`));
+          },
+          { signal: listeners.signal },
         );
-        original.replaceWith(link);
-        // Happy DOM captures the URL during insertion. Its Attr setter updates
-        // the authored value directly without asking the loader to fetch again.
-        if (settings) link.getAttributeNode('href')!.value = href;
+        if (settings) {
+          // Trigger Happy DOM's loader on the existing node, since author
+          // code can already hold a reference or be listening for its load.
+          link.getAttributeNode('rel')!.value = 'stylesheet';
+          link.href = url;
+          link.getAttributeNode('href')!.value = href;
+        } else {
+          for (const { name, value } of original.attributes)
+            link.setAttribute(name, value);
+          link.rel = 'stylesheet';
+          original.replaceWith(link);
+        }
       });
       const error = sheets.get(url);
       if (error) throw error;
     }),
   );
   try {
-    await loading;
+    for (const result of await loading) {
+      if (result.status === 'rejected') throw result.reason;
+    }
   } finally {
     stop?.();
   }
+}
+
+/** Rescan when a stylesheet becomes eligible after the initial head pass. */
+async function watchHeadStylesheets(loaded: WeakSet<Element>) {
+  if (!happyDomSettings()) return undefined;
+  const { PropertySymbol } = await loadOptional<typeof import('happy-dom')>(
+    'happy-dom',
+    'headless stylesheets',
+  );
+  const doc = document as unknown as HappyDomWindow['document'];
+  let pending = Promise.resolve();
+  const refresh = () => {
+    doc[PropertySymbol.clearComputedStyleCache]?.();
+    pending = pending
+      .then(() => initializeStylesheets(loaded))
+      .catch((error: unknown) => {
+        window.dispatchEvent(
+          new ErrorEvent('error', {
+            error,
+            message: error instanceof Error ? error.message : String(error),
+          }),
+        );
+      });
+    return pending;
+  };
+  new MutationObserver(() => {
+    void refresh();
+  }).observe(document.head, {
+    subtree: true,
+    attributes: true,
+    attributeFilter: ['media', 'disabled', 'type'],
+  });
+  window.addEventListener('resize', refresh);
+  return refresh;
 }
 
 /** Install head content in encounter order and run scripts in the boot realm. */
 async function initializeHead(
   parsed: Document,
   onError: (error: unknown) => void,
-): Promise<void> {
+) {
   // Older compiled formats have no marker. Recognize their Vite entry by
   // its runtime events too, so an author's crossorigin module is retained.
   const legacy = parsed.head.querySelector(
@@ -241,6 +306,7 @@ async function initializeHead(
 
   const moduleUrls = new Map<HTMLScriptElement, string>();
   const inline: [string, { source: string; base: string; url: string }][] = [];
+  let httpHookRegistered = false;
   const deferred: (() => Promise<void>)[] = [];
   const pending = [...head.childNodes];
   let next = 0;
@@ -250,8 +316,8 @@ async function initializeHead(
       const tag = (node as Element).localName;
       if (tag === 'base' && document.head.firstChild)
         await initializeStylesheets(stylesheets);
-      if (tag === 'style' && happyDomSettings())
-        honorInlineStylesheetAttributes(node as HTMLStyleElement);
+      if ((tag === 'style' || tag === 'link') && happyDomSettings())
+        honorStylesheetAttributes(node as HTMLStyleElement | HTMLLinkElement);
       withoutStylesheetLoading(() => document.head.append(node));
     }
   };
@@ -283,14 +349,19 @@ async function initializeHead(
     // Resolve classic URLs in encounter order too, before later scripts
     // can change <base> or mutate this deferred script's src.
     const sourceUrl = module ? undefined : headScriptUrl(script);
+    const base = document.baseURI;
     const run = async () => {
       if (module) {
         await startHeadModule(moduleUrls.get(script)!, onError);
       } else {
-        const source =
+        const asset =
           sourceUrl === undefined
-            ? (script.textContent ?? '')
-            : (await readHeadAsset(new URL(sourceUrl), 'script')).source;
+            ? { source: script.textContent ?? '', url: base }
+            : await readHeadAsset(new URL(sourceUrl), 'script');
+        if (!httpHookRegistered) {
+          registerHeadModuleHooks([], true);
+          httpHookRegistered = true;
+        }
         // Classic scripts share global lexical bindings too (let/const),
         // which separate eval or Function calls would discard.
         const current = Object.getOwnPropertyDescriptor(
@@ -302,8 +373,9 @@ async function initializeHead(
           value: script,
         });
         try {
-          runInThisContext(source, {
-            filename: sourceUrl ?? 'spindle-head-script',
+          runInThisContext(asset.source, {
+            filename: String(asset.url),
+            importModuleDynamically: constants.USE_MAIN_CONTEXT_DEFAULT_LOADER,
           });
         } finally {
           if (current)
@@ -320,11 +392,10 @@ async function initializeHead(
   }
   await installThrough();
   await initializeStylesheets(stylesheets);
-  if (moduleUrls.size) {
-    // Keep the hook as a separate Node module; Vite must not turn this path
-    // into a browser asset URL. The package build copies it beside this entry.
-    const hooksFile = './headless-module-hooks.js';
-    register(new URL(hooksFile, import.meta.url), { data: { inline } });
+  if (moduleUrls.size && (inline.length || !httpHookRegistered)) {
+    // Classic and module scripts share the same HTTP cache and identities.
+    registerHeadModuleHooks(inline, !httpHookRegistered);
+    httpHookRegistered = true;
   }
   Object.defineProperty(document, 'readyState', {
     configurable: true,
@@ -332,6 +403,8 @@ async function initializeHead(
   });
   document.dispatchEvent(new Event('readystatechange'));
   for (const run of deferred) await run();
+  await initializeStylesheets(stylesheets);
+  return watchHeadStylesheets(stylesheets);
 }
 
 /**
@@ -433,16 +506,13 @@ export async function bootStory(options: BootStoryOptions): Promise<StoryAPI> {
     }
     // A suspended module can fail while later assets are still loading.
     // Stop before boot even if those assets eventually finish.
-    const data = await Promise.race([
-      initializeHead(parsed, onError).then(async () => {
-        const data = parseStoryData();
-        data.userCSS = await expandStylesheetImports(
-          data.userCSS,
-          document.baseURI,
-          { inline: true },
-        );
-        return data;
-      }),
+    const refreshStylesheets = await Promise.race([
+      initializeHead(parsed, onError),
+      moduleError,
+    ]);
+    const data = parseStoryData();
+    data.userCSS = await Promise.race([
+      expandStylesheetImports(data.userCSS, document.baseURI, { inline: true }),
       moduleError,
     ]);
     const ready = new Promise<StoryAPI>((resolve) => {
@@ -452,6 +522,7 @@ export async function bootStory(options: BootStoryOptions): Promise<StoryAPI> {
     });
     boot(data);
     document.dispatchEvent(new Event('DOMContentLoaded', { bubbles: true }));
+    await refreshStylesheets?.();
     // DOM-ready listeners and modules resumed by them drain their microtasks
     // while the document is still interactive.
     await new Promise<void>((resolve) => setImmediate(resolve));

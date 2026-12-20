@@ -410,6 +410,22 @@ function isDataScript(token: HtmlToken): boolean {
   return type !== undefined && !isJavaScriptType(type);
 }
 
+/** The line-based JS formatter needs the full body on its own lines. */
+function scriptSharesDelimiterLine(
+  source: string,
+  open: HtmlToken,
+  close?: PairedNode['token'],
+): boolean {
+  if (!close) return true;
+  const body = source.slice(open.end, close.start);
+  return (
+    source.slice(open.start, open.end).includes('\n') ||
+    source.slice(close.start, close.end).includes('\n') ||
+    !/^[ \t]*\n/.test(body) ||
+    !/\n[ \t]*$/.test(body)
+  );
+}
+
 /** HTML whitespace formatting must not collapse the Markdown in its bodies. */
 const HTML_MARKDOWN_BOUNDARIES = new Set([
   'hardBreakTrailing',
@@ -460,7 +476,9 @@ function whitespaceSensitiveLines(
       const { token, body } = node;
       if (
         token.type === 'html' &&
-        (isDataScript(token) ||
+        ((token.tag.toLowerCase() === 'script' &&
+          (isDataScript(token) ||
+            scriptSharesDelimiterLine(source, token, body?.close))) ||
           ['pre', 'textarea', 'svg'].includes(token.tag.toLowerCase()) ||
           Object.entries(token.attributes).some(
             ([name, value]) =>

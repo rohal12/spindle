@@ -23,6 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Clearing one story removes its saves and playthroughs from both available durable stores (#958).
+- Classic head scripts can dynamically import modules during headless play (#959).
+- Passage formatting preserves JavaScript on the same line as a script tag (#960).
+- Headless play loads head stylesheets when their media queries start matching (#961).
+- Observation text reports live form values and checked states (#962).
 - Passage styles accept nested CSS at-rules and still interpolate local values (#950).
 - Headless play honors inline head stylesheet media and type attributes (#951).
 - Headless play preserves authored document attributes and stylesheet link `href` values (#952, #955).

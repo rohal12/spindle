@@ -330,7 +330,7 @@ const IDB_STORES: Record<
   meta: { keyPath: 'key', indexes: {} },
 };
 
-function createIDBBackend(): StorageBackend {
+function createIDBBackend(): StorageBackend & { close(): Promise<void> } {
   let dbPromise: Promise<IDBDatabase> | null = null;
 
   function openDB(): Promise<IDBDatabase> {
@@ -426,18 +426,25 @@ function createIDBBackend(): StorageBackend {
     };
   }
 
-  return createBackend('indexeddb', makeTables(table), async () => {
-    const connection = openDB();
-    const db = await connection;
+  async function close() {
+    const connection = dbPromise;
+    if (!connection) return;
+    const db = await connection.catch(() => undefined);
+    db?.close();
+    if (dbPromise === connection) dbPromise = null;
+  }
+
+  const backend = createBackend('indexeddb', makeTables(table), async () => {
+    const db = await openDB();
     // An origin-wide clear needs no schema change or cooperation from other
     // connections. One transaction clears all stores or rolls them all back.
     const names = Object.keys(IDB_STORES);
     const tx = db.transaction(names, 'readwrite');
     for (const name of names) tx.objectStore(name).clear();
     await committed(tx);
-    db.close();
-    if (dbPromise === connection) dbPromise = null;
+    await close();
   });
+  return { ...backend, close };
 }
 
 // ---------------------------------------------------------------------------
@@ -446,7 +453,7 @@ function createIDBBackend(): StorageBackend {
 
 let _backend: StorageBackend | null = null;
 
-async function availableIndexedDB(): Promise<StorageBackend | undefined> {
+async function availableIndexedDB() {
   // Even looking up a storage API can throw (a sandboxed frame without
   // allow-same-origin can deny IndexedDB access), hence the try.
   try {
@@ -505,12 +512,19 @@ export function getBackend(): Promise<StorageBackend> {
   return _backendPromise;
 }
 
-/** Clear saves stranded in a durable backend that is available but inactive. */
-export async function destroySaveBackends(): Promise<void> {
+/** Apply a reset to the active backend and any inactive durable stores. */
+async function clearSaveBackends(
+  clear: (backend: StorageBackend) => Promise<void>,
+) {
   const backend = await getBackend();
   const clearIndexedDB = async () => {
     const indexed = await availableIndexedDB();
-    await indexed?.destroy();
+    if (!indexed) return;
+    try {
+      await clear(indexed);
+    } finally {
+      await indexed.close();
+    }
   };
   const clearFallback = async () => {
     let fallback: Storage | undefined;
@@ -519,15 +533,27 @@ export async function destroySaveBackends(): Promise<void> {
     } catch {
       // Sandboxed documents can deny access even to the property.
     }
-    if (fallback) clearLocalStorage(fallback);
+    if (fallback) await clear(createLocalStorageBackend());
   };
-  const clears = [backend.destroy()];
+  const clears = [clear(backend)];
   if (backend.type !== 'indexeddb') clears.push(clearIndexedDB());
   if (backend.type !== 'localstorage') clears.push(clearFallback());
   // Keep both clears in the queue until they settle, even if one fails.
   for (const result of await Promise.allSettled(clears)) {
     if (result.status === 'rejected') throw result.reason;
   }
+}
+
+export function clearSaveBackendsByIfid(ifid: string): Promise<void> {
+  return clearSaveBackends(async (backend) => {
+    await backend.deleteSavesByIfid(ifid);
+    await backend.deletePlaythroughsByIfid(ifid);
+    await backend.deleteMetaByIfid(ifid);
+  });
+}
+
+export async function destroySaveBackends(): Promise<void> {
+  await clearSaveBackends((backend) => backend.destroy());
   resetBackend();
 }
 
