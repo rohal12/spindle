@@ -22,6 +22,7 @@ import { isCodeAttribute } from './code-attributes';
 import { defaultCodeEnd, indexCodeEnds, type CodeEnd } from './code-end';
 import { lineColumn, sourcePositions } from './line-column';
 import { upperBound } from '../utils/sorted';
+import { parsedCodeEnd } from '../js-lexer';
 
 export { lineColumn };
 
@@ -116,6 +117,8 @@ function run(
       hooks,
       completion,
       findDelimiter,
+      isLocalExpression: (start: number) =>
+        parsedCodeEnd(source, start, 'expression') >= 0,
     });
   } catch (err) {
     const { location, code } = err as {

@@ -22,6 +22,8 @@ export interface ParseOptions {
   hooks: unknown;
   /** Indexed literal search, relative to this parse attempt. */
   findDelimiter: (delimiter: string, from: number) => number;
+  /** Check whether a CSS at-keyword could instead start a local expression. */
+  isLocalExpression: (start: number) => boolean;
 }
 
 /**

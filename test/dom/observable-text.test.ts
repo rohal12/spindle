@@ -662,6 +662,32 @@ describe('observation visibility and value boundaries (#554, #556, #558)', () =>
     ).toBe('0\t1\n2\t3');
   });
 
+  it.each([
+    ['<tr><td></td></tr><tr><td></td></tr>', '\n'],
+    [
+      '<tr><td></td></tr><tr><td>North</td></tr><tr><td></td></tr>',
+      '\nNorth\n',
+    ],
+    ['<tr><td>A&nbsp; </td><td>&nbsp;B&nbsp;</td></tr>', 'A\u00a0\t\u00a0B'],
+    [
+      '<tr><td><span style="white-space:pre-wrap">A  </span><i> </i></td><td>B</td></tr>',
+      'A  \tB',
+    ],
+  ])(
+    'preserves structural breaks and internal spaces in %s (#953, #954)',
+    (rows, expected) => {
+      expect(text(`<table>${rows}</table>`)).toBe(expected);
+    },
+  );
+
+  it('preserves row separators within the same table (#953)', () => {
+    expect(
+      text(
+        '<table><tr><td>A</td></tr></table><table><tr><td></td></tr></table>',
+      ),
+    ).toBe('A');
+  });
+
   it('formats BigInt, cyclic and unprintable action values without throwing', () => {
     const cyclic: { self?: unknown } = {};
     cyclic.self = cyclic;

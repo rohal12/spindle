@@ -120,6 +120,29 @@ it('keeps authored table cells together and preserves empty cells and rows (#947
   );
 });
 
+it('accepts nested passage CSS at-rules with local interpolation (#950)', async () => {
+  await boot({
+    Start:
+      '{for @color of ["red"]}<style>.word{@media screen{color:{@color}}}</style>{/for}' +
+      '<span class="word">Red</span>',
+  });
+  expect(await page.evaluate(() => Story.observe().errors)).toEqual([]);
+  expect(
+    await page.locator('.word').evaluate((el) => getComputedStyle(el).color),
+  ).toBe('rgb(255, 0, 0)');
+});
+
+it('keeps empty edge rows and visible spaces inside a table (#953, #954)', async () => {
+  await boot({
+    Start: `<table><tr><td></td></tr>
+      <tr><td><span>North&nbsp; </span></td><td>&nbsp;South&nbsp;</td></tr>
+      <tr><td></td></tr><tr><td></td></tr></table>`,
+  });
+  expect(await page.evaluate(() => Story.observe().text)).toBe(
+    '\nNorth\u00a0\t\u00a0South\u00a0\n\n',
+  );
+});
+
 it('inherits whitespace inside SVG use instances (#835)', async () => {
   await boot({
     Start:

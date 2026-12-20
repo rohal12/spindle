@@ -218,21 +218,42 @@ TokenItem
       htmlTextTag = '';
       return VOID_TAGS.has(tag.lower) ? null : tag;
     }
+  / StyleRuleStart
   / Value
-  / StyleDeclarationStart
   / tag:MacroTag
     body:( &{ rawName = tag.lower; return tag.kind === 'open' && hooks.isRaw(rawName); } b:RawTokens { return b; } )?
     { return body ? [tag, body] : tag; }
   / Literal
 
-/** A minified rule can start right at its first declaration, as in {color:red}.
+/** A minified rule can start right at a declaration or nested at-rule.
  * Consume only the CSS brace. Registered macro names can also contain a colon.
  */
-StyleDeclarationStart
+StyleRuleStart
   = &{ return htmlTextTag === 'style'; }
-    "{" &([a-zA-Z] [a-zA-Z0-9_-]* (_c / "/*" (!"*/" .)* "*/")* ":")
-    !(name:MacroName &{ return hooks.isStandalone?.(name.toLowerCase()); })
+    "{" &(StyleAtRule / StyleDeclaration)
     { return lexeme('text', location(), { value: LB }); }
+
+StyleDeclaration
+  = &([a-zA-Z] [a-zA-Z0-9_-]* (_c / StyleComment)* ":")
+    !(name:MacroName &{ return hooks.isStandalone?.(name.toLowerCase()); })
+
+/** A CSS at-keyword has a CSS identifier and a prelude ending in { or ;.
+ * A local expression can also contain a block or object, so check the JS
+ * parse before treating the brace as CSS.
+ */
+StyleAtRule
+  = start:Here "@" [-a-zA-Z_] [-a-zA-Z0-9_]* StylePrelude* [\u007b;]
+    &{ return !options.isLocalExpression(start); }
+
+StylePrelude
+  = StyleComment
+  / "'" ("\\" . / [^'\\])* "'"
+  / '"' ("\\" . / [^"\\])* '"'
+  / "\\" .
+  / !"</" !"/*" [^\u007b\u007d;"'\\]
+
+StyleComment
+  = "/*" (!"*/" .)* "*/"
 
 /** The closing tag that ends a raw body. */
 CloseTag

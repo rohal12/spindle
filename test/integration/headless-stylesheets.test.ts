@@ -147,6 +147,67 @@ it('awaits inline head styles before following scripts and preserves cascade ord
   }
 });
 
+it('keeps inactive inline styles in the document and out of the cascade (#951)', async () => {
+  const start = requests.length;
+  const session = await openPlaySession({
+    trusted: true,
+    html: html(`
+      <style media="print">@import "missing.css"; .secret { display: none; }</style>
+      <style type="text/less">.secret { display: none; }</style>
+      <style type="text/css; charset=utf-8">.secret { display: none; }</style>
+      <style type=" text/css ">.secret { display: none; }</style>
+      <style media="screen" type="TEXT/CSS" disabled>:root { --initial-score: 3; }</style>
+      <script>
+        if (document.head.querySelectorAll('style').length !== 5) throw Error('Missing head styles');
+      </script>`),
+  });
+  try {
+    expect((await session.observe()).text).toBe('Score: 3 / 3SECRET');
+    expect(requests.slice(start)).toEqual([]);
+  } finally {
+    await session.close();
+  }
+});
+
+it('keeps document attributes available to selectors and author scripts (#952)', async () => {
+  const session = await openPlaySession({
+    trusted: true,
+    html: html(`
+      <style>html[lang=fr] body.demo[dir=rtl] .secret { display: none; }</style>
+      <script>
+        if (!document.querySelector('html[lang=fr] > head[data-theme]')) throw Error('Missing head attributes');
+      </script>`)
+      .replace('<html>', '<html lang="fr">')
+      .replace('<head>', '<head data-theme="demo">')
+      .replace('<body>', '<body class="demo" dir="rtl">'),
+  });
+  try {
+    expect((await session.observe()).text).toBe('Score: 0 / 0');
+  } finally {
+    await session.close();
+  }
+});
+
+it('resolves a link against the base while preserving its authored href (#955)', async () => {
+  const start = requests.length;
+  const session = await openPlaySession({
+    trusted: true,
+    html: html(`
+      <link rel="stylesheet" href="theme.css">
+      <script>
+        const link = document.querySelector('link[href="theme.css"]');
+        if (!link?.sheet?.cssRules.length) throw Error('Missing loaded link');
+        link.remove();
+      </script>`),
+  });
+  try {
+    expect((await session.observe()).text).toBe('Score: 0 / 0SECRET');
+    expect(requests.slice(start)).toEqual(['/assets/theme.css']);
+  } finally {
+    await session.close();
+  }
+});
+
 it('awaits Story Stylesheet imports before Story JavaScript and defaults (#918)', async () => {
   const start = requests.length;
   const session = await openPlaySession({
