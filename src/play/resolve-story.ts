@@ -2,6 +2,7 @@ import { glob, open, readFile, stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type * as TweeTs from '@rohal12/twee-ts';
+import { html as htmlNames, parse, type DefaultTreeAdapterTypes } from 'parse5';
 import { errorMessage } from '../utils/error-message';
 import { loadOptional, type Importer } from './optional';
 
@@ -152,7 +153,22 @@ async function compileTwee(path: string, env: ResolveEnv): Promise<string> {
 
 /** The `format-version` of the story's `<tw-storydata>`, if it has one. */
 function storyFormatVersion(html: string): string | undefined {
-  return /<tw-storydata\b[^>]*?\sformat-version="([^"]*)"/.exec(html)?.[1];
+  const pending: DefaultTreeAdapterTypes.Node[] = [parse(html)];
+  while (pending.length) {
+    const node = pending.pop()!;
+    if (
+      'tagName' in node &&
+      node.tagName === 'tw-storydata' &&
+      node.namespaceURI === htmlNames.NS.HTML
+    ) {
+      return node.attrs.find(({ name }) => name === 'format-version')?.value;
+    }
+    if ('childNodes' in node) {
+      for (let i = node.childNodes.length - 1; i >= 0; i--)
+        pending.push(node.childNodes[i]!);
+    }
+  }
+  return undefined;
 }
 
 /** `resolveStoryHtml` with its environment passed in, for tests. */

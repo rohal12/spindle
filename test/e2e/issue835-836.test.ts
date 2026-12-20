@@ -80,6 +80,46 @@ it('inherits stylesheet whitespace and reflects live overrides (#835)', async ()
   expect(changed.dialogs).toEqual([{ passage: 'Popup', text: 'A B\nC' }]);
 });
 
+it('rejects direct and included context stylesheets while passage styles support interpolation (#944, #946)', async () => {
+  await boot({
+    StoryVariables: '$color = "red"\n$relation = "stylesheet"',
+    Start:
+      '<style>.colored{color:{$color}}</style><span class="colored">Visible words</span> ' +
+      '<span class="include-hidden">Also visible</span>',
+    StoryContext:
+      '<style>.colored{display:none}</style>' +
+      '<link REL="{$relation}" href="data:text/css,.colored%7Bdisplay:none%7D">' +
+      '{include "Context detail"}',
+    'Context detail':
+      '<style>.include-hidden{display:none}</style>Context detail',
+  });
+  const visible = page.locator('.passage .colored');
+  expect(await visible.innerText()).toBe('Visible words');
+  const observed = await page.evaluate(() => Story.observe());
+  expect(observed.text).toBe('Visible words Also visible');
+  expect(observed.context).toContain('Context detail');
+  expect(observed.errors).toEqual(
+    Array(3).fill('StoryContext cannot mount a stylesheet.'),
+  );
+  expect(await visible.isVisible()).toBe(true);
+  expect(await visible.evaluate((el) => getComputedStyle(el).color)).toBe(
+    'rgb(255, 0, 0)',
+  );
+});
+
+it('keeps authored table cells together and preserves empty cells and rows (#947)', async () => {
+  await boot({
+    StoryVariables: '$n = 0',
+    Start: `<table><tr><td>North</td><td>South</td></tr>
+      <tr><td>{$n}</td><td>{$n+1}</td><td></td></tr>
+      <tr><td></td></tr><tr><td></td></tr>
+      <tr><td></td><td>End</td><td></td></tr></table>`,
+  });
+  expect(await page.evaluate(() => Story.observe().text)).toBe(
+    'North\tSouth\n0\t1\t\n\n\n\tEnd\t',
+  );
+});
+
 it('inherits whitespace inside SVG use instances (#835)', async () => {
   await boot({
     Start:

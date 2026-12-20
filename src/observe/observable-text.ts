@@ -133,6 +133,55 @@ export function observationIndexes(): {
   return { summaries: new WeakMap(), prefixes: new WeakMap() };
 }
 
+interface TextRange {
+  start: number;
+  end: number;
+  trimBefore?: boolean;
+}
+
+function normalizeText(
+  out: string,
+  preserved: TextRange[],
+  lastCellSeparator: number,
+): string {
+  out = out.slice(0, Math.max(out.trimEnd().length, lastCellSeparator));
+  let range = 0;
+  return (
+    out
+      // Match whole whitespace runs, including those inside long lines, to
+      // avoid repeatedly scanning a run that isn't followed by a newline (#792).
+      .replace(/[ \t\f\r]+|\n{3,}/g, (space, at: number) => {
+        const end = at + space.length;
+        let shown = '';
+        // A run can cross style boundaries. Normalize only its unprotected
+        // pieces, rather than preserving the whole run on any overlap.
+        while (at < end) {
+          while (range < preserved.length && preserved[range]!.end <= at)
+            range++;
+          const kept = preserved[range];
+          const protectedPart = kept && kept.start <= at;
+          const next = Math.min(
+            end,
+            kept ? (protectedPart ? kept.end : kept.start) : end,
+          );
+          const part = out.slice(at, next);
+          if (protectedPart) shown += part;
+          else if (space.startsWith('\n'))
+            shown += part.length > 2 ? '\n\n' : part;
+          else if (
+            next !== end ||
+            out[end] !== '\n' ||
+            (kept && kept.start === end && !kept.trimBefore)
+          )
+            shown += part;
+          at = next;
+        }
+        return shown;
+      })
+      .replace(/^\n+/, '')
+  );
+}
+
 /**
  * The text a reader sees in the element, as lines: blocks and `<br>` break
  * lines, hidden elements are left out, and a native or action-associated control
@@ -153,7 +202,9 @@ export function observableText(
     at = parent;
   }
   let out = '';
-  const preserved: { start: number; end: number; trimBefore?: boolean }[] = [];
+  let preserved: TextRange[] = [];
+  let lastCellSeparator = 0;
+  const rowsWithCells = new WeakSet<Element>();
   const endLine = () => {
     if (out !== '' && !out.endsWith('\n')) out += '\n';
   };
@@ -200,6 +251,7 @@ export function observableText(
       )
         return;
       const data = revealedText(node as Text, prefixes).replace(/\r\n?/g, '\n');
+      if (parent?.tagName === 'TR' && /^[ \t\n\f]*$/.test(data)) return;
       const previous = preserved[preserved.length - 1];
       const collapseLeading =
         out === '' ||
@@ -306,7 +358,10 @@ export function observableText(
       return;
     }
     if (hidesContents(child)) return;
-    if (block) endLine();
+    const row =
+      child.tagName === 'TD' || child.tagName === 'TH'
+        ? composedParent(child)
+        : null;
     const closedDetails =
       child.tagName === 'DETAILS' && !child.hasAttribute('open');
     const rendered = composedChildNodes(child);
@@ -315,10 +370,41 @@ export function observableText(
           (c) => c.nodeType === 1 && !isHidden(c as Element, false, summaries),
         )
       : rendered;
-    for (const c of children) {
-      walk(c, whiteSpace, instanceRoot);
+    if (row?.tagName === 'TR') {
+      // Normalize each cell independently so its enclosing paragraphs cannot
+      // insert breaks between cells. Keep even separators for empty cells.
+      const previousOut = out;
+      const previousRanges = preserved;
+      const previousSeparator = lastCellSeparator;
+      out = '';
+      preserved = [];
+      lastCellSeparator = 0;
+      for (const c of children) walk(c, whiteSpace, instanceRoot);
+      const cell = normalizeText(out, preserved, lastCellSeparator);
+      out = previousOut;
+      preserved = previousRanges;
+      lastCellSeparator = previousSeparator;
+      if (rowsWithCells.has(row)) {
+        preserved.push({ start: out.length, end: out.length + 1 });
+        out += '\t';
+        lastCellSeparator = out.length;
+      }
+      rowsWithCells.add(row);
+      if (cell) {
+        preserved.push({ start: out.length, end: out.length + cell.length });
+        out += cell;
+        if (cell.endsWith('\t')) lastCellSeparator = out.length;
+      }
+      return;
     }
-    if (child.tagName === 'TD' || child.tagName === 'TH') out += '\t';
+    if (block) endLine();
+    const start = out.length;
+    for (const c of children) walk(c, whiteSpace, instanceRoot);
+    if (block && out.length === start && rowsWithCells.has(child)) {
+      // A row with one empty cell still occupies a line between other rows.
+      preserved.push({ start, end: start + 1, trimBefore: true });
+      out += '\n';
+    }
     if (block) endLine();
   };
 
@@ -327,42 +413,7 @@ export function observableText(
   } finally {
     instances.dispose();
   }
-  let range = 0;
-  return (
-    out
-      // Match whole whitespace runs, including those inside long lines, to
-      // avoid repeatedly scanning a run that isn't followed by a newline (#792).
-      .replace(/[ \t\f\r]+|\n{3,}/g, (space, at: number) => {
-        const end = at + space.length;
-        let shown = '';
-        // A run can cross style boundaries. Normalize only its unprotected
-        // pieces, rather than preserving the whole run on any overlap.
-        while (at < end) {
-          while (range < preserved.length && preserved[range]!.end <= at)
-            range++;
-          const kept = preserved[range];
-          const protectedPart = kept && kept.start <= at;
-          const next = Math.min(
-            end,
-            kept ? (protectedPart ? kept.end : kept.start) : end,
-          );
-          const part = out.slice(at, next);
-          if (protectedPart) shown += part;
-          else if (space.startsWith('\n'))
-            shown += part.length > 2 ? '\n\n' : part;
-          else if (
-            next !== end ||
-            out[end] !== '\n' ||
-            (kept && kept.start === end && !kept.trimBefore)
-          )
-            shown += part;
-          at = next;
-        }
-        return shown;
-      })
-      .replace(/^\n+/, '')
-      .trimEnd()
-  );
+  return normalizeText(out, preserved, lastCellSeparator);
 }
 
 /**

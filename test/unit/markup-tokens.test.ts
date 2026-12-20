@@ -81,6 +81,19 @@ describe('tokenizeMarkup', () => {
         'html',
       ]);
     });
+
+    it('keeps a registered colon-named macro active inside CSS (#946)', () => {
+      const tokens = tokenizeMarkup('<style>.word{color:{theme:ink}}</style>', {
+        hooks: { isStandalone: (name) => name === 'theme:ink' },
+      });
+      expect(tokens).toMatchObject([
+        { type: 'html', tag: 'style', isClose: false },
+        { type: 'text', value: '.word{color:' },
+        { type: 'macro', name: 'theme:ink' },
+        { type: 'text', value: '}' },
+        { type: 'html', tag: 'style', isClose: true },
+      ]);
+    });
   });
 
   describe('text', () => {

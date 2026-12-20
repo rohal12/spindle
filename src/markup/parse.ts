@@ -4,7 +4,13 @@
  * as a MarkupError carrying its line and column.
  */
 import { parse as pegParse } from './spindle.peggy';
-import { buildAst, isBlockMacro, isRawMacro, type ASTNode } from './ast';
+import {
+  buildAst,
+  isBlockMacro,
+  isRawMacro,
+  isStandaloneMacro,
+  type ASTNode,
+} from './ast';
 import {
   pairMarkup,
   type PairedNode,
@@ -34,6 +40,7 @@ export interface MarkupHooks extends CodeEnd {
 const defaultHooks: MarkupHooks = {
   ...defaultCodeEnd,
   isBlock: isBlockMacro,
+  isStandalone: isStandaloneMacro,
   isRaw: isRawMacro,
   isCodeAttribute,
 };

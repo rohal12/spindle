@@ -35,6 +35,46 @@ const html = storyHtml({
 });
 
 describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
+  it('only exposes earlier head assets to classic scripts (#941)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'spindle-head-order-'));
+    try {
+      const cssValue =
+        "getComputedStyle(document.documentElement).getPropertyValue('--score').trim()";
+      writeFileSync(join(dir, 'setup.js'), `window.early = ${cssValue};`);
+      mkdirSync(join(dir, 'other'));
+      writeFileSync(
+        join(dir, 'other', 'setup.js'),
+        `window.later = ${cssValue};`,
+      );
+      const session = await openPlaySession({
+        trusted: true,
+        documentUrl: pathToFileURL(join(dir, 'story.html')).href,
+        html: storyHtml({
+          StoryVariables: '$early = window.early\n$later = window.later',
+          Start: 'Ready',
+        }).replace(
+          '<body>',
+          `<head>
+            <script src="setup.js"></script>
+            <base href="other/">
+            <style>:root { --score: 73; }</style>
+            <script src="setup.js"></script>
+          </head><body>`,
+        ),
+      });
+      try {
+        expect(await session.get(['early', 'later'])).toEqual({
+          early: '',
+          later: '73',
+        });
+      } finally {
+        await session.close();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('resolves relative head assets from a compiled HTML path', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'spindle local assets-'));
     try {

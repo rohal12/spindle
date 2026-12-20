@@ -593,6 +593,17 @@ describe('formatPassage', () => {
     );
   });
 
+  it('consumes the full space run at a wrap point (#942)', async () => {
+    expect(
+      await fmt('One phrase   another  \nnext', { maxLineLength: 12 }),
+    ).toBe('One phrase\nanother  \nnext\n');
+  });
+
+  it('keeps a literal backslash from becoming a hard break when wrapping (#942)', async () => {
+    const passage = String.raw`One phrase\   another`;
+    expect(await fmt(passage, { maxLineLength: 13 })).toBe(`${passage}\n`);
+  });
+
   it.each([25, 80])(
     'keeps inline HTML attributes intact at width %i (#608)',
     async (maxLineLength) => {
@@ -705,8 +716,7 @@ describe('formatPassage', () => {
 
   describe('markup in <style> and <script>', () => {
     const inputs = {
-      'CSS without spaces, read as a macro':
-        '<style>\na{color:red}\n</style>\n',
+      'CSS without spaces': '<style>\na{color:red}\n</style>\n',
       'CSS in a div': '<div>\n<style>\na{color:red}\n</style>\n</div>\n',
       'CSS with a variable': '<style>\na { color: {$c} }\n</style>\n',
       'JS block': '<script>\nif(a){b()}\n</script>\n',
@@ -729,9 +739,9 @@ describe('formatPassage', () => {
       });
     }
 
-    it('leaves a <style> whose braces are a macro as written', async () => {
+    it('formats minified CSS in a style block (#946)', async () => {
       expect(await fmt('<style>\na{color:red}\n</style>\n')).toBe(
-        '<style>\na{color:red}\n</style>\n',
+        '<style>\n  a {\n    color: red;\n  }\n</style>\n',
       );
     });
 

@@ -118,6 +118,31 @@ function cssTokens(nodes: Node[]): Node[] {
   );
 }
 
+function rebaseUrls(source: string, base: URL): string {
+  if (!/url\(/i.test(source)) return source;
+  const value = valueParser(source);
+  value.walk((part) => {
+    if (part.type !== 'function' || part.value.toLowerCase() !== 'url') return;
+    if (part.unclosed) return false;
+    const href = urlValue(part);
+    if (href && !/^(?:[\t\n\f\r ]*$|#|[a-z][\w+.-]*:)/i.test(href)) {
+      const absolute = URL.parse(href, base);
+      if (absolute)
+        part.nodes = [
+          {
+            type: 'string',
+            quote: '"',
+            value: absolute.href,
+            sourceIndex: part.sourceIndex,
+            sourceEndIndex: part.sourceEndIndex,
+          },
+        ];
+    }
+    return false;
+  });
+  return value.toString();
+}
+
 // Happy DOM's matches() returns false for both unknown pseudo-classes and
 // supported selectors that happen not to match. Check common CSS pseudos
 // explicitly when a working CSS.supports() is unavailable.
@@ -441,9 +466,32 @@ async function expand(
     0,
     firstOrdinaryRule === -1 ? sheet.nodes.length : firstOrdinaryRule,
   );
+  // Flattened rules lose their own stylesheet URL in the DOM. Rebase each
+  // sheet's declarations before inserting any rules from nested imports.
+  const end = leading[leading.length - 1]?.source?.end?.offset ?? 0;
+  const original = sheet.source?.input.css ?? source;
+  let tail = '';
+  let copied = end;
+  sheet.walkDecls((declaration) => {
+    const value = declaration.raws.value?.raw ?? declaration.value;
+    const rebased = rebaseUrls(value, url);
+    if (rebased === value) return;
+    if (!recovered) {
+      declaration.value = rebased;
+      return;
+    }
+    const start = declaration.source?.start?.offset;
+    if (start === undefined) return;
+    const offset =
+      start + declaration.prop.length + (declaration.raws.between?.length ?? 0);
+    // The recovery AST may omit or repair text. Replace only values whose
+    // source ranges survive recovery verbatim, leaving all other CSS intact.
+    if (offset < copied || !original.startsWith(value, offset)) return;
+    tail += original.slice(copied, offset) + rebased;
+    copied = offset + value.length;
+  });
   if (recovered) {
-    const end = leading[leading.length - 1]?.source?.end?.offset ?? 0;
-    const tail = (sheet.source?.input.css ?? source).slice(end);
+    tail += original.slice(copied);
     for (const node of sheet.nodes.slice(leading.length)) node.remove();
     sheet.raws.after = '';
     if (tail) {
@@ -522,31 +570,5 @@ async function expand(
       ];
     node.replaceWith(...replacement);
   }
-  // Flattened rules have no separate stylesheet URL in the DOM. Preserve
-  // the base for their images, fonts, and other referenced resources.
-  sheet.walkDecls((declaration) => {
-    if (!/url\(/i.test(declaration.value)) return;
-    const value = valueParser(declaration.value);
-    value.walk((part) => {
-      if (part.type !== 'function' || part.value.toLowerCase() !== 'url')
-        return;
-      const href = urlValue(part);
-      if (href && !/^(?:[\t\n\f\r ]*$|#|[a-z][\w+.-]*:)/i.test(href)) {
-        const absolute = URL.parse(href, url);
-        if (!absolute) return false;
-        part.nodes = [
-          {
-            type: 'string',
-            quote: '"',
-            value: absolute.href,
-            sourceIndex: part.sourceIndex,
-            sourceEndIndex: part.sourceEndIndex,
-          },
-        ];
-      }
-      return false;
-    });
-    declaration.value = value.toString();
-  });
   return sheet;
 }
