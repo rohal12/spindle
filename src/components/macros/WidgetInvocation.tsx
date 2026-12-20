@@ -1,3 +1,4 @@
+import { createContext } from 'preact';
 import { useContext, useMemo } from 'preact/hooks';
 import { WidgetChildrenContext } from '../../markup/render';
 import { useMergedLocals } from '../../hooks/use-merged-locals';
@@ -10,10 +11,14 @@ import { LocalsScope } from './locals-scope';
 import { useInterpolate } from '../../hooks/use-interpolate';
 import { wrapContent } from './display';
 import { widgetChildrenOf } from '../../interpolation';
+import { MacroError } from './MacroError';
 
 export { splitArgs };
 
-interface WidgetInvocationProps {
+const WidgetDepth = createContext(0);
+const MAX_WIDGET_DEPTH = 32;
+
+interface WidgetContentProps {
   body: ASTNode[];
   params: string[];
   rawArgs?: string;
@@ -22,15 +27,25 @@ interface WidgetInvocationProps {
   id?: string;
 }
 
-export function WidgetInvocation(props: WidgetInvocationProps) {
+export function WidgetInvocation(props: WidgetContentProps & { name: string }) {
   const resolve = useInterpolate();
+  const depth = useContext(WidgetDepth);
   // Invocation selectors (`{.badge#hero Stats}`) need an element to land on;
   // dynamic ones (`{.{$theme} Stats}`) follow the state like a built-in
   // macro's.
   return wrapContent(
     resolve(props.className),
     resolve(props.id),
-    <WidgetContent {...props} />,
+    depth >= MAX_WIDGET_DEPTH ? (
+      <MacroError
+        macro={props.name}
+        error={`Widget depth limit (${MAX_WIDGET_DEPTH})`}
+      />
+    ) : (
+      <WidgetDepth.Provider value={depth + 1}>
+        <WidgetContent {...props} />
+      </WidgetDepth.Provider>
+    ),
   );
 }
 
@@ -39,7 +54,7 @@ function WidgetContent({
   params,
   rawArgs,
   invocationChildren,
-}: WidgetInvocationProps) {
+}: WidgetContentProps) {
   const displayOnly = useContext(DisplayOnlyContext);
   const [mergedVars, mergedTemps, mergedLocals, mergedTrans] =
     useMergedLocals();

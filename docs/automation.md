@@ -185,6 +185,8 @@ test('reach the hallway', async () => {
 
 `Story.observe()` returns what a reader sees and can do as plain data (passage, text, `StoryContext`, dialogs, actions, errors, turn), and `Story.step(id, value?)` performs one action and resolves with the next observation. A decision model (an LLM, a search) can drive a story with just these two calls.
 
+For a listbox, observation text reports the live selection's label or an empty string when nothing is selected. The action's `value` still reflects the bound story variable.
+
 Such a model is usually stateless, so each call needs the recent history. `createTranscript()` from the headless entry records it:
 
 ```typescript

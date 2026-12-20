@@ -380,8 +380,8 @@ async function formatLf(
   // Strip trailing whitespace (except Markdown hard breaks, already
   // normalized by indentMacros) and ensure single trailing newline
   let output = lines
-    .map((l, i) =>
-      hardBreakLines.has(i) || preservedLines.has(i) ? l : l.trimEnd(),
+    .map((line, i) =>
+      hardBreakLines.has(i) || preservedLines.has(i) ? line : trimLineEnd(line),
     )
     .join('\n');
   let end = output.length;
@@ -555,7 +555,8 @@ function indentMacros(
 
   for (let i = 0; i < lines.length; i++) {
     const lineText = lines[i]!;
-    const trimmed = lineText.trim();
+    const lead = lineText.match(/^[ \t]*/)?.[0].length ?? 0;
+    const trimmed = trimLineEnd(lineText, lead);
 
     if (trimmed === '') {
       info.push(null);
@@ -564,7 +565,6 @@ function indentMacros(
     const col = indentColumn(lineText);
 
     // The macro the line starts with, and the closers that follow it
-    const lead = lineText.length - lineText.trimStart().length;
     const macros = macrosOnLine[i]!;
     const [first, ...rest] = macros;
     const startsWithMacro = first !== undefined && first.start === lead;
@@ -676,6 +676,13 @@ function indentColumn(line: string): number {
   return col;
 }
 
+function trimLineEnd(line: string, start = 0): string {
+  let end = line.length;
+  while (end > start && (line[end - 1] === ' ' || line[end - 1] === '\t'))
+    end--;
+  return line.slice(start, end);
+}
+
 // ---------------------------------------------------------------------------
 // Line wrapping
 // ---------------------------------------------------------------------------
@@ -724,7 +731,8 @@ function wrapLines(
       continue;
     }
 
-    const trimmed = line.trim();
+    const indent = line.match(/^[ \t]*/)?.[0] ?? '';
+    const trimmed = trimLineEnd(line, indent.length);
 
     // Don't wrap empty lines, or lines that are purely structural (macros,
     // links, choices)
@@ -738,10 +746,6 @@ function wrapLines(
       result.push(line);
       continue;
     }
-
-    // Determine the indentation prefix
-    const indentMatch = line.match(/^(\s*)/);
-    const indent = indentMatch?.[1] ?? '';
 
     const wrapped = wordWrap(trimmed, maxLen, indent);
     // A new line before inline punctuation can turn prose into a heading,

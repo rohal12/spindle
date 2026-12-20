@@ -99,12 +99,12 @@ function controlMarker(el: Element): string {
     action?.type ?? el.getAttribute('type')?.toLowerCase() ?? el.localName;
   const isCheckbox = type === 'checkbox';
   const value =
-    action?.value !== undefined
-      ? action.value
-      : isCheckbox
-        ? !!own.checked
-        : el.localName === 'select' && !el.hasAttribute('data-action')
-          ? selectedLabels(el as HTMLSelectElement)
+    el.localName === 'select'
+      ? selectedLabels(el as HTMLSelectElement)
+      : action?.value !== undefined
+        ? action.value
+        : isCheckbox
+          ? !!own.checked
           : (own.value ?? '');
   const shown = isCheckbox
     ? value

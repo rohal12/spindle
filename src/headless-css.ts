@@ -6,7 +6,15 @@ import {
   SelectorType,
   type Selector,
 } from 'css-what';
-import { atRule, parse, type Root } from 'postcss';
+import {
+  atRule,
+  comment,
+  parse,
+  stringify,
+  type AnyNode,
+  type Root,
+} from 'postcss';
+import safeParse from 'postcss-safe-parser';
 import valueParser, { type Node } from 'postcss-value-parser';
 import { readHeadAsset } from './headless-assets';
 import { errorMessage } from './utils/error-message';
@@ -21,7 +29,13 @@ export async function expandStylesheetImports(
   const url = new URL(base);
   url.hash = '';
   const importedFrom = new Set(inline ? [] : [url.href]);
-  return (await expand(source, url, importedFrom))?.toString() ?? source;
+  const rawTails = new WeakMap<AnyNode, string>();
+  const sheet = await expand(source, url, importedFrom, rawTails);
+  let css = '';
+  stringify(sheet, (part, node) => {
+    css += (node && rawTails.get(node)) ?? part;
+  });
+  return css;
 }
 
 /** Expand imports before Happy DOM parses a response into a link's sheet. */
@@ -112,7 +126,7 @@ const simplePseudos = new Set(
     'active any-link autofill checked default defined disabled empty enabled ' +
     'first-child first-of-type focus focus-visible focus-within fullscreen ' +
     'host hover in-range indeterminate invalid last-child last-of-type link ' +
-    'modal only-child only-of-type open optional out-of-range placeholder-shown ' +
+    'modal only-child only-of-type open optional out-of-range placeholder-shown popover-open ' +
     'read-only read-write required root scope target valid visited'
   ).split(' '),
 );
@@ -142,10 +156,43 @@ const nthPseudos = new Set([
   'nth-of-type',
   'nth-last-of-type',
 ]);
+const partExcludedPseudos = new Set([
+  'empty',
+  'first-child',
+  'first-of-type',
+  'host',
+  'last-child',
+  'last-of-type',
+  'only-child',
+  'only-of-type',
+  'root',
+  'scope',
+]);
+
+// CSS identifiers may start with an escape (including an escaped digit).
+const identifierEscape = String.raw`\\(?:[\da-fA-F]{1,6}(?:\r\n|[\t\n\f\r ])?|[^\da-fA-F\n\f\r])`;
+const identifierStart = `(?:[a-zA-Z_\\u0080-\\uFFFF]|${identifierEscape})`;
+const partName = `(?:--|-?${identifierStart})(?:[\\w\\u0080-\\uFFFF-]|${identifierEscape})*`;
+const partTokens = new RegExp(
+  String.raw`(${partName})|[\t\n\f\r ]+|\/\*[\s\S]*?\*\/`,
+  'gy',
+);
+
+function supportedPartNames(data: string): boolean {
+  let end = 0;
+  let hasName = false;
+  for (const token of data.matchAll(partTokens)) {
+    end = token.index + token[0].length;
+    hasName ||= token[1] !== undefined;
+  }
+  return hasName && end === data.length;
+}
 
 function supportedSelectorToken(token: Selector): boolean {
   if (token.type === SelectorType.PseudoElement) {
-    return token.data === null && pseudoElements.has(token.name);
+    return token.data === null
+      ? pseudoElements.has(token.name)
+      : token.name === 'part' && token.data === '_';
   }
   if (token.type === SelectorType.Pseudo) {
     if (token.data === null)
@@ -156,7 +203,7 @@ function supportedSelectorToken(token: Selector): boolean {
       return (
         selectorListPseudos.has(token.name) &&
         token.data.every((group) =>
-          supportedSelector(group, token.name === 'has'),
+          supportedSelector(group, token.name === 'has', false),
         )
       );
     }
@@ -169,7 +216,9 @@ function supportedSelectorToken(token: Selector): boolean {
       return (
         !nth[1] ||
         (token.name.endsWith('-child') &&
-          parseSelector(nth[1]).every((group) => supportedSelector(group)))
+          parseSelector(nth[1]).every((group) =>
+            supportedSelector(group, false, false),
+          ))
       );
     }
     return (
@@ -184,7 +233,70 @@ function supportedSelectorToken(token: Selector): boolean {
   );
 }
 
-function supportedSelector(tokens: Selector[], relative = false): boolean {
+function partQualifier(token: Selector): boolean {
+  if (token.type !== SelectorType.Pseudo) return false;
+  if (token.data === null)
+    return (
+      simplePseudos.has(token.name) && !partExcludedPseudos.has(token.name)
+    );
+  if (!Array.isArray(token.data))
+    return token.name === 'lang' || token.name === 'dir';
+  return (
+    (token.name === 'is' || token.name === 'not' || token.name === 'where') &&
+    token.data.every((group) =>
+      group.every(
+        (qualifier) => isTraversal(qualifier) || partQualifier(qualifier),
+      ),
+    )
+  );
+}
+
+function pseudoElementName(token: Selector): string | undefined {
+  if (
+    token.type === SelectorType.PseudoElement ||
+    (token.type === SelectorType.Pseudo && legacyPseudoElements.has(token.name))
+  )
+    return token.name;
+  return undefined;
+}
+
+function supportedPartSuffix(tokens: Selector[]): boolean {
+  let pseudoElement: string | undefined;
+  for (const token of tokens) {
+    if (!pseudoElement && partQualifier(token)) continue;
+    const next = pseudoElementName(token);
+    if (!next || next === 'part') return false;
+    if (
+      pseudoElement &&
+      !(
+        (pseudoElement === 'before' || pseudoElement === 'after') &&
+        next === 'marker'
+      )
+    )
+      return false;
+    pseudoElement = next;
+  }
+  return true;
+}
+
+function supportedSelector(
+  tokens: Selector[],
+  relative = false,
+  allowPart = true,
+): boolean {
+  const part = tokens.findIndex(
+    (token) =>
+      token.type === SelectorType.PseudoElement && token.name === 'part',
+  );
+  if (
+    part !== -1 &&
+    (!allowPart ||
+      tokens
+        .slice(0, part)
+        .some((token) => pseudoElementName(token) !== undefined) ||
+      !supportedPartSuffix(tokens.slice(part + 1)))
+  )
+    return false;
   return (
     tokens.length > 0 &&
     (relative || !isTraversal(tokens[0]!)) &&
@@ -195,7 +307,20 @@ function supportedSelector(tokens: Selector[], relative = false): boolean {
 
 function matchesSelectorSupport(nodes: Node[]): boolean {
   try {
-    const selectors = parseSelector(valueParser.stringify(nodes));
+    const source = valueParser.stringify(nodes, (node) => {
+      if (
+        node.type !== 'function' ||
+        node.unclosed ||
+        cssUnescape(node.value).toLowerCase() !== 'part'
+      )
+        return;
+      // css-what unescapes the argument before returning it. Validate the
+      // original spelling so an escaped digit or punctuation can start a name.
+      return supportedPartNames(valueParser.stringify(node.nodes))
+        ? 'part(_)'
+        : 'part()';
+    });
+    const selectors = parseSelector(source);
     return selectors.length === 1 && supportedSelector(selectors[0]!);
   } catch {
     return false;
@@ -288,21 +413,50 @@ async function expand(
   source: string,
   url: URL,
   importedFrom: ReadonlySet<string>,
-): Promise<Root | undefined> {
-  let sheet;
+  rawTails: WeakMap<AnyNode, string>,
+  active = true,
+): Promise<Root> {
+  let sheet: Root;
+  let recovered = false;
   try {
     sheet = parse(source, { from: url.href });
   } catch {
-    // Let the DOM's own error-tolerant parser handle malformed CSS.
-    return undefined;
+    // Recover import rules even when later declarations are malformed.
+    // safeParse always returns a root. Its types also allow a PostCSS document.
+    sheet = safeParse(source, { from: url.href }) as Root;
+    recovered = true;
   }
-  for (const node of sheet.nodes.slice()) {
-    if (node.type === 'comment') continue;
-    if (node.type !== 'atrule') break;
-    const name = node.name.toLowerCase();
-    if ((name === 'charset' || name === 'layer') && !node.nodes) continue;
+  const firstOrdinaryRule = sheet.nodes.findIndex((node) => {
+    // The recovery parser can preserve invalid statements as raw text.
+    if (node.raws.before && /[^\t\n\f\r ]/.test(node.raws.before)) return true;
+    if (node.type === 'comment') return false;
     // Imports only take effect before ordinary rules and block at-rules.
-    if (name !== 'import' || node.nodes) break;
+    return (
+      node.type !== 'atrule' ||
+      !!node.nodes ||
+      !['charset', 'layer', 'import'].includes(node.name.toLowerCase())
+    );
+  });
+  const leading = sheet.nodes.slice(
+    0,
+    firstOrdinaryRule === -1 ? sheet.nodes.length : firstOrdinaryRule,
+  );
+  if (recovered) {
+    const end = leading[leading.length - 1]?.source?.end?.offset ?? 0;
+    const tail = (sheet.source?.input.css ?? source).slice(end);
+    for (const node of sheet.nodes.slice(leading.length)) node.remove();
+    sheet.raws.after = '';
+    if (tail) {
+      // Use a node so the original tail moves with the imported rules and
+      // stays inside any media or layer wrapper.
+      const preserved = comment({ text: '', raws: { before: '' } });
+      rawTails.set(preserved, tail);
+      sheet.append(preserved);
+    }
+  }
+  for (const node of leading) {
+    if (node.type !== 'atrule' || node.name.toLowerCase() !== 'import')
+      continue;
     const parts = cssTokens(valueParser(node.params).nodes);
     const href = urlValue(parts.shift());
     const target = href && !/^[\t\n\f\r ]*$/.test(href) && URL.parse(href, url);
@@ -330,26 +484,33 @@ async function expand(
       }
     }
     const media = parts.length ? node.params.slice(parts[0]!.sourceIndex) : '';
-    const asset = await readHeadAsset(target, 'stylesheet');
-    if (importedFrom.has(asset.url.href)) {
+    const matchesMedia =
+      active &&
+      (!media || document.defaultView?.matchMedia(media).matches !== false);
+    // Keep available imports wrapped in their query for later viewport changes.
+    const asset = await readHeadAsset(target, 'stylesheet').catch(
+      (error: unknown) => {
+        if (matchesMedia) throw error;
+        return undefined;
+      },
+    );
+    if (!asset || importedFrom.has(asset.url.href)) {
       node.remove();
       continue;
     }
-    const rules =
-      (
-        await expand(
-          asset.source,
-          asset.url,
-          new Set(importedFrom).add(asset.url.href),
-        )
-      )?.nodes.filter(
-        (rule) =>
-          rule.type !== 'atrule' || rule.name.toLowerCase() !== 'charset',
-      ) ?? [];
-    let replacement = rules;
+    const imported = await expand(
+      asset.source,
+      asset.url,
+      new Set(importedFrom).add(asset.url.href),
+      rawTails,
+      matchesMedia,
+    );
+    let replacement = imported.nodes.filter(
+      (rule) => rule.type !== 'atrule' || rule.name.toLowerCase() !== 'charset',
+    );
     if (media)
       replacement = [
-        atRule({ name: 'media', params: media, nodes: replacement }),
+        atRule({ name: 'media', params: media }).append(replacement),
       ];
     if (layer)
       replacement = [
@@ -357,8 +518,7 @@ async function expand(
           name: 'layer',
           params:
             layer.type === 'function' ? valueParser.stringify(layer.nodes) : '',
-          nodes: replacement,
-        }),
+        }).append(replacement),
       ];
     node.replaceWith(...replacement);
   }

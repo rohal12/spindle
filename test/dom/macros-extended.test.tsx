@@ -834,6 +834,29 @@ describe('extended macro components', () => {
       render(<Passage passage={passages[1]!} />, document.createElement('div'));
     }
 
+    it.each([
+      '{widget "Loop"}{Loop}{/widget}',
+      '{widget "Loop"}{Other}{/widget}{widget "Other"}{Loop}{/widget}',
+    ])(
+      'contains circular widget calls to a single local error (#933)',
+      (definitions) => {
+        defineWidgets(definitions);
+        const el = renderPassage('Before {Loop} after');
+        expect(el.querySelectorAll('.error')).toHaveLength(1);
+        expect(el.querySelector('.error')?.textContent).toMatch(
+          /loop error.*depth limit/,
+        );
+        expect(el.textContent).toMatch(/^Before .* after$/);
+      },
+    );
+
+    it('renders terminating recursive widgets (#933)', () => {
+      defineWidgets(
+        '{widget "Countdown" @n}{@n}{if @n > 0}{Countdown (@n - 1)}{/if}{/widget}',
+      );
+      expect(renderPassage('{Countdown 3}').textContent).toBe('3210');
+    });
+
     it('applies an undefined computed result to a widget parameter (#234)', () => {
       defineWidgets(
         '{widget "Show" @x}{computed @x = $source.missing}<span class="result">[{@x}]</span>{/widget}',

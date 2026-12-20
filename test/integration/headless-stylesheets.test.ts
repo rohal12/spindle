@@ -11,6 +11,8 @@ const { openPlaySession } = (await import(
 )) as typeof Play;
 let base: string;
 const requests: string[] = [];
+const malformedCss =
+  '@import "theme.css"; :root { --initial-score: 11; color: red --initial-score: 19; }';
 const server = createServer((req, res) => {
   requests.push(req.url!);
   if (req.url === '/assets/imports.css') {
@@ -28,6 +30,16 @@ const server = createServer((req, res) => {
   if (req.url === '/theme/palette.css') {
     res.writeHead(200, { 'Content-Type': 'text/css' });
     res.end(':root { --initial-score: 13; } .secret { display: none; }');
+    return;
+  }
+  if (req.url === '/assets/print.css') {
+    res.writeHead(200, { 'Content-Type': 'text/css' });
+    res.end('@import "missing-nested.css";');
+    return;
+  }
+  if (req.url === '/assets/malformed.css') {
+    res.writeHead(200, { 'Content-Type': 'text/css' });
+    res.end(malformedCss);
     return;
   }
   if (req.url !== '/assets/theme.css') {
@@ -150,6 +162,103 @@ it('awaits Story Stylesheet imports before Story JavaScript and defaults (#918)'
     await session.close();
   }
 });
+
+it('ignores missing inactive imports and keeps available media rules for viewport changes (#934)', async () => {
+  const session = await openPlaySession({
+    trusted: true,
+    html: html(`
+      <style>
+        @import "missing.css" print;
+        @import "print.css" print;
+        @import "theme.css" (min-width: 4000px);
+      </style>
+      <script>
+        globalThis.resizeStory = () => window.happyDOM.setViewport({ width: 4000 });
+      </script>`).replace(
+      '</tw-storydata>',
+      `<script type="text/twine-javascript">
+        Story.on('storyinit', () => globalThis.resizeStory());
+      </script></tw-storydata>`,
+    ),
+  });
+  try {
+    // The score is read before the resize. The secret is hidden afterward.
+    expect((await session.observe()).text).toBe('Score: 0 / 0');
+  } finally {
+    await session.close();
+  }
+});
+
+it('still rejects missing imports under active media (#934)', async () => {
+  await expect(
+    openPlaySession({
+      trusted: true,
+      html: html('<style>@import "missing.css" screen;</style>'),
+    }),
+  ).rejects.toThrow(/stylesheet.*missing\.css/i);
+});
+
+it('expands leading imports before malformed declarations (#936)', async () => {
+  const session = await openPlaySession({
+    trusted: true,
+    html: html(`<style>
+      @import "theme.css";
+      p { broken; color: red; }
+      @import "missing.css";
+    </style>`),
+  });
+  try {
+    expect((await session.observe()).text).toBe('Score: 7 / 7');
+  } finally {
+    await session.close();
+  }
+});
+
+it.each([malformedCss, '@import "malformed.css" screen;'])(
+  'leaves malformed declarations for the DOM to recover with %s (#936)',
+  async (source) => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: html(`<style>${source}</style>`),
+    });
+    try {
+      expect((await session.observe()).text).toBe('Score: 11 / 11');
+    } finally {
+      await session.close();
+    }
+  },
+);
+
+it.each([
+  ':popover-open',
+  'my-widget::part(label)',
+  'my-widget::part(foo/**/bar)',
+  String.raw`my-widget::part(\31 foo)`,
+  String.raw`my-widget::part(foo\)bar):not(:hover:active)::before::marker`,
+])(
+  'expands imports guarded by supported selector %s (#937)',
+  async (selector) => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: html(`<style>
+        @import "missing.css" supports(selector(my-widget::part()));
+        @import "missing.css" supports(selector(my-widget::part(foo, bar)));
+        @import "missing.css" supports(selector(my-widget::part(2foo)));
+        @import "missing.css" supports(selector(my-widget::part(foo) > span));
+        @import "missing.css" supports(selector(my-widget::part(foo).active));
+        @import "missing.css" supports(selector(my-widget::part(foo):first-child));
+        @import "missing.css" supports(selector(my-widget::part(foo)::before::after));
+        @import "missing.css" supports(selector(:is(my-widget::part(foo))));
+        @import "theme.css" supports(selector(${selector}));
+      </style>`),
+    });
+    try {
+      expect((await session.observe()).text).toBe('Score: 7 / 7');
+    } finally {
+      await session.close();
+    }
+  },
+);
 
 it('preserves stylesheet order and skips disabled, alternate and unrelated links (#819)', async () => {
   const start = requests.length;
