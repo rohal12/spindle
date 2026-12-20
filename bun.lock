@@ -6,6 +6,7 @@
       "name": "@rohal12/spindle",
       "dependencies": {
         "acorn": "^8.19.0",
+        "css-what": "^8.1.0",
         "devalue": "^6.0.2",
         "entities": "^9.0.0",
         "immer": "^11.1.21",

@@ -113,7 +113,9 @@ it('awaits inline head styles before following scripts and preserves cascade ord
         @import url(" ");
         @import "http://[";
         @import "missing.css" supports(display: not-a-display-value);
-        @import "theme.css" supports(display: grid);
+        @import "missing.css" supports(selector(.panel:spindle-unknown));
+        @import "missing.css" supports(selector(.panel, .details));
+        @import "theme.css" supports((DISPLAY: grid !important) and selector(.panel:has(> img)));
         :root { --initial-score: 9; background-image: url("//["); }
       </style>`),
   });
