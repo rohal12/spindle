@@ -394,7 +394,7 @@ describe('indexeddb backend transactions (#271)', () => {
     expect(await backend.getMeta('k')).toBe('w');
   });
 
-  it('reports a clear when another connection keeps the database open (#284)', async () => {
+  it('commits a clear while another connection keeps the database open (#943)', async () => {
     const backend = await getBackend();
     await backend.setMeta('k', 'v');
     const other = await new Promise<IDBDatabase>((resolve, reject) => {
@@ -402,8 +402,22 @@ describe('indexeddb backend transactions (#271)', () => {
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
     });
-    await expect(backend.destroy()).rejects.toThrow(/another tab/);
-    other.close();
+    const versionChange = vi.fn();
+    other.onversionchange = versionChange;
+    try {
+      await backend.destroy();
+      const value = await new Promise((resolve, reject) => {
+        const req = other.transaction('meta').objectStore('meta').get('k');
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+      expect(value).toBeUndefined();
+      expect(versionChange).not.toHaveBeenCalled();
+      await backend.setMeta('k', 'new');
+      expect(await backend.getMeta('k')).toBe('new');
+    } finally {
+      other.close();
+    }
   });
 
   it('rejects a write whose transaction aborts after the request succeeded', async () => {

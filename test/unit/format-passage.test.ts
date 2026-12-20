@@ -593,6 +593,12 @@ describe('formatPassage', () => {
     );
   });
 
+  it('consumes the full space run at a wrap point (#942)', async () => {
+    expect(
+      await fmt('One phrase   another  \nnext', { maxLineLength: 12 }),
+    ).toBe('One phrase\nanother  \nnext\n');
+  });
+
   it.each([25, 80])(
     'keeps inline HTML attributes intact at width %i (#608)',
     async (maxLineLength) => {

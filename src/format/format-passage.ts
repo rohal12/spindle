@@ -832,8 +832,16 @@ function wordWrap(text: string, maxLen: number, indent: string): string[] {
       break;
     }
 
-    lines.push(indent + text.slice(pos, breakIdx));
+    let separatorStart = breakIdx;
+    while (
+      separatorStart > pos &&
+      text[separatorStart - 1] === ' ' &&
+      !inToken[separatorStart - 1]
+    )
+      separatorStart--;
+    lines.push(indent + text.slice(pos, separatorStart));
     pos = breakIdx + 1;
+    while (text[pos] === ' ' && !inToken[pos]) pos++;
   }
 
   return lines;

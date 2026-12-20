@@ -218,10 +218,19 @@ TokenItem
       return VOID_TAGS.has(tag.lower) ? null : tag;
     }
   / Value
+  / StyleDeclarationStart
   / tag:MacroTag
     body:( &{ rawName = tag.lower; return tag.kind === 'open' && hooks.isRaw(rawName); } b:RawTokens { return b; } )?
     { return body ? [tag, body] : tag; }
   / Literal
+
+/** A minified rule can start right at its first declaration, as in {color:red}.
+ * Consume only the CSS brace, leaving Spindle values inside the rule active.
+ */
+StyleDeclarationStart
+  = &{ return htmlTextTag === 'style'; }
+    "{" &([a-zA-Z] [a-zA-Z0-9_-]* (_c / "/*" (!"*/" .)* "*/")* ":")
+    { return lexeme('text', location(), { value: LB }); }
 
 /** The closing tag that ends a raw body. */
 CloseTag

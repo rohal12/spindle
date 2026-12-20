@@ -42,6 +42,14 @@ const server = createServer((req, res) => {
     res.end(malformedCss);
     return;
   }
+  if (req.url === '/assets/other/recover-urls.css') {
+    res.writeHead(200, { 'Content-Type': 'text/css' });
+    res.end(`/* url(keep-relative.png) */
+      .fixture { background-image: url(images/paper.png); }
+      @font-face { font-family: Sample; src: url("fonts/sample.woff2"); }
+      .bad { color: red;`);
+    return;
+  }
   if (req.url !== '/assets/theme.css') {
     res.writeHead(404).end('Missing stylesheet');
     return;
@@ -228,6 +236,26 @@ it.each([malformedCss, '@import "malformed.css" screen;'])(
     }
   },
 );
+
+it('rebases valid declarations while leaving the recovered CSS intact (#945)', async () => {
+  const session = await openPlaySession({
+    trusted: true,
+    html: html(`<style id="recovered">@import "other/recover-urls.css";</style>
+      <script>window.recoveredCSS = document.querySelector('#recovered').textContent;</script>`).replace(
+      '$score = Number',
+      '$recovered = window.recoveredCSS\n$score = Number',
+    ),
+  });
+  try {
+    const css = (await session.get(['recovered'])).recovered;
+    expect(css).toContain(`url("${base}/assets/other/images/paper.png")`);
+    expect(css).toContain(`url("${base}/assets/other/fonts/sample.woff2")`);
+    expect(css).toContain('/* url(keep-relative.png) */');
+    expect(css).toMatch(/\.bad \{ color: red;\s*$/);
+  } finally {
+    await session.close();
+  }
+});
 
 it.each([
   ':popover-open',

@@ -369,6 +369,16 @@ function createIDBBackend(): StorageBackend {
     });
   }
 
+  function committed(tx: IDBTransaction): Promise<void> {
+    return new Promise((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onabort = () =>
+        reject(
+          tx.error ?? new DOMException('Transaction aborted', 'AbortError'),
+        );
+    });
+  }
+
   /**
    * An object store. Records hold their own key (keyPath); meta values are
    * stored as `{ key, value }` rows.
@@ -386,14 +396,7 @@ function createIDBBackend(): StorageBackend {
       // A request can succeed and its transaction still roll back, so a
       // write is done only when the transaction completes.
       if (mode === 'readonly') return result;
-      const committed = new Promise<void>((resolve, reject) => {
-        tx.oncomplete = () => resolve();
-        tx.onabort = () =>
-          reject(
-            tx.error ?? new DOMException('Transaction aborted', 'AbortError'),
-          );
-      });
-      const [value] = await Promise.all([result, committed]);
+      const [value] = await Promise.all([result, committed(tx)]);
       return value;
     };
 
@@ -420,20 +423,16 @@ function createIDBBackend(): StorageBackend {
   }
 
   return createBackend('indexeddb', makeTables(table), async () => {
-    const db = await openDB();
+    const connection = openDB();
+    const db = await connection;
+    // An origin-wide clear needs no schema change or cooperation from other
+    // connections. One transaction clears all stores or rolls them all back.
+    const names = Object.keys(IDB_STORES);
+    const tx = db.transaction(names, 'readwrite');
+    for (const name of names) tx.objectStore(name).clear();
+    await committed(tx);
     db.close();
-    dbPromise = null;
-    await new Promise<void>((resolve, reject) => {
-      const req = indexedDB.deleteDatabase(IDB_DB_NAME);
-      req.onsuccess = () => resolve();
-      req.onerror = () => reject(req.error);
-      req.onblocked = () =>
-        reject(
-          new Error(
-            'Cannot clear the saved data: another tab or window of this site still has it open. Close the other tabs and try again.',
-          ),
-        );
-    });
+    if (dbPromise === connection) dbPromise = null;
   });
 }
 

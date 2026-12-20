@@ -104,6 +104,21 @@ describe('resolveStoryHtmlWith', () => {
     ]);
   });
 
+  it.each(["'0.1.0'", '0.1.0', '"0.1.&#48;"'])(
+    'reads version %s from the first actual story element (#948)',
+    async (version) => {
+      const html = `<!-- <tw-storydata format-version="comment"> -->
+        <script>const fake = '<tw-storydata format-version="script">';</script>
+        <template><tw-storydata format-version="inert"></tw-storydata></template>
+        <TW-STORYDATA data-example=">" FORMAT-VERSION = ${version}></TW-STORYDATA>
+        <tw-storydata format-version="later"></tw-storydata>`;
+      const { notes } = await resolveStoryHtmlWith({ html }, env);
+      expect(notes).toEqual([
+        'The story was compiled with Spindle 0.1.0; it runs on the installed Spindle 1.2.3.',
+      ]);
+    },
+  );
+
   it('reads an .html path', async () => {
     const html = storyHtml({ Start: 'Hi' });
     const file = join(tmp, 'story.html');

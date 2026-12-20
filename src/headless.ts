@@ -194,7 +194,7 @@ async function initializeStylesheets(
   }
 }
 
-/** Install head content inertly, then run author scripts in the boot realm. */
+/** Install head content in encounter order and run scripts in the boot realm. */
 async function initializeHead(
   parsed: Document,
   onError: (error: unknown) => void,
@@ -218,15 +218,24 @@ async function initializeHead(
   for (const script of scripts) script.type = 'application/x-spindle-inert';
   const head = document.importNode(parsed.head, true);
   const installed = [...head.querySelectorAll('script')];
-  withoutStylesheetLoading(() =>
-    document.head.replaceChildren(...head.childNodes),
-  );
+  document.head.replaceChildren();
   const stylesheets = new WeakSet<Element>();
 
   const moduleUrls = new Map<HTMLScriptElement, string>();
   const inline: [string, { source: string; base: string; url: string }][] = [];
   const deferred: (() => Promise<void>)[] = [];
+  const pending = [...head.childNodes];
+  let next = 0;
+  const installThrough = async (script?: HTMLScriptElement) => {
+    while (next < pending.length && (!script || head.contains(script))) {
+      const node = pending[next++]!;
+      if ((node as Element).localName === 'base' && document.head.firstChild)
+        await initializeStylesheets(stylesheets);
+      withoutStylesheetLoading(() => document.head.append(node));
+    }
+  };
   for (const [i, script] of installed.entries()) {
+    await installThrough(script);
     // Scripts wait for earlier sheets. Later sheets resolve their URLs only
     // after preceding classic scripts have had a chance to change <base>.
     await initializeStylesheets(stylesheets, script);
@@ -288,6 +297,7 @@ async function initializeHead(
       deferred.push(run);
     else await run();
   }
+  await installThrough();
   await initializeStylesheets(stylesheets);
   if (moduleUrls.size) {
     // Keep the hook as a separate Node module; Vite must not turn this path
