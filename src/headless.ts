@@ -105,14 +105,16 @@ function withoutStylesheetLoading<T>(install: () => T): T {
 
 function stylesheetApplies(element: Element): boolean {
   const media = element.getAttribute('media');
-  const type = (element.getAttribute('type') ?? '')
-    .split(';')[0]!
-    .trim()
-    .toLowerCase();
+  const inline = element.localName === 'style';
+  const authoredType = (element.getAttribute('type') ?? '').toLowerCase();
+  const type = inline ? authoredType : authoredType.split(';')[0]!.trim();
+  const disabled = inline
+    ? (element as HTMLStyleElement).disabled
+    : element.hasAttribute('disabled');
   const view = element.ownerDocument.defaultView;
   return (
     (!type || type === 'text/css') &&
-    !element.hasAttribute('disabled') &&
+    !disabled &&
     (!media || !view || view.matchMedia(media).matches)
   );
 }
@@ -125,8 +127,7 @@ function honorInlineStylesheetAttributes(style: HTMLStyleElement): void {
   )!.get!;
   Object.defineProperty(style, 'sheet', {
     configurable: true,
-    get: () =>
-      !style.disabled && stylesheetApplies(style) ? getSheet.call(style) : null,
+    get: () => (stylesheetApplies(style) ? getSheet.call(style) : null),
   });
 }
 
@@ -343,12 +344,12 @@ async function initializeHead(
  * instance can boot one story; use a separate test file (vitest isolates
  * modules per file) for each fresh story.
  * Document attributes and head assets are retained. Applicable stylesheets
- * finish loading before following author scripts. Story Stylesheet imports finish before Story
- * JavaScript and story defaults. Happy DOM CSS loading is enabled; other DOM
- * hosts must provide a stylesheet resource loader for links. Asset loading
- * and author script initialization failures reject. Suspended author modules
- * yield to later scripts and story boot; failures after readiness emit `error`
- * on the window, as in a browser.
+ * finish loading before following author scripts. Story Stylesheet imports
+ * finish before Story JavaScript and story defaults. Happy DOM CSS loading is
+ * enabled; other DOM hosts must provide a stylesheet resource loader for links.
+ * Asset loading and author script initialization failures reject. Suspended
+ * author modules yield to later scripts and story boot. Failures after
+ * readiness emit `error` on the window, as in a browser.
  * Classic scripts see a loading document, deferred scripts see interactive,
  * and author DOMContentLoaded and window load callbacks run after the runtime
  * boots once. A fresh host's native load settles before author assets install,

@@ -12,6 +12,7 @@ import {
   clearAllData,
   quickSave,
   hasQuickSave,
+  watchSlotChanges,
 } from '../../src/saves/save-manager';
 import type {
   StorageBackend,
@@ -458,6 +459,25 @@ describe('indexeddb backend transactions (#271)', () => {
       }
     },
   );
+
+  it('clears the fallback even when the IndexedDB clear fails (#956)', async () => {
+    const indexed = await getBackend();
+    const fallback = createLocalStorageBackend();
+    await fallback.setMeta('fallback', 'old data');
+    const failure = new Error('IndexedDB clear failed');
+    const destroy = vi.spyOn(indexed, 'destroy').mockRejectedValueOnce(failure);
+    const onChange = vi.fn();
+    const unwatch = watchSlotChanges('fallback', onChange, true);
+    try {
+      await expect(clearAllData()).rejects.toBe(failure);
+      expect(await fallback.getMeta('fallback')).toBeUndefined();
+      expect(onChange).toHaveBeenCalledOnce();
+    } finally {
+      unwatch();
+      destroy.mockRestore();
+      await fallback.destroy();
+    }
+  });
 
   it('rejects a write whose transaction aborts after the request succeeded', async () => {
     const backend = await getBackend();

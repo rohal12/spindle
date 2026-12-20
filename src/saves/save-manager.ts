@@ -1257,8 +1257,12 @@ export function clearAllData(): Promise<void> {
     // no sessionStorage (or access denied): nothing to clear
   }
   return inOrder(async () => {
-    await destroySaveBackends();
-    announceSlots(ALL_STORIES);
+    try {
+      await destroySaveBackends();
+    } finally {
+      // One backend can clear successfully even when another rejects.
+      announceSlots(ALL_STORIES);
+    }
   });
 }
 

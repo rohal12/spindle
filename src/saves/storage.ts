@@ -508,12 +508,11 @@ export function getBackend(): Promise<StorageBackend> {
 /** Clear saves stranded in a durable backend that is available but inactive. */
 export async function destroySaveBackends(): Promise<void> {
   const backend = await getBackend();
-  await backend.destroy();
-  if (backend.type !== 'indexeddb') {
+  const clearIndexedDB = async () => {
     const indexed = await availableIndexedDB();
     await indexed?.destroy();
-  }
-  if (backend.type !== 'localstorage') {
+  };
+  const clearFallback = async () => {
     let fallback: Storage | undefined;
     try {
       fallback = globalThis.localStorage;
@@ -521,6 +520,13 @@ export async function destroySaveBackends(): Promise<void> {
       // Sandboxed documents can deny access even to the property.
     }
     if (fallback) clearLocalStorage(fallback);
+  };
+  const clears = [backend.destroy()];
+  if (backend.type !== 'indexeddb') clears.push(clearIndexedDB());
+  if (backend.type !== 'localstorage') clears.push(clearFallback());
+  // Keep both clears in the queue until they settle, even if one fails.
+  for (const result of await Promise.allSettled(clears)) {
+    if (result.status === 'rejected') throw result.reason;
   }
   resetBackend();
 }

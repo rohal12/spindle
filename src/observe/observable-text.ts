@@ -149,7 +149,11 @@ function normalizeText(
   const trimmed = inCell
     ? out.replace(/(?<![ \t\n\f\r])[ \t\n\f\r]+$/, '')
     : out.trimEnd();
-  out = out.slice(0, Math.max(trimmed.length, lastTableSeparator));
+  const preservedEnd = inCell ? (preserved[preserved.length - 1]?.end ?? 0) : 0;
+  out = out.slice(
+    0,
+    Math.max(trimmed.length, preservedEnd, lastTableSeparator),
+  );
   let range = 0;
   return (
     out
@@ -211,7 +215,7 @@ export function observableText(
   let out = '';
   let preserved: TextRange[] = [];
   let lastTableSeparator = 0;
-  let lastRowBreak = -1;
+  let lastRowBreak: { end: number; table: Element } | undefined;
   const rowsWithCells = new WeakSet<Element>();
   const endLine = () => {
     if (out !== '' && !out.endsWith('\n')) out += '\n';
@@ -388,9 +392,12 @@ export function observableText(
       out = '';
       preserved = [];
       lastTableSeparator = 0;
-      lastRowBreak = -1;
+      lastRowBreak = undefined;
       for (const c of children) walk(c, whiteSpace, instanceRoot);
       const cell = normalizeText(out, preserved, lastTableSeparator, true);
+      const endsWithSeparator =
+        lastTableSeparator !== 0 &&
+        /^[\t\n]*$/.test(out.slice(lastTableSeparator));
       out = previousOut;
       preserved = previousRanges;
       lastTableSeparator = previousSeparator;
@@ -399,7 +406,11 @@ export function observableText(
         preserved.push({ start: out.length, end: out.length + 1 });
         out += '\t';
         lastTableSeparator = out.length;
-      } else if (out.length === lastRowBreak) {
+      } else if (
+        lastRowBreak?.end === out.length &&
+        lastRowBreak.table ===
+          (row.closest('table') ?? composedParent(row) ?? row)
+      ) {
         // The previous row's line break is structural once there is a next row.
         preserved.push({
           start: out.length - 1,
@@ -416,7 +427,8 @@ export function observableText(
           kind: cell.startsWith('\n') ? 'row' : undefined,
         });
         out += cell;
-        if (/[\t\n]$/.test(cell)) lastTableSeparator = out.length;
+        if (endsWithSeparator && /[\t\n]$/.test(cell))
+          lastTableSeparator = out.length;
       }
       return;
     }
@@ -424,7 +436,10 @@ export function observableText(
     for (const c of children) walk(c, whiteSpace, instanceRoot);
     if (block && rowsWithCells.has(child)) {
       out += '\n';
-      lastRowBreak = out.length;
+      lastRowBreak = {
+        end: out.length,
+        table: child.closest('table') ?? composedParent(child) ?? child,
+      };
     } else if (block) endLine();
   };
 

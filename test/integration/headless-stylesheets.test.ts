@@ -154,9 +154,11 @@ it('keeps inactive inline styles in the document and out of the cascade (#951)',
     html: html(`
       <style media="print">@import "missing.css"; .secret { display: none; }</style>
       <style type="text/less">.secret { display: none; }</style>
-      <style media="screen">:root { --initial-score: 3; }</style>
+      <style type="text/css; charset=utf-8">.secret { display: none; }</style>
+      <style type=" text/css ">.secret { display: none; }</style>
+      <style media="screen" type="TEXT/CSS" disabled>:root { --initial-score: 3; }</style>
       <script>
-        if (document.head.querySelectorAll('style').length !== 3) throw Error('Missing head styles');
+        if (document.head.querySelectorAll('style').length !== 5) throw Error('Missing head styles');
       </script>`),
   });
   try {
