@@ -91,6 +91,79 @@ function urlValue(node: Node | undefined): string | undefined {
   return undefined;
 }
 
+function cssTokens(nodes: Node[]): Node[] {
+  return nodes.filter(
+    (node) => node.type !== 'space' && node.type !== 'comment',
+  );
+}
+
+function matchesSupports(condition: Node[]): boolean {
+  const css = document.defaultView?.CSS;
+  const query = valueParser.stringify(condition);
+  if (css?.supports && !css.supports('(spindle-unknown-property: value)')) {
+    // @import also allows a bare declaration inside supports().
+    return css.supports(query) || css.supports(`(${query})`);
+  }
+
+  // Happy DOM's CSS.supports() always returns true. Its declaration parser
+  // does validate property names and values, so use that for feature tests.
+  const probe = document.createElement('div');
+  function evaluate(nodes: Node[]): boolean {
+    const terms = cssTokens(nodes);
+    const [first, second] = terms;
+    if (
+      first?.type === 'word' &&
+      second?.type === 'div' &&
+      second.value === ':'
+    ) {
+      const property = cssUnescape(first.value);
+      const value = valueParser.stringify(
+        nodes.slice(nodes.indexOf(second) + 1),
+      );
+      probe.style.setProperty(property, value);
+      const supported = !!probe.style.getPropertyValue(property);
+      probe.style.removeProperty(property);
+      return supported;
+    }
+    if (first?.type === 'word' && first.value.toLowerCase() === 'not') {
+      return (
+        terms.length === 2 &&
+        second?.type === 'function' &&
+        !second.unclosed &&
+        !evaluate([second])
+      );
+    }
+    if (terms.length === 1 && first?.type === 'function' && !first.unclosed) {
+      if (first.value === '') return evaluate(first.nodes);
+      if (first.value.toLowerCase() === 'selector') {
+        try {
+          probe.matches(valueParser.stringify(first.nodes));
+          return true;
+        } catch {
+          return false;
+        }
+      }
+      return false;
+    }
+    const operator = second?.type === 'word' && second.value.toLowerCase();
+    if (operator !== 'and' && operator !== 'or') return false;
+    if (
+      terms.length % 2 === 0 ||
+      !terms.every((term, index) =>
+        index % 2 === 0
+          ? term.type === 'function' && !term.unclosed
+          : term.type === 'word' && term.value.toLowerCase() === operator,
+      )
+    )
+      return false;
+    const operands = terms.filter((_, index) => index % 2 === 0);
+    return operator === 'and'
+      ? operands.every((term) => evaluate([term]))
+      : operands.some((term) => evaluate([term]));
+  }
+  return evaluate(condition);
+}
+
 async function expand(
   source: string,
   url: URL,
@@ -110,9 +183,7 @@ async function expand(
     if ((name === 'charset' || name === 'layer') && !node.nodes) continue;
     // Imports only take effect before ordinary rules and block at-rules.
     if (name !== 'import' || node.nodes) break;
-    const parts = valueParser(node.params).nodes.filter(
-      (part) => part.type !== 'space' && part.type !== 'comment',
-    );
+    const parts = cssTokens(valueParser(node.params).nodes);
     const href = urlValue(parts.shift());
     const target = href && !/^[\t\n\f\r ]*$/.test(href) && URL.parse(href, url);
     if (!target) {
@@ -128,12 +199,16 @@ async function expand(
     const layer =
       parts[0]?.value.toLowerCase() === 'layer' ? parts.shift() : undefined;
     const condition = parts[0];
-    const supports =
+    if (
       condition?.type === 'function' &&
       condition.value.toLowerCase() === 'supports'
-        ? valueParser.stringify(condition.nodes)
-        : undefined;
-    if (supports !== undefined) parts.shift();
+    ) {
+      parts.shift();
+      if (condition.unclosed || !matchesSupports(condition.nodes)) {
+        node.remove();
+        continue;
+      }
+    }
     const media = parts.length ? node.params.slice(parts[0]!.sourceIndex) : '';
     const asset = await readHeadAsset(target, 'stylesheet');
     if (importedFrom.has(asset.url.href)) {
@@ -155,14 +230,6 @@ async function expand(
     if (media)
       replacement = [
         atRule({ name: 'media', params: media, nodes: replacement }),
-      ];
-    if (supports)
-      replacement = [
-        atRule({
-          name: 'supports',
-          params: `(${supports})`,
-          nodes: replacement,
-        }),
       ];
     if (layer)
       replacement = [

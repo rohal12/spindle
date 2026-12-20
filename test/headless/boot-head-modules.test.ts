@@ -29,8 +29,9 @@ it('boots source headless modules with document-relative imports (#815)', async 
       }).replace(
         '<body>',
         `<head><base href="http://127.0.0.1:${port}/assets/">
-          <script type="module">import { value } from './value.js';
-            globalThis.sourceHeadValue = value;</script>
+          <script type="module">#!/usr/bin/env node
+            import { value } from './value.js';
+            globalThis.sourceHeadValue = import.meta.url === document.baseURI ? value : -1;</script>
         </head><body>`,
       ),
     });

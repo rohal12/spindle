@@ -957,7 +957,7 @@ export interface StoryAPI {
      * deleted.
      */
     clearGameData(): Promise<void>;
-    /** Delete all Spindle data across all games and restart, as clearGameData. */
+    /** Delete all Spindle data across all games, including settings, and restart with default preferences. */
     clearAllData(): Promise<void>;
     /**
      * Delete a specific playthrough and its saves. Deleting the current

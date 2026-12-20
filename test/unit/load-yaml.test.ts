@@ -17,6 +17,14 @@ describe('parseAutomationYaml', () => {
     expect(script.start).toBe('Intro');
   });
 
+  it('names an unrecognized top-level field (#927)', () => {
+    expect(() =>
+      parseAutomationYaml(
+        'name: test\nstrat: Intro\nsteps:\n  - action: click\n',
+      ),
+    ).toThrow(/unknown field "strat"/i);
+  });
+
   it('rejects step with no recognized fields', () => {
     expect(() =>
       parseAutomationYaml('name: test\nsteps:\n  - bogus: true\n'),

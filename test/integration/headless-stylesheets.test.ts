@@ -19,7 +19,10 @@ const server = createServer((req, res) => {
   }
   if (req.url === '/theme/main.css') {
     res.writeHead(200, { 'Content-Type': 'text/css' });
-    res.end('@import url(palette.css) screen;');
+    res.end(`
+      @import "missing.css" supports(unsupported-property: value);
+      @import url(palette.css) supports((grid-template-columns: 1fr 1fr) and (not (unsupported-property: value))) screen;
+    `);
     return;
   }
   if (req.url === '/theme/palette.css') {
@@ -109,7 +112,8 @@ it('awaits inline head styles before following scripts and preserves cascade ord
         @import "";
         @import url(" ");
         @import "http://[";
-        @import "theme.css";
+        @import "missing.css" supports(display: not-a-display-value);
+        @import "theme.css" supports(display: grid);
         :root { --initial-score: 9; background-image: url("//["); }
       </style>`),
   });
@@ -127,7 +131,10 @@ it('awaits Story Stylesheet imports before Story JavaScript and defaults (#918)'
     trusted: true,
     html: html('').replace(
       '</tw-storydata>',
-      `<style type="text/twine-css">@import "theme.css";</style>
+      `<style type="text/twine-css">
+        @import "missing.css" supports(not (display: grid));
+        @import "theme.css" supports((unsupported-property: value) or (display: grid));
+      </style>
       <script type="text/twine-javascript">
         globalThis.headScore = globalThis.headScore * 10 +
           Number(getComputedStyle(document.documentElement).getPropertyValue('--initial-score') || 0);

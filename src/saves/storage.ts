@@ -297,7 +297,12 @@ export function createLocalStorageBackend(): StorageBackend {
   }
 
   return createBackend('localstorage', makeTables(table), async () => {
-    for (const key of lsKeys('spindle.')) lsDel(key);
+    for (const prefix of [
+      ...Object.values(LS_PREFIXES),
+      ...Object.values(LS_INDEX_PREFIXES),
+    ]) {
+      for (const key of lsKeys(prefix)) lsDel(key);
+    }
   });
 }
 

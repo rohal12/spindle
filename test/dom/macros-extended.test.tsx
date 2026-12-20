@@ -76,6 +76,9 @@ describe('extended macro components', () => {
       makePassage(7, 'Help', 'Help content here'),
       makePassage(8, 'inline', '**INCLUDED**'),
       makePassage(9, 'An inline example', '**Example**'),
+      makePassage(10, 'Panel', '{include "Details" inline}'),
+      makePassage(11, 'Details', '{include "Panel"}'),
+      makePassage(12, 'Nested', '{include "Helper"}'),
     ]);
     useStoryStore.getState().init(storyData);
     // Earlier tests leave mounted components whose effects count renders:
@@ -151,6 +154,19 @@ describe('extended macro components', () => {
     it('includes another passage inline', () => {
       const el = renderPassage('{include "Helper"}');
       expect(el.textContent).toContain('Included content here');
+    });
+
+    it('contains a circular include without affecting sibling content (#929)', () => {
+      const el = renderPassage(
+        'Before\n\n{include "Panel"}\n\n{include "Nested"}\n\nAfter',
+      );
+      expect(el.querySelectorAll('.error')).toHaveLength(1);
+      expect(el.querySelector('.error')?.textContent).toMatch(
+        /Cannot include "Panel".*depth limit/,
+      );
+      expect(el.textContent).toContain('Before');
+      expect(el.textContent).toContain('Included content here');
+      expect(el.textContent).toContain('After');
     });
 
     it('shows error for missing passage', () => {

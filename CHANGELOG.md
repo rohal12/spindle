@@ -23,6 +23,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Saves made by restart startup hooks belong to the new playthrough, even when a `beforeload` handler initiates the restart (#924).
+- Older IndexedDB saves export with their JSON-compatible metadata, including dates as ISO strings, without rewriting the save (#925).
+- Headless play skips stylesheet imports whose feature conditions fail (#926).
+- Automation YAML names unknown top-level fields and rejects the script (#927).
+- Clearing all storage resets saved preferences across backends and restores defaults before restart hooks initialize the new run (#928).
+- Circular passage includes stop at a local macro error so the surrounding passage still renders (#929).
+- Headless inline modules can start with a JavaScript hashbang (#930).
 - Reading storage statistics estimates the size of legacy saves without writing them back (#917).
 - Headless play loads imports in head styles and Story Stylesheet before the author scripts that use them (#918).
 - Resetting a form restores an initially unselected listbox and its bound value (#919).

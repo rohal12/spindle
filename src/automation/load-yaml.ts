@@ -77,11 +77,19 @@ function validateStep(step: unknown, index: number): AutomationStep {
 }
 
 export function parseAutomationYaml(yamlContent: string): AutomationScript {
-  const doc = yaml.load(yamlContent) as Record<string, unknown>;
+  const value: unknown = yaml.load(yamlContent);
 
-  if (!doc || typeof doc !== 'object') {
+  if (!isRecord(value)) {
     throw new Error('Invalid YAML: expected an object');
   }
+  const doc = checkObject(
+    value,
+    'the script',
+    ['name', 'start', 'steps'],
+    (message) => {
+      throw new Error(`Invalid automation script: ${message}`);
+    },
+  );
 
   if (typeof doc.name !== 'string') {
     throw new Error('Invalid automation script: missing "name" field');

@@ -476,17 +476,19 @@ async function overwriteSaveNow(
 }
 
 /** Older IndexedDB saves could carry fields JSON cannot represent. */
-function legacyCustom(custom: SaveMeta['custom']): Record<string, unknown> {
+function legacyCustom(
+  custom: SaveMeta['custom'],
+  options?: Parameters<typeof portableCustom>[1],
+): Record<string, unknown> {
   try {
-    return portableCustom(custom);
+    return portableCustom(custom ?? {}, options);
   } catch {
     return Object.fromEntries(
-      Object.entries(custom ?? {}).filter(([key, value]) => {
+      Object.entries(custom ?? {}).flatMap(([key, value]) => {
         try {
-          portableCustom({ [key]: value });
-          return true;
+          return Object.entries(portableCustom({ [key]: value }, options));
         } catch {
-          return false;
+          return [];
         }
       }),
     );
@@ -1110,7 +1112,8 @@ function toExport(record: SaveRecord | undefined): SaveExport | undefined {
       ...record,
       meta: {
         ...record.meta,
-        custom: portableCustom(record.meta.custom ?? {}),
+        // Keep the JSON representation older backups used (such as ISO dates).
+        custom: legacyCustom(record.meta.custom, { allowLossy: true }),
       },
     },
   };
