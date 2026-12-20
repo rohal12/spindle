@@ -7,6 +7,7 @@ import {
   type Selector,
 } from 'css-what';
 import { atRule, parse, type Root } from 'postcss';
+import safeParse from 'postcss-safe-parser';
 import valueParser, { type Node } from 'postcss-value-parser';
 import { readHeadAsset } from './headless-assets';
 import { errorMessage } from './utils/error-message';
@@ -21,7 +22,7 @@ export async function expandStylesheetImports(
   const url = new URL(base);
   url.hash = '';
   const importedFrom = new Set(inline ? [] : [url.href]);
-  return (await expand(source, url, importedFrom))?.toString() ?? source;
+  return (await expand(source, url, importedFrom)).toString();
 }
 
 /** Expand imports before Happy DOM parses a response into a link's sheet. */
@@ -112,7 +113,7 @@ const simplePseudos = new Set(
     'active any-link autofill checked default defined disabled empty enabled ' +
     'first-child first-of-type focus focus-visible focus-within fullscreen ' +
     'host hover in-range indeterminate invalid last-child last-of-type link ' +
-    'modal only-child only-of-type open optional out-of-range placeholder-shown ' +
+    'modal only-child only-of-type open optional out-of-range placeholder-shown popover-open ' +
     'read-only read-write required root scope target valid visited'
   ).split(' '),
 );
@@ -143,9 +144,30 @@ const nthPseudos = new Set([
   'nth-last-of-type',
 ]);
 
+// CSS identifiers may start with an escape (including an escaped digit).
+const identifierEscape = String.raw`\\(?:[\da-fA-F]{1,6}(?:\r\n|[\t\n\f\r ])?|[^\da-fA-F\n\f\r])`;
+const identifierStart = `(?:[a-zA-Z_\\u0080-\\uFFFF]|${identifierEscape})`;
+const partName = `(?:--|-?${identifierStart})(?:[\\w\\u0080-\\uFFFF-]|${identifierEscape})*`;
+const partTokens = new RegExp(
+  String.raw`(${partName})|[\t\n\f\r ]+|\/\*[\s\S]*?\*\/`,
+  'gy',
+);
+
+function supportedPartNames(data: string): boolean {
+  let end = 0;
+  let hasName = false;
+  for (const token of data.matchAll(partTokens)) {
+    end = token.index + token[0].length;
+    hasName ||= token[1] !== undefined;
+  }
+  return hasName && end === data.length;
+}
+
 function supportedSelectorToken(token: Selector): boolean {
   if (token.type === SelectorType.PseudoElement) {
-    return token.data === null && pseudoElements.has(token.name);
+    return token.data === null
+      ? pseudoElements.has(token.name)
+      : token.name === 'part' && supportedPartNames(token.data);
   }
   if (token.type === SelectorType.Pseudo) {
     if (token.data === null)
@@ -288,15 +310,19 @@ async function expand(
   source: string,
   url: URL,
   importedFrom: ReadonlySet<string>,
-): Promise<Root | undefined> {
-  let sheet;
+  active = true,
+): Promise<Root> {
+  let sheet: Root;
   try {
     sheet = parse(source, { from: url.href });
   } catch {
-    // Let the DOM's own error-tolerant parser handle malformed CSS.
-    return undefined;
+    // Recover import rules even when later declarations are malformed.
+    // safeParse always returns a root. Its types also allow a PostCSS document.
+    sheet = safeParse(source, { from: url.href }) as Root;
   }
   for (const node of sheet.nodes.slice()) {
+    // The recovery parser can preserve invalid statements as raw text.
+    if (node.raws.before && /[^\t\n\f\r ]/.test(node.raws.before)) break;
     if (node.type === 'comment') continue;
     if (node.type !== 'atrule') break;
     const name = node.name.toLowerCase();
@@ -330,23 +356,29 @@ async function expand(
       }
     }
     const media = parts.length ? node.params.slice(parts[0]!.sourceIndex) : '';
-    const asset = await readHeadAsset(target, 'stylesheet');
-    if (importedFrom.has(asset.url.href)) {
+    const matchesMedia =
+      active &&
+      (!media || document.defaultView?.matchMedia(media).matches !== false);
+    // Keep available imports wrapped in their query for later viewport changes.
+    const asset = await readHeadAsset(target, 'stylesheet').catch(
+      (error: unknown) => {
+        if (matchesMedia) throw error;
+        return undefined;
+      },
+    );
+    if (!asset || importedFrom.has(asset.url.href)) {
       node.remove();
       continue;
     }
-    const rules =
-      (
-        await expand(
-          asset.source,
-          asset.url,
-          new Set(importedFrom).add(asset.url.href),
-        )
-      )?.nodes.filter(
-        (rule) =>
-          rule.type !== 'atrule' || rule.name.toLowerCase() !== 'charset',
-      ) ?? [];
-    let replacement = rules;
+    const imported = await expand(
+      asset.source,
+      asset.url,
+      new Set(importedFrom).add(asset.url.href),
+      matchesMedia,
+    );
+    let replacement = imported.nodes.filter(
+      (rule) => rule.type !== 'atrule' || rule.name.toLowerCase() !== 'charset',
+    );
     if (media)
       replacement = [
         atRule({ name: 'media', params: media, nodes: replacement }),

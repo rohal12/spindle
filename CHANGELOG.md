@@ -23,6 +23,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Restart preserves the session checkpoint written by a redirect in the StoryInit passage (#932).
+- Circular widget calls stop at a local macro error, so the surrounding passage still renders (#933).
+- Headless play keeps screen styles when an inactive stylesheet import is missing and expands valid imports before malformed declarations (#934, #936).
+- Headless stylesheet imports recognize feature queries for `:popover-open` and `::part()` (#937).
+- The passage formatter preserves nonbreaking spaces at line boundaries (#938).
+- Listbox observation text shows the selected option's visible label (#939).
 - Saves made by restart startup hooks belong to the new playthrough, even when a `beforeload` handler initiates the restart (#924).
 - Older IndexedDB saves export with their JSON-compatible metadata, including dates as ISO strings, without rewriting the save (#925).
 - Headless play skips stylesheet imports whose feature conditions fail (#926).

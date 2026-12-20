@@ -1757,8 +1757,8 @@ export const useStoryStore = create<StoryState>()(
       // Re-enter runtime phase before StoryInit so new handlers are tracked
       enterRuntimePhase();
 
-      executeStoryInit();
       clearSession(storyData.ifid);
+      executeStoryInit();
       settingUpStart(() => emit('storyinit'));
       // The storyinit handlers' changes belong to the start moment too
       recordStoryInitState();

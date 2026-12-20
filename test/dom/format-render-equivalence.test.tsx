@@ -30,7 +30,7 @@ function displayed(node: Node, preformatted = false): string {
     // Preformatted whitespace is kept out of the collapsing below
     return preformatted
       ? text.replace(/ /g, '\u0002').replace(/\n/g, '\u0003')
-      : text.replace(/\s+/g, ' ');
+      : text.replace(/[ \t\n\r\f]+/g, ' ');
   }
   if (node.nodeType !== Node.ELEMENT_NODE) return '';
   const element = node as Element;
@@ -134,6 +134,19 @@ const markdownCases = [
 ];
 
 describe('Format keeps what a passage displays', () => {
+  it.each([
+    'First line\u00a0\n\u00a0Second line\n',
+    'First line\n\u00a0\nSecond line\n',
+    '{if true}\n\u00a0A long line of ordinary prose with a nonbreaking space at each end\u00a0\n{/if}\n',
+    '<div>\nFirst line\u00a0\n\u00a0Second line\n</div>\n',
+  ])('preserves nonbreaking spaces at line edges (#938)', async (source) => {
+    const options = { prettier, maxLineLength: 42 };
+    const output = await formatPassage(source, options);
+    expect(output.match(/\u00a0/g)).toEqual(source.match(/\u00a0/g));
+    expect(canonical(output)).toBe(canonical(source));
+    expect(await formatPassage(output, options)).toBe(output);
+  });
+
   it.each([
     '# Heading',
     '> quoted',

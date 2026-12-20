@@ -208,7 +208,7 @@ await build({
     },
     rollupOptions: {
       external: (id) =>
-        /^(node:|css-what$|postcss(?:-value-parser)?$)/.test(id) ||
+        /^(node:|css-what$|postcss(?:-safe-parser|-value-parser)?$)/.test(id) ||
         RUNTIME_DEPS.test(id),
     },
   },

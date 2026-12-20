@@ -1105,6 +1105,7 @@ function renderMacro(node: MacroNode, key: string) {
       <WidgetInvocation
         key={key}
         {...invocation}
+        name={node.name}
         body={widget.body}
         params={widget.params}
         invocationChildren={node.children}

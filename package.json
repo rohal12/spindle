@@ -90,6 +90,7 @@
     "micromark-extension-gfm-strikethrough": "^2.1.0",
     "micromark-extension-gfm-table": "^2.1.2",
     "postcss": "8.5.34",
+    "postcss-safe-parser": "7.1.0",
     "postcss-value-parser": "4.2.0",
     "preact": ">=11.0.1 <11.2.0",
     "zustand": "^5.0.15"
@@ -115,6 +116,7 @@
     "@rohal12/twee-ts": "^2.1.0",
     "@types/codemirror": "^5.60.18",
     "@types/node": "^26.6.5",
+    "@types/postcss-safe-parser": "5.0.4",
     "@types/react": "^19.3.0",
     "@vitest/coverage-v8": "^5.0.3",
     "codemirror": "^5.65.21",

@@ -456,7 +456,7 @@ describe('observableText', () => {
       );
     });
 
-    it('shows a listbox and a cycle with the value of the action', () => {
+    it('shows the selected listbox label and the cycle action value', () => {
       register({
         id: 'l',
         type: 'listbox',
@@ -473,10 +473,10 @@ describe('observableText', () => {
       });
       expect(
         text(
-          '<select data-action="l"><option>sword</option><option>axe</option></select>' +
+          '<select data-action="l"><option value="sword">Sword</option><option>axe</option></select>' +
             '<button data-action="c">mail</button>',
         ),
-      ).toBe('[listbox $weapon: "sword"][cycle $armor: "mail"]');
+      ).toBe('[listbox $weapon: "Sword"][cycle $armor: "mail"]');
     });
 
     it('skips what is inside a control', () => {
@@ -495,13 +495,14 @@ describe('observableText', () => {
       );
     });
 
-    it('falls back to the element when the action has no value', () => {
-      register({ id: 's', type: 'listbox', variable: '$w' });
-      expect(
-        text(
-          '<select data-action="s"><option value="axe" selected>Axe</option></select>',
-        ),
-      ).toBe('[listbox $w: "axe"]');
+    it('reads the live selection even when the action has an unmatched value (#939)', () => {
+      register({ id: 's', type: 'listbox', variable: '$w', value: 'removed' });
+      const el = fixture(
+        '<select data-action="s"><option value="axe" selected>Axe</option></select>',
+      );
+      expect(observableText(el)).toBe('[listbox $w: "Axe"]');
+      el.querySelector('select')!.selectedIndex = -1;
+      expect(observableText(el)).toBe('[listbox $w: ""]');
     });
   });
 });

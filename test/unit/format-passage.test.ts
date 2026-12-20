@@ -15,12 +15,17 @@ describe('formatPassage', () => {
     expect(performance.now() - start).toBeLessThan(1500);
   });
 
-  it.each(['a  \n \t\n  ', 'a\t\n\t', 'a\u00a0\n \n', ' \t\n\t\n'])(
+  it.each([
+    ['a  \n \t\n  ', 'a\n'],
+    ['a\t\n\t', 'a\n'],
+    ['a\u00a0\n \n', 'a\u00a0\n'],
+    [' \t\n\t\n', '\n'],
+  ])(
     'normalizes trailing blank lines in %j (#790)',
-    async (source) => {
+    async (source, expected) => {
       const output = await formatPassage(source);
       expect(await formatPassage(output)).toBe(output);
-      expect(output).toBe(source.trimEnd() + '\n');
+      expect(output).toBe(expected);
     },
   );
 
