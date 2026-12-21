@@ -820,6 +820,60 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
     ]);
   });
 
+  it.each([undefined, '-', 'web/game.html'])(
+    'uses the project output location %j for relative head assets (#964)',
+    async (output) => {
+      const dir = mkdtempSync(join(tmpdir(), 'spindle-twee-assets-'));
+      try {
+        const assets = output === 'web/game.html' ? join(dir, 'web') : dir;
+        mkdirSync(assets, { recursive: true });
+        writeFileSync(join(assets, 'theme.css'), '.secret { display: none }');
+        writeFileSync(join(assets, 'setup.js'), 'window.score = 42;');
+        writeFileSync(
+          join(dir, 'twee-ts.config.json'),
+          JSON.stringify({
+            sources: ['story.twee'],
+            headFile: 'head.html',
+            output,
+          }),
+        );
+        writeFileSync(
+          join(dir, 'head.html'),
+          '<link rel="stylesheet" href="theme.css"><script src="setup.js"></script>',
+        );
+        writeFileSync(
+          join(dir, 'story.twee'),
+          [
+            ':: StoryData',
+            '{"ifid":"D674C58C-DEFA-4F70-B7A2-27742230C0FC"}',
+            ':: StoryTitle',
+            'Local assets',
+            ':: StoryVariables',
+            '$score = window.score',
+            ':: Start',
+            'Score: {$score}<span class="secret">SECRET</span>',
+          ].join('\n'),
+        );
+        expect(process.cwd()).not.toBe(dir);
+        const resolved = await resolveStoryHtml({ path: dir });
+        const outputPath = join(
+          dir,
+          output === 'web/game.html' ? output : 'story.html',
+        );
+        expect(resolved.documentUrl).toBe(pathToFileURL(outputPath).href);
+        expect(existsSync(outputPath)).toBe(false);
+        const session = await openPlaySession({ ...resolved, trusted: true });
+        try {
+          expect((await session.observe()).text).toBe('Score: 42');
+        } finally {
+          await session.close();
+        }
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
   it('preserves project head assets through compilation and play sessions (#806)', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'spindle-head-assets-'));
     try {

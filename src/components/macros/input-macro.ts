@@ -32,6 +32,7 @@ const formResets = new WeakMap<
   {
     readers: Set<ResetReader>;
     reset: (event: Event) => void;
+    view: Window | null;
   }
 >();
 
@@ -43,7 +44,17 @@ function subscribeFormReset(
   let subscription = formResets.get(form);
   if (!subscription) {
     const readers = new Set<ResetReader>();
+    const view = form.ownerDocument.defaultView;
     const reset = (event: Event) => {
+      if (event.target !== form) return;
+      // Start before document and form capture handlers can write bindings.
+      // A detached form has no window in its reset event path.
+      if (
+        event.currentTarget === form &&
+        view &&
+        event.composedPath().includes(view)
+      )
+        return;
       const pending = Array.from(readers, (reader) => ({
         reader,
         ...reader.prepare(),
@@ -71,16 +82,18 @@ function subscribeFormReset(
         });
       }, 0);
     };
-    subscription = { readers, reset };
+    subscription = { readers, reset, view };
     formResets.set(form, subscription);
-    form.addEventListener('reset', subscription.reset);
+    view?.addEventListener('reset', reset, true);
+    form.addEventListener('reset', reset, true);
   }
-  const { readers, reset } = subscription;
+  const { readers, reset, view } = subscription;
   readers.add(read);
   return () => {
     readers.delete(read);
     if (readers.size === 0) {
-      form.removeEventListener('reset', reset);
+      view?.removeEventListener('reset', reset, true);
+      form.removeEventListener('reset', reset, true);
       formResets.delete(form);
     }
   };

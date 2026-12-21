@@ -123,7 +123,7 @@ Set story variables directly (bypassing UI).
 
 ### `wait`
 
-Pause for a number of milliseconds. Useful for `{timed}` or `{type}` macros.
+Pause for a number of milliseconds from 0 to 2,147,483,647. Useful for `{timed}` or `{type}` macros.
 
 ```yaml
 - wait: 1000
@@ -219,7 +219,7 @@ The optional compiler integration uses twee-ts 2.x. `happy-dom` provides the DOM
 
 #### Getting the story's HTML
 
-`resolveStoryHtml(input)` resolves with `html` and `notes`. When reading compiled HTML from a file, it also returns the file URL as `documentUrl`. Pass that URL to `openPlaySession()` so relative head scripts and stylesheets resolve from the story file.
+`resolveStoryHtml(input)` resolves with `html` and `notes`. For path inputs it also returns a file URL as `documentUrl`. Pass that URL to `openPlaySession()` so relative scripts and stylesheets resolve from the story's location. For a Twee project, the URL uses its configured output path, or `story.html` in the project directory if the output is omitted or set to `-`. A single Twee file uses its containing directory, and a glob uses the working directory. Twee compilation for play runs in memory.
 
 | Input                       | What happens                                                                                                             |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
@@ -233,7 +233,7 @@ A glob is compiled as Twee, so it must match Twee sources only: a glob of `.html
 
 For a project config, twee-ts resolves `sources`, `modules`, `headFile` and relative `exclude` patterns from the project directory. Absolute `exclude` patterns are preserved. Structured exclude globs keep folders with glob characters literal. A config whose `sources` is empty rejects with `spindle: <path> has a twee-ts config with no sources`.
 
-Compiles use the Spindle format installed with the package (`formatPaths` is its `dist` folder, `formatId` is `pkg` and `noRemote` is `true`). These override the project config's format options (and its `output`, `formatIndices`, `formatUrls`, `useTweegoPath` and the like are dropped), so a project that names another format, or a remote one, is still compiled with the installed Spindle. Compile errors reject with one `file:line: message` per error.
+Compiles use the Spindle format installed with the package (`formatPaths` is its `dist` folder, `formatId` is `pkg` and `noRemote` is `true`). These override the project config's format options (including `formatIndices`, `formatUrls` and `useTweegoPath`), so a project that names another format, or a remote one, is still compiled with the installed Spindle. Compile errors reject with one `file:line: message` per error.
 
 `notes` holds things worth telling the caller; it is never an error. If the HTML was built by another Spindle version than the installed one, `notes` says so: `The story was compiled with Spindle 0.9.0; it runs on the installed Spindle 0.10.2.` The session runs the story on the installed version either way. Compiled Twee always matches.
 

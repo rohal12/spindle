@@ -208,6 +208,77 @@ it('resolves a link against the base while preserving its authored href (#955)',
   }
 });
 
+it.each(['StyleSheet', '  preload StyleSheet  '])(
+  'keeps authored rel %j and applies the sheet in document order (#968)',
+  async (rel) => {
+    const selector = `link[rel="${rel}" s]`;
+    const session = await openPlaySession({
+      trusted: true,
+      html: html(`
+        <style>:root { --initial-score: 3; }</style>
+        <link rel="${rel}" href="theme.css">
+        <script>
+          const link = document.querySelector(${JSON.stringify(selector)});
+          if (link?.rel !== ${JSON.stringify(rel)}) throw Error('Link rel changed');
+          if (document.styleSheets[1] !== link.sheet) throw Error('Sheet missing from document');
+          if (getComputedStyle(document.documentElement).getPropertyValue('--initial-score') !== '7') {
+            throw Error('Sheet missing from cascade');
+          }
+        </script>
+        <style>:root { --initial-score: 9; }</style>`),
+    });
+    try {
+      expect((await session.observe()).text).toBe('Score: 9 / 9');
+    } finally {
+      await session.close();
+    }
+  },
+);
+
+it('applies a stylesheet activated by window load before the first observation (#966)', async () => {
+  const session = await openPlaySession({
+    trusted: true,
+    html: html(`<link id="theme" rel="stylesheet" href="theme.css" media="print">
+      <script>
+        window.addEventListener('load', () => {
+          document.querySelector('#theme').media = 'all';
+        });
+      </script>`),
+  });
+  try {
+    expect((await session.observe()).text).toBe('Score: 0 / 0');
+  } finally {
+    await session.close();
+  }
+});
+
+it('disables and re-enables the built-in stylesheet synchronously (#967)', async () => {
+  const session = await openPlaySession({
+    trusted: true,
+    html: storyHtml({
+      StoryVariables: '$colors = []',
+      StoryInit: `{do}
+        const color = () => getComputedStyle(document.body).backgroundColor;
+        const enabled = color();
+        Story.setCSS(false);
+        const disabled = color();
+        Story.setCSS(true);
+        $colors = [enabled, disabled, color()];
+      {/do}`,
+      Start: 'Ready',
+    }),
+  });
+  try {
+    const { colors } = await session.get();
+    const [before, disabled, restored] = colors as string[];
+    expect(before).toBeTruthy();
+    expect(disabled).not.toBe(before);
+    expect(restored).toBe(before);
+  } finally {
+    await session.close();
+  }
+});
+
 it('awaits Story Stylesheet imports before Story JavaScript and defaults (#918)', async () => {
   const start = requests.length;
   const session = await openPlaySession({

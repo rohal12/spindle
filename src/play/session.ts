@@ -7,6 +7,7 @@ import { Worker } from 'node:worker_threads';
 import type { TranscriptEntry, TranscriptOptions } from '../headless';
 import type { Observation } from '../observe/observe';
 import { errorMessage } from '../utils/error-message';
+import { isTimerDelay } from '../utils/timer-delay';
 import type { Op, Request, WorkerData, WorkerMessage } from './protocol';
 
 export interface PlaySessionOptions {
@@ -47,8 +48,6 @@ export interface PlaySession {
 }
 
 const DEFAULT_STEP_TIMEOUT_MS = 10_000;
-/** The largest delay setTimeout accepts. */
-const MAX_TIMEOUT_MS = 2_147_483_647;
 const CLOSED_MESSAGE = 'spindle: play session is closed';
 
 interface Job {
@@ -88,12 +87,7 @@ export function openPlaySessionWith(
     );
   }
   const stepTimeoutMs = options.stepTimeoutMs ?? DEFAULT_STEP_TIMEOUT_MS;
-  if (
-    typeof stepTimeoutMs !== 'number' ||
-    !Number.isFinite(stepTimeoutMs) ||
-    stepTimeoutMs <= 0 ||
-    stepTimeoutMs > MAX_TIMEOUT_MS
-  ) {
+  if (!isTimerDelay(stepTimeoutMs) || stepTimeoutMs === 0) {
     return Promise.reject(
       new Error(
         `spindle: openPlaySession(): "stepTimeoutMs" must be a positive number of milliseconds, got ${String(stepTimeoutMs)}`,

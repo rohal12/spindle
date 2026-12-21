@@ -1048,29 +1048,33 @@ export function loadSession(ifid: string): SavePayload | undefined {
 export function prepareSessionRestore(
   ifid: string,
 ): () => SavePayload | undefined {
+  const key = `${SESSION_KEY_PREFIX}${ifid}`;
   let raw: string | null;
   try {
-    raw = sessionStorage.getItem(`${SESSION_KEY_PREFIX}${ifid}`);
+    raw = sessionStorage.getItem(key);
   } catch {
     return () => undefined;
   }
   return () => {
+    if (!raw) return undefined;
     try {
-      if (!raw) return undefined;
       return decodePayload(JSON.parse(raw));
     } catch (err) {
       if (err instanceof IncompatibleSaveError) {
         console.warn(`spindle: ${err.message}; the session was not restored.`);
-        clearSession(ifid);
+        clearSession(ifid, raw);
       }
       return undefined;
     }
   };
 }
 
-export function clearSession(ifid: string): void {
+export function clearSession(ifid: string, expected?: string): void {
   try {
-    sessionStorage.removeItem(`${SESSION_KEY_PREFIX}${ifid}`);
+    const key = `${SESSION_KEY_PREFIX}${ifid}`;
+    // StoryInit can already have written a valid replacement checkpoint.
+    if (expected === undefined || sessionStorage.getItem(key) === expected)
+      sessionStorage.removeItem(key);
   } catch {
     // ignore
   }
