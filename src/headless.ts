@@ -18,7 +18,10 @@ import { isSpecialPassage, useStoryStore } from './store';
 import { noPassageError, specialPassageError } from './runtime-errors';
 import type { StoryAPI } from './story-api';
 import type { Observation } from './observe/observe';
-import type { Window as HappyDomWindow } from 'happy-dom';
+import type {
+  HTMLLinkElement as HappyDomLink,
+  Window as HappyDomWindow,
+} from 'happy-dom';
 import { isJavaScriptType } from './utils/script-type';
 import {
   expandStylesheetImports,
@@ -191,15 +194,13 @@ async function initializeStylesheets(
         rel.includes('alternate')
       )
         return;
-      const link = settings
-        ? (original as HTMLLinkElement)
-        : document.createElement('link');
+      const link = document.createElement('link');
       const url = new URL(href, document.baseURI).href;
       // Happy DOM's fetch hook receives the full request URL, including its
       // fragment. The import expander handles cycle detection separately.
       if (!sheets.has(url)) sheets.set(url, null);
-      loaded.add(link);
-      await new Promise<void>((resolve, reject) => {
+      loaded.add(settings ? original : link);
+      const loading = new Promise<void>((resolve, reject) => {
         const listeners = new AbortController();
         link.addEventListener(
           'load',
@@ -218,11 +219,19 @@ async function initializeStylesheets(
           { signal: listeners.signal },
         );
         if (settings) {
-          // Trigger Happy DOM's loader on the existing node, since author
-          // code can already hold a reference or be listening for its load.
-          link.getAttributeNode('rel')!.value = 'stylesheet';
+          // Happy DOM only reads sheets from links with this exact rel value.
+          original.getAttributeNode('rel')!.value = 'stylesheet';
+          // Fetch with a private link so author listeners cannot interfere
+          // with startup on the authored link.
+          const credentials = original.getAttribute('crossorigin');
+          if (credentials !== null)
+            link.setAttribute('crossorigin', credentials);
+          link.rel = 'stylesheet';
           link.href = url;
-          link.getAttributeNode('href')!.value = href;
+          document.head.append(link);
+          // Happy DOM starts the request on connection. Remove the loader
+          // immediately so only the authored link participates in the cascade.
+          link.remove();
         } else {
           for (const { name, value } of original.attributes)
             link.setAttribute(name, value);
@@ -230,8 +239,31 @@ async function initializeStylesheets(
           original.replaceWith(link);
         }
       });
-      const error = sheets.get(url);
-      if (error) throw error;
+      try {
+        await loading;
+        const error = sheets.get(url);
+        if (error) throw error;
+      } catch (error) {
+        if (settings) original.dispatchEvent(new Event('error'));
+        throw error;
+      }
+      if (settings) {
+        const { PropertySymbol } = await loadOptional<
+          typeof import('happy-dom')
+        >('happy-dom', 'headless stylesheets');
+        if (
+          original.getAttribute('href') !== href ||
+          original.getAttribute('rel') !== 'stylesheet'
+        )
+          return;
+        (original as unknown as HappyDomLink)[PropertySymbol.sheet] = (
+          link as unknown as HappyDomLink
+        )[PropertySymbol.sheet];
+        (document as unknown as HappyDomWindow['document'])[
+          PropertySymbol.clearComputedStyleCache
+        ]();
+        original.dispatchEvent(new Event('load'));
+      }
     }),
   );
   try {

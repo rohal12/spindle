@@ -387,13 +387,15 @@ it.each([
     const start = requests.length;
     const session = await openPlaySession({
       trusted: true,
-      html: html(`<link id="theme" rel="stylesheet" href="imports.css" media="${media}">
+      html: html(`<link id="theme" rel="StyleSheet" href="imports.css" media="${media}">
       <script>globalThis.theme = document.querySelector('#theme');</script>`).replace(
         '</tw-storydata>',
         `<script type="text/twine-javascript" role="script">
         Story.on('storyinit', () => {
-          globalThis.theme.addEventListener('load', () => {
+          globalThis.theme.addEventListener('load', event => {
+            event.stopImmediatePropagation();
             if (document.querySelector('#theme') !== globalThis.theme) throw Error('Link replaced');
+            if (globalThis.theme.getAttribute('href') !== 'imports.css') throw Error('Link URL changed');
             Story.set('score', Number(getComputedStyle(document.documentElement).getPropertyValue('--initial-score')));
           });
           ${activate}
