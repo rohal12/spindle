@@ -1,6 +1,7 @@
 import * as yaml from 'js-yaml';
 import type { AutomationScript, AutomationStep } from './types';
 import { checkActionMatcher } from '../action-matcher';
+import { validateWait } from './wait';
 import {
   checkFields,
   checkObject,
@@ -46,11 +47,7 @@ function checkAction(value: unknown, fail: Fail): void {
 const STEP_CHECKS: Record<string, (value: unknown, fail: Fail) => void> = {
   action: checkAction,
   assert: checkAssert,
-  wait(value, fail) {
-    if (typeof value !== 'number' || !(value >= 0) || !isFinite(value)) {
-      fail('"wait" must be a number of milliseconds');
-    }
-  },
+  wait: validateWait,
   set(value, fail) {
     if (!isRecord(value)) fail('"set" must be an object');
   },

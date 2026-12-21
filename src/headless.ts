@@ -135,18 +135,93 @@ function stylesheetApplies(element: Element): boolean {
   );
 }
 
+function isStylesheetLink(link: Element): boolean {
+  const rel = (link.getAttribute('rel') ?? '')
+    .toLowerCase()
+    .split(/[\t\n\f\r ]+/);
+  return rel.includes('stylesheet') && !rel.includes('alternate');
+}
+
+const stylesheetDocuments = new WeakSet<Document>();
+let installStylesheetLookup: Promise<void> | undefined;
+
+/** Let Happy DOM collect mixed-case and token-list rel values in DOM order. */
+async function honorStylesheetRelationships(doc: Document): Promise<void> {
+  if (stylesheetDocuments.has(doc)) return;
+  // Happy DOM's private computed-style collector uses an exact rel selector.
+  // Override it only for booted story documents, leaving DOM queries intact.
+  installStylesheetLookup ??= (async () => {
+    const module =
+      'happy-dom/lib/css/declaration/computed-style/CSSComputedStyle.js';
+    const { default: computedStyle } = (await import(
+      /* @vite-ignore */ module
+    )) as {
+      default: {
+        prototype: {
+          getStyleSheets(root: Document | ShadowRoot | null): CSSStyleSheet[];
+        };
+      };
+    };
+    const native = computedStyle.prototype.getStyleSheets;
+    computedStyle.prototype.getStyleSheets = function (root) {
+      if (root && stylesheetDocuments.has(root as Document)) {
+        const doc = root as Document;
+        return [...doc.styleSheets, ...doc.adoptedStyleSheets];
+      }
+      return native.call(this, root);
+    };
+  })();
+  await installStylesheetLookup;
+  if (stylesheetDocuments.has(doc)) return;
+  Object.defineProperty(doc, 'styleSheets', {
+    configurable: true,
+    get: () => {
+      const sheets = [];
+      for (const element of doc.querySelectorAll<
+        HTMLStyleElement | HTMLLinkElement
+      >('style, link[href]')) {
+        if (element.localName === 'link' && !isStylesheetLink(element))
+          continue;
+        const sheet = element.sheet;
+        if (sheet) sheets.push(sheet);
+      }
+      return sheets;
+    },
+  });
+  stylesheetDocuments.add(doc);
+}
+
 /** Happy DOM reads sheet for the cascade without checking eligibility. */
 function honorStylesheetAttributes(
   style: HTMLStyleElement | HTMLLinkElement,
+  invalidate: () => void,
 ): void {
-  const getSheet = Object.getOwnPropertyDescriptor(
-    Object.getPrototypeOf(style),
-    'sheet',
-  )!.get!;
+  const prototype = Object.getPrototypeOf(style);
+  const getSheet = Object.getOwnPropertyDescriptor(prototype, 'sheet')!.get!;
   Object.defineProperty(style, 'sheet', {
     configurable: true,
     get: () => (stylesheetApplies(style) ? getSheet.call(style) : null),
   });
+  if (style.localName === 'style') {
+    const disabled = Object.getOwnPropertyDescriptor(prototype, 'disabled')!;
+    Object.defineProperty(style, 'disabled', {
+      ...disabled,
+      set(value: boolean) {
+        disabled.set!.call(this, value);
+        invalidate();
+      },
+    });
+  } else if (!Reflect.has(style, 'disabled')) {
+    // Happy DOM lacks the link property that reflects this boolean attribute.
+    Object.defineProperty(style, 'disabled', {
+      configurable: true,
+      get: () => style.hasAttribute('disabled'),
+      set(value: boolean) {
+        style.toggleAttribute('disabled', Boolean(value));
+        invalidate();
+      },
+    });
+  }
 }
 
 /** Load author sheets through the DOM so links retain their native sheets. */
@@ -184,16 +259,8 @@ async function initializeStylesheets(
         loaded.add(original);
         return;
       }
-      const rel = (original.getAttribute('rel') ?? '')
-        .toLowerCase()
-        .split(/\s+/);
       const href = original.getAttribute('href')!;
-      if (
-        /^[\t\n\f\r ]*$/.test(href) ||
-        !rel.includes('stylesheet') ||
-        rel.includes('alternate')
-      )
-        return;
+      if (/^[\t\n\f\r ]*$/.test(href) || !isStylesheetLink(original)) return;
       const link = document.createElement('link');
       const url = new URL(href, document.baseURI).href;
       // Happy DOM's fetch hook receives the full request URL, including its
@@ -219,8 +286,6 @@ async function initializeStylesheets(
           { signal: listeners.signal },
         );
         if (settings) {
-          // Happy DOM only reads sheets from links with this exact rel value.
-          original.getAttributeNode('rel')!.value = 'stylesheet';
           // Fetch with a private link so author listeners cannot interfere
           // with startup on the authored link.
           const credentials = original.getAttribute('crossorigin');
@@ -253,9 +318,11 @@ async function initializeStylesheets(
         >('happy-dom', 'headless stylesheets');
         if (
           original.getAttribute('href') !== href ||
-          original.getAttribute('rel') !== 'stylesheet'
+          !isStylesheetLink(original)
         )
           return;
+        if (original.getAttribute('rel') !== 'stylesheet')
+          await honorStylesheetRelationships(document);
         (original as unknown as HappyDomLink)[PropertySymbol.sheet] = (
           link as unknown as HappyDomLink
         )[PropertySymbol.sheet];
@@ -276,16 +343,13 @@ async function initializeStylesheets(
 }
 
 /** Rescan when a stylesheet becomes eligible after the initial head pass. */
-async function watchHeadStylesheets(loaded: WeakSet<Element>) {
-  if (!happyDomSettings()) return undefined;
-  const { PropertySymbol } = await loadOptional<typeof import('happy-dom')>(
-    'happy-dom',
-    'headless stylesheets',
-  );
-  const doc = document as unknown as HappyDomWindow['document'];
+function watchHeadStylesheets(
+  loaded: WeakSet<Element>,
+  invalidate: () => void,
+) {
   let pending = Promise.resolve();
   const refresh = () => {
-    doc[PropertySymbol.clearComputedStyleCache]?.();
+    invalidate();
     pending = pending
       .then(() => initializeStylesheets(loaded))
       .catch((error: unknown) => {
@@ -296,23 +360,30 @@ async function watchHeadStylesheets(loaded: WeakSet<Element>) {
           }),
         );
       });
-    return pending;
   };
-  new MutationObserver(() => {
-    void refresh();
-  }).observe(document.head, {
+  new MutationObserver(refresh).observe(document.head, {
     subtree: true,
     attributes: true,
     attributeFilter: ['media', 'disabled', 'type'],
   });
   window.addEventListener('resize', refresh);
-  return refresh;
+  return async () => {
+    refresh();
+    let pass: Promise<void>;
+    do {
+      pass = pending;
+      await pass;
+      // A stylesheet load handler can activate another sheet.
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    } while (pass !== pending);
+  };
 }
 
 /** Install head content in encounter order and run scripts in the boot realm. */
 async function initializeHead(
   parsed: Document,
   onError: (error: unknown) => void,
+  invalidate?: () => void,
 ) {
   // Older compiled formats have no marker. Recognize their Vite entry by
   // its runtime events too, so an author's crossorigin module is retained.
@@ -348,8 +419,11 @@ async function initializeHead(
       const tag = (node as Element).localName;
       if (tag === 'base' && document.head.firstChild)
         await initializeStylesheets(stylesheets);
-      if ((tag === 'style' || tag === 'link') && happyDomSettings())
-        honorStylesheetAttributes(node as HTMLStyleElement | HTMLLinkElement);
+      if ((tag === 'style' || tag === 'link') && invalidate)
+        honorStylesheetAttributes(
+          node as HTMLStyleElement | HTMLLinkElement,
+          invalidate,
+        );
       withoutStylesheetLoading(() => document.head.append(node));
     }
   };
@@ -436,7 +510,7 @@ async function initializeHead(
   document.dispatchEvent(new Event('readystatechange'));
   for (const run of deferred) await run();
   await initializeStylesheets(stylesheets);
-  return watchHeadStylesheets(stylesheets);
+  return invalidate && watchHeadStylesheets(stylesheets, invalidate);
 }
 
 /**
@@ -538,8 +612,17 @@ export async function bootStory(options: BootStoryOptions): Promise<StoryAPI> {
     }
     // A suspended module can fail while later assets are still loading.
     // Stop before boot even if those assets eventually finish.
+    let invalidate: (() => void) | undefined;
+    if (happyDomSettings()) {
+      const { PropertySymbol } = await loadOptional<typeof import('happy-dom')>(
+        'happy-dom',
+        'headless stylesheets',
+      );
+      const doc = document as unknown as HappyDomWindow['document'];
+      invalidate = () => doc[PropertySymbol.clearComputedStyleCache]();
+    }
     const refreshStylesheets = await Promise.race([
-      initializeHead(parsed, onError),
+      initializeHead(parsed, onError, invalidate),
       moduleError,
     ]);
     const data = parseStoryData();
@@ -552,7 +635,10 @@ export async function bootStory(options: BootStoryOptions): Promise<StoryAPI> {
         once: true,
       });
     });
-    boot(data);
+    boot(
+      data,
+      invalidate && ((style) => honorStylesheetAttributes(style, invalidate)),
+    );
     document.dispatchEvent(new Event('DOMContentLoaded', { bubbles: true }));
     await refreshStylesheets?.();
     // DOM-ready listeners and modules resumed by them drain their microtasks
@@ -564,6 +650,7 @@ export async function bootStory(options: BootStoryOptions): Promise<StoryAPI> {
     });
     document.dispatchEvent(new Event('readystatechange'));
     window.dispatchEvent(new Event('load'));
+    await refreshStylesheets?.();
     return ready;
   };
   try {

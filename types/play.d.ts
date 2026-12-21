@@ -11,7 +11,7 @@ export type StoryInput = { html: string } | { path: string };
 /** The result of {@link resolveStoryHtml}. */
 export interface ResolvedStory {
   html: string;
-  /** The file URL of compiled HTML read from disk. */
+  /** The file URL used to resolve relative assets for a path input. */
   documentUrl?: string;
   /** Things worth telling the caller; never errors. */
   notes: string[];

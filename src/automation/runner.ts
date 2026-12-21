@@ -11,6 +11,7 @@ import { actionMatches } from '../action-matcher';
 import { errorMessage } from '../utils/error-message';
 import { deepEqual } from '../structural';
 import { stableKey } from '../utils/stable-key';
+import { validateWait } from './wait';
 
 export interface RunOptions {
   onStep?: (stepIndex: number, step: AutomationStep) => void;
@@ -81,6 +82,12 @@ async function executeStep(
   index: number,
   errors: StepError[],
 ): Promise<void> {
+  const { wait } = step;
+  if (wait !== undefined)
+    validateWait(wait, (message) => {
+      throw new Error(message);
+    });
+
   if (step.set) {
     story.set(step.set);
     // Controls shown or removed by the new values register (or go) when the
@@ -98,8 +105,8 @@ async function executeStep(
     await story.waitForActions();
   }
 
-  if (step.wait !== undefined) {
-    await new Promise((resolve) => setTimeout(resolve, step.wait));
+  if (wait !== undefined) {
+    await new Promise((resolve) => setTimeout(resolve, wait));
   }
 
   if (step.assert) {

@@ -23,6 +23,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Headless play resolves relative assets in Twee projects from the intended output location (#964).
+- Form resets preserve updates to bound variables made by document capture handlers (#965).
+- Headless play waits for stylesheets activated by window load handlers before the first observation (#966).
+- Headless play honors `Story.setCSS()` and preserves authored stylesheet link `rel` values in the cascade (#967, #968).
+- Automation rejects wait durations beyond the platform timer limit (#969).
+- Discarding an incompatible session preserves a fresh checkpoint written by StoryInit (#970).
 - Clearing one story removes its saves and playthroughs from both available durable stores (#958).
 - Classic head scripts can dynamically import modules during headless play (#959).
 - Passage formatting preserves JavaScript on the same line as a script tag (#960).

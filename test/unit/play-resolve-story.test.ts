@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { loadOptional } from '../../src/play/optional';
 import { resolveStoryHtmlWith } from '../../src/play/resolve-story';
 import { storyHtml } from '../headless/story-html';
@@ -134,7 +135,9 @@ describe('resolveStoryHtmlWith', () => {
       await writeFile(join(dir, 'story.twee'), TWEE);
       const result = await resolveStoryHtmlWith({ path: dir }, env);
       expect(result.html).toContain('name="Next"');
-      expect(result.documentUrl).toBeUndefined();
+      expect(result.documentUrl).toBe(
+        pathToFileURL(join(dir, 'story.html')).href,
+      );
     },
   );
 
