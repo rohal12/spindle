@@ -211,6 +211,16 @@ function honorStylesheetAttributes(
         invalidate();
       },
     });
+  } else if (!Reflect.has(style, 'disabled')) {
+    // Happy DOM lacks the link property that reflects this boolean attribute.
+    Object.defineProperty(style, 'disabled', {
+      configurable: true,
+      get: () => style.hasAttribute('disabled'),
+      set(value: boolean) {
+        style.toggleAttribute('disabled', Boolean(value));
+        invalidate();
+      },
+    });
   }
 }
 
@@ -350,17 +360,23 @@ function watchHeadStylesheets(
           }),
         );
       });
-    return pending;
   };
-  new MutationObserver(() => {
-    void refresh();
-  }).observe(document.head, {
+  new MutationObserver(refresh).observe(document.head, {
     subtree: true,
     attributes: true,
     attributeFilter: ['media', 'disabled', 'type'],
   });
   window.addEventListener('resize', refresh);
-  return refresh;
+  return async () => {
+    refresh();
+    let pass: Promise<void>;
+    do {
+      pass = pending;
+      await pass;
+      // A stylesheet load handler can activate another sheet.
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    } while (pass !== pending);
+  };
 }
 
 /** Install head content in encounter order and run scripts in the boot realm. */

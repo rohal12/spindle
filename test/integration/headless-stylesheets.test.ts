@@ -50,6 +50,10 @@ const server = createServer((req, res) => {
       .bad { color: red;`);
     return;
   }
+  if (req.url === '/assets/trigger.css') {
+    res.writeHead(200, { 'Content-Type': 'text/css' }).end('');
+    return;
+  }
   if (req.url !== '/assets/theme.css') {
     res.writeHead(404).end('Missing stylesheet');
     return;
@@ -235,12 +239,40 @@ it.each(['StyleSheet', '  preload StyleSheet  '])(
   },
 );
 
-it('applies a stylesheet activated by window load before the first observation (#966)', async () => {
-  const session = await openPlaySession({
-    trusted: true,
-    html: html(`<link id="theme" rel="stylesheet" href="theme.css" media="print">
+it.each([
+  ['media="print"', "theme.media = 'all'"],
+  ['disabled', 'theme.disabled = false'],
+])(
+  'applies a stylesheet activated by window load before the first observation (#966): %s',
+  async (attribute, activate) => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: html(`<link id="theme" rel="stylesheet" href="theme.css" ${attribute}>
       <script>
         window.addEventListener('load', () => {
+          const theme = document.querySelector('#theme');
+          ${activate};
+        });
+      </script>`),
+    });
+    try {
+      expect((await session.observe()).text).toBe('Score: 0 / 0');
+    } finally {
+      await session.close();
+    }
+  },
+);
+
+it('awaits a chain of stylesheet activations started by window load (#966)', async () => {
+  const session = await openPlaySession({
+    trusted: true,
+    html: html(`
+      <link id="trigger" rel="stylesheet" href="trigger.css" media="print">
+      <link id="theme" rel="stylesheet" href="theme.css" media="print">
+      <script>
+        const trigger = document.querySelector('#trigger');
+        window.addEventListener('load', () => { trigger.media = 'all'; });
+        trigger.addEventListener('load', () => {
           document.querySelector('#theme').media = 'all';
         });
       </script>`),
