@@ -426,12 +426,14 @@ describe('observableText', () => {
       });
       expect(
         text('<p>Name: <input data-action="textbox:$name" value="x"></p>'),
-      ).toBe('Name: [textbox $name: "Alice"]');
+      ).toBe('Name: [textbox $name: "x"]');
     });
 
     it('adds the $ to a variable the action names without it', () => {
       register({ id: 't', type: 'textbox', variable: 'name', value: 'Al' });
-      expect(text('<input data-action="t">')).toBe('[textbox $name: "Al"]');
+      expect(text('<input data-action="t" value="Al">')).toBe(
+        '[textbox $name: "Al"]',
+      );
     });
 
     it('shows a number unquoted', () => {
@@ -441,7 +443,9 @@ describe('observableText', () => {
         variable: '$age',
         value: 7,
       });
-      expect(text('<input data-action="n">')).toBe('[numberbox $age: 7]');
+      expect(text('<input type="number" data-action="n" value="7">')).toBe(
+        '[numberbox $age: 7]',
+      );
     });
 
     it('shows a checkbox as checked or unchecked', () => {
@@ -449,7 +453,7 @@ describe('observableText', () => {
       register({ id: 'b', type: 'checkbox', variable: '$rich', value: false });
       expect(
         text(
-          '<label><input type="checkbox" data-action="a"> Brave</label><br><label><input type="checkbox" data-action="b"> Rich</label>',
+          '<label><input type="checkbox" data-action="a" checked> Brave</label><br><label><input type="checkbox" data-action="b"> Rich</label>',
         ),
       ).toBe(
         '[checkbox $brave: checked] Brave\n[checkbox $rich: unchecked] Rich',
@@ -618,6 +622,13 @@ describe('rendered controls', () => {
     );
   });
 
+  it('shows an empty numberbox when the bound value is not a number (#962)', () => {
+    useStoryStore.getState().setVariable('age', 'abc');
+    expect(passageText('{numberbox $age "Enter age"}')).toBe(
+      '[numberbox $age: ""]',
+    );
+  });
+
   it('names the passage of a dialog panel', () => {
     const container = document.createElement('div');
     render(
@@ -705,8 +716,10 @@ describe('observation visibility and value boundaries (#554, #556, #558)', () =>
         '[unprintable value]',
       ],
     ] as const) {
-      register({ id: 'odd', type: 'textbox', variable: 'n', value });
-      expect(text('<input data-action="odd">')).toBe(`[textbox $n: ${shown}]`);
+      register({ id: 'odd', type: 'cycle', variable: 'n', value });
+      expect(text('<button data-action="odd"></button>')).toBe(
+        `[cycle $n: ${shown}]`,
+      );
     }
     clearActions();
   });

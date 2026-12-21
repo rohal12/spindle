@@ -97,32 +97,30 @@ function controlMarker(el: Element): string {
   const action = getAction(el.getAttribute('data-action') ?? '');
   const type =
     action?.type ?? el.getAttribute('type')?.toLowerCase() ?? el.localName;
-  const isCheckbox = type === 'checkbox';
-  const value =
-    el.localName === 'select'
-      ? selectedLabels(el as HTMLSelectElement)
-      : action?.value !== undefined
-        ? action.value
-        : isCheckbox
-          ? !!own.checked
-          : (own.value ?? '');
-  const shown = isCheckbox
-    ? value
-      ? 'checked'
-      : 'unchecked'
-    : formatValue(value);
   const variable = action?.variable;
   const name =
     variable && !variable.startsWith('$') ? `$${variable}` : variable;
-  // A radio is one choice of its variable: its own value, and whether it is
-  // the one selected (the action's value is the variable's, shared by all)
+  const label = `${type}${name ? ` ${name}` : ''}`;
+  const value = own.value ?? '';
   if ((type === 'radiobutton' || type === 'radio') && own.value !== undefined) {
-    const selected =
-      action?.value !== undefined ? action.value === own.value : !!own.checked;
-    const state = selected ? 'selected' : 'unselected';
-    return `[${type}${name ? ` ${name}` : ''} = ${formatValue(own.value)}: ${state}]`;
+    return `[${label} = ${formatValue(value)}: ${own.checked ? 'selected' : 'unselected'}]`;
   }
-  return `[${type}${name ? ` ${name}` : ''}: ${shown}]`;
+  if (type === 'checkbox')
+    return `[${label}: ${own.checked ? 'checked' : 'unchecked'}]`;
+  if (el.localName === 'select')
+    return `[${label}: ${formatValue(selectedLabels(el as HTMLSelectElement))}]`;
+  if (el.localName === 'input' || el.localName === 'textarea') {
+    const number = own.valueAsNumber;
+    const shown =
+      type === 'numberbox' &&
+      Number.isFinite(number) &&
+      String(number) === value
+        ? value
+        : formatValue(value);
+    return `[${label}: ${shown}]`;
+  }
+  const actionValue = action?.value;
+  return `[${label}: ${formatValue(actionValue === undefined ? value : actionValue)}]`;
 }
 
 /** Indexes shared by readers of the same synchronous observation. */

@@ -378,6 +378,44 @@ it('rejects a failed author stylesheet instead of booting with missing styles (#
   ).rejects.toThrow(/stylesheet.*missing\.css/i);
 });
 
+it.each([
+  ['print', `globalThis.theme.media = 'screen';`],
+  ['(min-width: 4000px)', `window.happyDOM.setViewport({ width: 4000 });`],
+])(
+  'loads a head link when its media starts matching (#961): %s',
+  async (media, activate) => {
+    const start = requests.length;
+    const session = await openPlaySession({
+      trusted: true,
+      html: html(`<link id="theme" rel="StyleSheet" href="imports.css" media="${media}">
+      <script>globalThis.theme = document.querySelector('#theme');</script>`).replace(
+        '</tw-storydata>',
+        `<script type="text/twine-javascript" role="script">
+        Story.on('storyinit', () => {
+          globalThis.theme.addEventListener('load', event => {
+            event.stopImmediatePropagation();
+            if (document.querySelector('#theme') !== globalThis.theme) throw Error('Link replaced');
+            if (globalThis.theme.getAttribute('href') !== 'imports.css') throw Error('Link URL changed');
+            Story.set('score', Number(getComputedStyle(document.documentElement).getPropertyValue('--initial-score')));
+          });
+          ${activate}
+        });
+      </script></tw-storydata>`,
+      ),
+    });
+    try {
+      expect((await session.observe()).text).toBe('Score: 13 / 0');
+      expect(requests.slice(start)).toEqual([
+        '/assets/imports.css',
+        '/theme/main.css',
+        '/theme/palette.css',
+      ]);
+    } finally {
+      await session.close();
+    }
+  },
+);
+
 it.each(['', ' \t\n '])(
   'ignores an empty stylesheet URL instead of loading the document base: %j (#819)',
   async (href) => {

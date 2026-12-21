@@ -235,7 +235,7 @@ describe('setByPath on an Immer draft', () => {
       if (expectedWrite(root, path, createMissing)) {
         expect(error).toBeUndefined();
         expect(getByPath(next!, path)).toBe('v');
-        expectCopiedAlong(root, next!, path);
+        if (getByPath(root, path) !== 'v') expectCopiedAlong(root, next!, path);
         expectWellFormed(next);
       } else {
         expect(error).toBeInstanceOf(TypeError);

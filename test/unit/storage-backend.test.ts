@@ -10,6 +10,7 @@ import { IDBFactory, IDBObjectStore } from 'fake-indexeddb';
 import { decodePayload, encodePayload } from '../../src/saves/format';
 import {
   clearAllData,
+  clearGameData,
   quickSave,
   hasQuickSave,
   watchSlotChanges,
@@ -425,17 +426,26 @@ describe('indexeddb backend transactions (#271)', () => {
     }
   });
 
-  it.each(['indexeddb', 'localstorage'] as const)(
-    'clears both durable save stores with %s active (#956)',
-    async (active) => {
+  it.each([
+    ['indexeddb', false],
+    ['localstorage', false],
+    ['indexeddb', true],
+    ['localstorage', true],
+  ] as const)(
+    'clears both durable save stores with %s active (single story: %s; #956, #958)',
+    async (active, singleStory) => {
       const indexed = await getBackend();
       const fallback = createLocalStorageBackend();
       localStorage.setItem('unrelated-data', 'keep');
       const ifid = 'multiple-backends';
+      const other = 'other-story';
       for (const backend of [indexed, fallback]) {
         await backend.putPlaythrough(makePlaythroughRecord('pt', ifid));
         await backend.putSave(makeSaveRecord(backend.type, ifid, 'pt'));
-        await backend.setMeta('slot.example.multiple-backends', backend.type);
+        await backend.setMeta(`slot.example.${ifid}`, backend.type);
+        await backend.putPlaythrough(makePlaythroughRecord('other-pt', other));
+        await backend.putSave(makeSaveRecord('other-save', other, 'other-pt'));
+        await backend.setMeta(`slot.example.${other}`, 'other-save');
       }
       if (active === 'localstorage') {
         const factory = indexedDB;
@@ -446,12 +456,21 @@ describe('indexeddb backend transactions (#271)', () => {
       }
 
       try {
-        await clearAllData();
-        for (const backend of [await getBackend(), fallback]) {
+        if (singleStory) await clearGameData(ifid);
+        else await clearAllData();
+        for (const backend of [indexed, fallback]) {
           expect(await backend.getSave(backend.type)).toBeUndefined();
           expect(await backend.getSavesByIfid(ifid)).toEqual([]);
           expect(await backend.getPlaythroughsByIfid(ifid)).toEqual([]);
-          expect(await backend.getAllMetaKeys()).toEqual([]);
+          expect(await backend.getAllMetaKeys()).toEqual(
+            singleStory ? [`slot.example.${other}`] : [],
+          );
+          expect(await backend.getSavesByIfid(other)).toHaveLength(
+            singleStory ? 1 : 0,
+          );
+          expect(await backend.getPlaythroughsByIfid(other)).toHaveLength(
+            singleStory ? 1 : 0,
+          );
         }
         expect(localStorage.getItem('unrelated-data')).toBe('keep');
       } finally {

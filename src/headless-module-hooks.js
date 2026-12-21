@@ -4,12 +4,14 @@
 
 /** @type {Map<string, { source: string, base: string, url: string }>} */
 let inline = new Map();
+let fetchHttp = false;
 /** @type {Map<string, Promise<{ url: string, source: string }>>} */
 const fetched = new Map();
 
-/** @param {{ inline: [string, { source: string, base: string, url: string }][] }} data */
+/** @param {{ inline: [string, { source: string, base: string, url: string }][], fetchHttp: boolean }} data */
 export function initialize(data) {
   inline = new Map(data.inline);
+  fetchHttp = data.fetchHttp;
 }
 
 /** @param {string} url */
@@ -45,7 +47,7 @@ export async function resolve(specifier, context, nextResolve) {
     context.parentURL;
   const relative = /^(?:\.{1,2}\/|\/)/.test(specifier);
   const url = relative && base ? new URL(specifier, base).href : specifier;
-  if (/^https?:/i.test(url)) {
+  if (fetchHttp && /^https?:/i.test(url)) {
     const module = await fetchModule(new URL(url).href);
     return { url: module.url, shortCircuit: true };
   }
@@ -75,7 +77,7 @@ export async function load(url, context, nextLoad) {
       shortCircuit: true,
     };
   }
-  if (/^https?:/i.test(url)) {
+  if (fetchHttp && /^https?:/i.test(url)) {
     const module = await fetchModule(url);
     const mime =
       context.importAttributes.type === 'json'

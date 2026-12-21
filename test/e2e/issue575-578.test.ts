@@ -27,6 +27,8 @@ Observation regressions
 
 :: StoryVariables
 $n = 0
+$amount = "abc"
+$choice = "a"
 
 :: StoryInit
 {set $n = 1n}
@@ -43,6 +45,8 @@ Visible passage
 <div class="veiled">Veiled passage <span class="restored">Restored text</span></div>
 <div class="collapsed">Collapsed passage</div>
 {numberbox $n}
+{numberbox $amount "Enter amount"}
+{radiobutton $choice "a" "First"}{radiobutton $choice "a" "Second"}
 [[Contact]]
 
 :: Contact
@@ -86,6 +90,23 @@ beforeEach(async () => {
   await page.goto(baseUrl);
   await page.waitForFunction(() => (window as any).Story?.get('n') === 1n);
   await page.evaluate(() => (window as any).Story.waitForActions());
+});
+
+it('observes live input values and duplicate-valued radio selection (#962)', async () => {
+  const observation = await page.evaluate(() =>
+    (window as any).Story.observe(),
+  );
+  expect(observation.text).toContain('[numberbox $amount: ""]');
+  expect(
+    observation.actions.find((action: any) => action.variable === 'amount')
+      ?.value,
+  ).toBe('abc');
+  expect(
+    observation.text.match(/\[radiobutton \$choice = "a": selected\]/g),
+  ).toHaveLength(1);
+  expect(
+    observation.text.match(/\[radiobutton \$choice = "a": unselected\]/g),
+  ).toHaveLength(1);
 });
 
 it('boots with URI autolinks in an unvisited passage, then renders them (#576)', async () => {

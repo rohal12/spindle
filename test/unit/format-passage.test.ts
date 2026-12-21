@@ -278,6 +278,18 @@ describe('formatPassage', () => {
     );
   });
 
+  it.each([
+    '<script>\nglobalThis.score = 2\n+ 3;</script>\n',
+    '<script>globalThis.score =\n2\n+ 3\n</script>\n',
+    '<script\n  data-note="example > tag"\n>globalThis.score =\n2\n+ 3\n</script>\n',
+    '<div>\n<script>\nglobalThis.score = 2\n+ 3;</script>\n</div>\n',
+  ])(
+    'preserves scripts with code on a delimiter line (#960): %s',
+    async (input) => {
+      expect(await fmt(input)).toBe(input);
+    },
+  );
+
   it('leaves embedded code as written without prettier', async () => {
     const body = '<script>\nlet   x=1\n</script>\n';
     expect(await formatPassage(body)).toBe(body);
