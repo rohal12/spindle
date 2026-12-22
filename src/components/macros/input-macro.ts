@@ -290,6 +290,7 @@ export function defineInputMacro(
 
       return h(type ? 'input' : 'textarea', {
         type,
+        ...(type === 'number' && { step: 'any' }),
         ...actionAttributes(action, ctx),
         value: shown,
         placeholder,

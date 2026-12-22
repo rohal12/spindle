@@ -356,7 +356,7 @@ A number input.
 {numberbox $damage "Enter damage"}
 ```
 
-Parses the input as a number. Defaults to 0 when empty.
+Parses the input as a number and accepts fractional values in native forms. Defaults to 0 when empty.
 
 ### `{textarea}`
 
@@ -495,7 +495,7 @@ The argument is the delay between characters (including composed letters and emo
 
 ### `{include}`
 
-Render another passage's content inline.
+Render another passage's content at this point. A named passage with a single Markdown paragraph can be included in a sentence. Block content such as headings and lists renders between the surrounding paragraphs.
 
 ```
 {include "Header"}

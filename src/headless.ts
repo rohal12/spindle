@@ -31,7 +31,9 @@ import {
 } from './utils/cascade-stylesheets';
 import {
   expandStylesheetImports,
+  headlessMediaParsers,
   interceptStylesheetImports,
+  stylesheetMediaMatches,
 } from './headless-css';
 import { readHeadAsset } from './headless-assets';
 import { loadOptional } from './play/optional';
@@ -133,25 +135,6 @@ function isCSSStylesheet(element: Element): boolean {
 }
 
 const stylesheetDocuments = new WeakSet<Document>();
-let headlessMediaQueryParser: typeof HappyDomMediaQueryParser | undefined;
-
-function stylesheetMediaMatches(doc: Document, media: string): boolean {
-  const view = doc.defaultView;
-  if (!media || !view) return true;
-  if (headlessMediaQueryParser && stylesheetDocuments.has(doc)) {
-    // Relative units in media queries use the initial font size. Happy DOM's
-    // public matchMedia reads the computed root font size, reentering the cascade.
-    // A media list applies if any of its queries match.
-    return headlessMediaQueryParser
-      .parse({
-        window: view as unknown as HappyDomWindow,
-        mediaQuery: media,
-        rootFontSize: 16,
-      })
-      .some((query) => query.matches());
-  }
-  return view.matchMedia(media).matches;
-}
 
 function stylesheetApplies(element: Element): boolean {
   const inline = element.localName === 'style';
@@ -175,7 +158,8 @@ function isStylesheetLink(link: Element): boolean {
   return rel.includes('stylesheet') && !rel.includes('alternate');
 }
 
-let installStylesheetLookup: Promise<void> | undefined;
+let installStylesheetLookup:
+  Promise<typeof HappyDomMediaQueryParser> | undefined;
 
 function collectStylesheets(
   doc: Document,
@@ -211,6 +195,8 @@ async function honorStylesheetCascade(doc: Document): Promise<void> {
               getStyleSheets(
                 root: Document | ShadowRoot | null,
               ): CSSStyleSheet[];
+              element: Element;
+              parseCSSRules(options: { cssRules: CSSRule[] }): void;
             };
           };
         }>,
@@ -218,21 +204,43 @@ async function honorStylesheetCascade(doc: Document): Promise<void> {
           default: typeof HappyDomMediaQueryParser;
         }>,
       ]);
-    headlessMediaQueryParser = mediaQueryParser;
     const native = computedStyle.prototype.getStyleSheets;
     computedStyle.prototype.getStyleSheets = function (root) {
       if (root && stylesheetDocuments.has(root as Document))
         return cascadeStylesheets(root);
       return native.call(this, root);
     };
+    // Happy DOM's rule evaluator requires every alternative to match.
+    // Expand matching media groups in place, keeping sibling rule order
+    // and leaving the authored rules exposed through the CSSOM.
+    const parseRules = computedStyle.prototype.parseCSSRules;
+    computedStyle.prototype.parseCSSRules = function (options) {
+      const doc = this.element.ownerDocument;
+      const MediaRule = doc.defaultView?.CSSMediaRule;
+      if (!stylesheetDocuments.has(doc) || !MediaRule)
+        return parseRules.call(this, options);
+      const matchingRules = (rules: CSSRule[]): CSSRule[] =>
+        rules.flatMap((rule) => {
+          if (!(rule instanceof MediaRule)) return [rule];
+          return stylesheetMediaMatches(doc, rule.conditionText)
+            ? matchingRules(Array.from(rule.cssRules))
+            : [];
+        });
+      parseRules.call(this, {
+        ...options,
+        cssRules: matchingRules(options.cssRules),
+      });
+    };
+    return mediaQueryParser;
   })();
-  await installStylesheetLookup;
+  const parser = await installStylesheetLookup;
   if (stylesheetDocuments.has(doc)) return;
   Object.defineProperty(doc, 'styleSheets', {
     configurable: true,
     get: () => collectStylesheets(doc, false),
   });
   setHeadlessStylesheetCollector(doc, () => collectStylesheets(doc, true));
+  headlessMediaParsers.set(doc, parser);
   stylesheetDocuments.add(doc);
 }
 
@@ -313,9 +321,14 @@ function honorStylesheetProperties(
   }
 }
 
+interface LoadedStylesheets {
+  links: WeakSet<Element>;
+  inline: WeakMap<Element, string>;
+}
+
 /** Load author sheets through the DOM so links retain their native sheets. */
 async function initializeStylesheets(
-  loaded: WeakSet<Element>,
+  loaded: LoadedStylesheets,
   before?: HTMLScriptElement,
 ): Promise<void> {
   const settings = happyDomSettings();
@@ -326,7 +339,7 @@ async function initializeStylesheets(
   const loading = Promise.allSettled(
     [...candidates].map(async (original) => {
       if (
-        loaded.has(original) ||
+        loaded.links.has(original) ||
         (before &&
           !(
             original.compareDocumentPosition(before) &
@@ -337,15 +350,24 @@ async function initializeStylesheets(
       if (!stylesheetApplies(original)) return;
       if (original.localName === 'style') {
         const source = original.textContent ?? '';
+        if (loaded.inline.get(original) === source) return;
+        loaded.inline.set(original, source);
+        const stillCurrent = () =>
+          document.head.contains(original) && original.textContent === source;
         const expanded = await expandStylesheetImports(
           source,
           document.baseURI,
           {
             inline: true,
           },
-        );
-        if (expanded !== source) original.textContent = expanded;
-        loaded.add(original);
+        ).catch((error: unknown) => {
+          if (stillCurrent()) throw error;
+          return source;
+        });
+        if (expanded !== source && stillCurrent()) {
+          loaded.inline.set(original, expanded);
+          original.textContent = expanded;
+        }
         return;
       }
       const href = original.getAttribute('href')!;
@@ -355,7 +377,7 @@ async function initializeStylesheets(
       // Happy DOM's fetch hook receives the full request URL, including its
       // fragment. The import expander handles cycle detection separately.
       if (!sheets.has(url)) sheets.set(url, null);
-      loaded.add(settings ? original : link);
+      loaded.links.add(settings ? original : link);
       const loading = new Promise<void>((resolve, reject) => {
         const listeners = new AbortController();
         link.addEventListener(
@@ -431,7 +453,7 @@ async function initializeStylesheets(
 
 /** Rescan when a stylesheet becomes eligible after the initial head pass. */
 function watchHeadStylesheets(
-  loaded: WeakSet<Element>,
+  loaded: LoadedStylesheets,
   invalidate: () => void,
 ) {
   let pending = Promise.resolve();
@@ -448,14 +470,37 @@ function watchHeadStylesheets(
         );
       });
   };
-  new MutationObserver(refresh).observe(document.head, {
+  new MutationObserver((records) => {
+    const changedStyle = (element: Element) =>
+      element.localName === 'style' &&
+      loaded.inline.get(element) !== element.textContent;
+    if (
+      records.some(({ type, target, addedNodes }) => {
+        if (type === 'attributes') return true;
+        const element =
+          target instanceof Element ? target : target.parentElement;
+        return (
+          (element && changedStyle(element)) ||
+          Array.from(addedNodes).some(
+            (node) =>
+              node instanceof Element &&
+              (changedStyle(node) ||
+                Array.from(node.querySelectorAll('style')).some(changedStyle)),
+          )
+        );
+      })
+    )
+      refresh();
+  }).observe(document.head, {
     subtree: true,
     attributes: true,
     attributeFilter: stylesheetAttributes,
+    childList: true,
+    characterData: true,
   });
   window.addEventListener('resize', refresh);
-  return async () => {
-    refresh();
+  return async (rescan = false) => {
+    if (rescan) refresh();
     let pass: Promise<void>;
     do {
       pass = pending;
@@ -492,7 +537,10 @@ async function initializeHead(
   const head = document.importNode(parsed.head, true);
   const installed = [...head.querySelectorAll('script')];
   document.head.replaceChildren();
-  const stylesheets = new WeakSet<Element>();
+  const stylesheets = {
+    links: new WeakSet<Element>(),
+    inline: new WeakMap<Element, string>(),
+  };
 
   const moduleUrls = new Map<HTMLScriptElement, string>();
   const inline: [string, { source: string; base: string; url: string }][] = [];
@@ -721,7 +769,7 @@ export async function bootStory(options: BootStoryOptions): Promise<StoryAPI> {
     });
     boot(data);
     document.dispatchEvent(new Event('DOMContentLoaded', { bubbles: true }));
-    await refreshStylesheets?.();
+    await refreshStylesheets?.(true);
     // DOM-ready listeners and modules resumed by them drain their microtasks
     // while the document is still interactive.
     await new Promise<void>((resolve) => setImmediate(resolve));
@@ -731,8 +779,17 @@ export async function bootStory(options: BootStoryOptions): Promise<StoryAPI> {
     });
     document.dispatchEvent(new Event('readystatechange'));
     window.dispatchEvent(new Event('load'));
-    await refreshStylesheets?.();
-    return ready;
+    await refreshStylesheets?.(true);
+    const story = await ready;
+    if (refreshStylesheets) {
+      const waitForActions = story.waitForActions;
+      story.waitForActions = async (options) => {
+        const actions = await waitForActions(options);
+        await refreshStylesheets();
+        return actions;
+      };
+    }
+    return story;
   };
   try {
     const story = await Promise.race([start(), moduleError]);

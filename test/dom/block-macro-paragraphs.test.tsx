@@ -30,6 +30,9 @@ const PASSAGES = {
   Double: 'One.\n\nTwo.',
   Bare: 'One.\n\nTwo.',
   Nested: 'A.\n\n{if $on}\nOne.\n\nTwo.\n{/if}',
+  Heading: '## Heading {$name}',
+  Checklist: '- First\n- Second',
+  Table: '| Key |\n| --- |\n| Value |',
 };
 
 let container: HTMLElement;
@@ -354,6 +357,43 @@ describe('paragraphs around block macros (#982)', () => {
     expect(html('{set _to = "Double"}Say.\n{include _to}\nEnd.')).toBe(
       `<p>Say.</p>${P}<p>End.</p>`,
     );
+  });
+
+  it.each([
+    ['Heading', 'h2', 'Heading Ann'],
+    ['Checklist', 'ul', 'First Second'],
+    ['Table', 'table', 'Key Value'],
+  ])(
+    'preserves a named include of %s between prose lines (#987)',
+    (name, tag, text) => {
+      const el = mount(`Before.\n{include "${name}"}\nAfter.`);
+      expect(Array.from(el.children, (child) => child.localName)).toEqual([
+        'p',
+        tag,
+        'p',
+      ]);
+      expect(fold(el.children[1]!.textContent!)).toBe(text);
+    },
+  );
+
+  it('keeps an explicit inline include inside a sentence (#987)', () => {
+    expect(html('Before.\n{include "Checklist" inline}\nAfter.')).toBe(
+      '<p>Before. - First - Second After.</p>',
+    );
+  });
+
+  it.each([
+    ['meter 1 2', 'macro-meter'],
+    ['settings-controls', 'settings-controls'],
+    ['save-manager', 'save-manager'],
+  ])('puts {%s} outside generated paragraphs (#988)', (macro, className) => {
+    const el = mount(`Before.\n{${macro}}\nAfter.`);
+    expect(Array.from(el.children, (child) => child.localName)).toEqual([
+      'p',
+      'div',
+      'p',
+    ]);
+    expect(el.children[1]!.classList.contains(className)).toBe(true);
   });
 
   it('ends for a widget that calls itself', () => {

@@ -1,4 +1,4 @@
-import { micromark } from 'micromark';
+import { micromark, parse, postprocess, preprocess } from 'micromark';
 import type {
   Code,
   Construct,
@@ -68,6 +68,14 @@ export function boundedMarkdownOptions(
     ...base,
     extensions: [...(base.extensions ?? []), unclosedHtml(text), textData],
   };
+}
+
+export function markdownEvents(text: string) {
+  return postprocess(
+    parse(boundedMarkdownOptions(text))
+      .document()
+      .write(preprocess()(text, undefined, true)),
+  );
 }
 
 /** Join a data token just read to a data token right before it. */

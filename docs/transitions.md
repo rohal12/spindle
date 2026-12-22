@@ -123,6 +123,8 @@ Use the `data-transition` attribute on `.passage` and `.passage-snapshot`:
 }
 ```
 
+Style the outgoing passage's placement through `.passage-snapshot`. For example, `position: absolute; inset: 0` lets it overlay the incoming passage during the transition.
+
 ### Reduced Motion
 
 Spindle respects `prefers-reduced-motion` automatically. Users with reduced motion preferences see near-instant transitions.

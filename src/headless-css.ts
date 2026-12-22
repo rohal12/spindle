@@ -1,4 +1,5 @@
 import type { BrowserWindow, Window } from 'happy-dom';
+import type HappyDomMediaQueryParser from 'happy-dom/lib/match-media/MediaQueryParser.js';
 import {
   AttributeAction,
   isTraversal,
@@ -18,6 +19,27 @@ import safeParse from 'postcss-safe-parser';
 import valueParser, { type Node } from 'postcss-value-parser';
 import { readHeadAsset } from './headless-assets';
 import { errorMessage } from './utils/error-message';
+
+export const headlessMediaParsers = new WeakMap<
+  Document,
+  typeof HappyDomMediaQueryParser
+>();
+
+export function stylesheetMediaMatches(doc: Document, media: string): boolean {
+  const view = doc.defaultView;
+  if (!media || !view) return true;
+  const parser = headlessMediaParsers.get(doc);
+  if (!parser) return view.matchMedia(media).matches;
+  // Media queries use the initial font size. Asking Happy DOM for the
+  // computed root size would reenter the cascade.
+  return parser
+    .parse({
+      window: view as unknown as BrowserWindow,
+      mediaQuery: media,
+      rootFontSize: 16,
+    })
+    .some((query) => query.matches());
+}
 
 /** Expand imports using the stylesheet or document URL as the base. */
 export async function expandStylesheetImports(
@@ -532,9 +554,7 @@ async function expand(
       }
     }
     const media = parts.length ? node.params.slice(parts[0]!.sourceIndex) : '';
-    const matchesMedia =
-      active &&
-      (!media || document.defaultView?.matchMedia(media).matches !== false);
+    const matchesMedia = active && stylesheetMediaMatches(document, media);
     // Keep available imports wrapped in their query for later viewport changes.
     const asset = await readHeadAsset(target, 'stylesheet').catch(
       (error: unknown) => {
