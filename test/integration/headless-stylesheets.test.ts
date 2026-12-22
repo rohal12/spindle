@@ -583,6 +583,31 @@ it('loads imports once for a head link added at startup and reloads it when href
   }
 });
 
+it('awaits a replacement stylesheet before the next blocking script (#993)', async () => {
+  const start = requests.length;
+  const session = await openPlaySession({
+    trusted: true,
+    html: html(`<script>
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = 'trigger.css';
+      link.addEventListener('load', () => { link.href = 'imports.css'; }, { once: true });
+      document.head.append(link);
+    </script>`),
+  });
+  try {
+    expect((await session.observe()).text).toBe('Score: 13 / 13');
+    expect(requests.slice(start)).toEqual([
+      '/assets/trigger.css',
+      '/assets/imports.css',
+      '/theme/main.css',
+      '/theme/palette.css',
+    ]);
+  } finally {
+    await session.close();
+  }
+});
+
 it.each([
   '<style id="theme">.secret { display: none; }</style>',
   '<link id="theme" rel="stylesheet" href="theme.css">',

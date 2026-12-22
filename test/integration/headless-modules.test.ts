@@ -12,6 +12,10 @@ const playUrl = pathToFileURL(resolve('dist/pkg/play.js')).href;
 const { openPlaySession } = (await import(playUrl)) as typeof Play;
 let base: string;
 const requests: string[] = [];
+let markStoryReady!: () => void;
+const storyReady = new Promise<void>((resolve) => {
+  markStoryReady = resolve;
+});
 const sources: Record<string, string> = {
   '/assets/main.js': `import { value } from './value.js';
     globalThis.headValue = value;
@@ -42,6 +46,18 @@ const server = createServer((req, res) => {
         `window.asyncScore = Number(document.querySelector('#later')?.content || 0);`,
       );
     }, 150);
+    return;
+  }
+  if (url === '/assets/async-failure.js') {
+    void storyReady.then(() => {
+      res.writeHead(200, { 'Content-Type': 'text/javascript' });
+      res.end(`throw Error('async classic script failed');`);
+    });
+    return;
+  }
+  if (url === '/assets/story-ready') {
+    markStoryReady();
+    res.writeHead(204).end();
     return;
   }
   if (url === '/redirect.js') {
@@ -98,6 +114,24 @@ it('continues parsing while an async classic script loads and runs it before win
   } finally {
     await session.close();
   }
+});
+
+it('rejects boot when a classic async script fails after story readiness (#994)', async () => {
+  await expect(
+    openPlaySession({
+      trusted: true,
+      html: html(`
+        <script async src="async-failure.js"></script>
+        <script>
+          document.addEventListener(':storyready', () => {
+            void fetch(new URL('story-ready', document.baseURI));
+          });
+        </script>
+      `),
+    }).then(async (session) => {
+      await session.close();
+    }),
+  ).rejects.toThrow('async classic script failed');
 });
 
 it.each([

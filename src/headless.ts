@@ -390,11 +390,22 @@ async function initializeStylesheets(
   inline: WeakMap<Element, string>,
   before?: HTMLScriptElement,
 ): Promise<void> {
+  while (await loadStylesheetPass(inline, before)) {
+    // A load handler or async script can replace a source or add a sheet
+    // while the current pass is loading. Rescan before advancing the parser.
+  }
+}
+
+async function loadStylesheetPass(
+  inline: WeakMap<Element, string>,
+  before?: HTMLScriptElement,
+): Promise<boolean> {
   const settings = happyDomSettings();
   if (settings) settings.enableCSSFileLoading = true;
   const sheets = new Map<string, Error | null>();
   const stop = settings && interceptStylesheetImports(settings.fetch, sheets);
   const candidates = document.head.querySelectorAll('link[href], style');
+  let started = false;
   const loading = Promise.allSettled(
     [...candidates].map(async (original) => {
       if (
@@ -410,6 +421,7 @@ async function initializeStylesheets(
       if (original.localName === 'style') {
         const source = original.textContent ?? '';
         if (inline.get(original) === source) return;
+        started = true;
         const stillCurrent = () =>
           document.head.contains(original) && original.textContent === source;
         try {
@@ -432,6 +444,7 @@ async function initializeStylesheets(
       if (/^[\t\n\f\r ]*$/.test(href) || !isStylesheetLink(original)) return;
       const link = document.createElement('link');
       const url = new URL(href, document.baseURI).href;
+      started = true;
       // Happy DOM's fetch hook receives the full request URL, including its
       // fragment. The import expander handles cycle detection separately.
       if (!sheets.has(url)) sheets.set(url, null);
@@ -513,6 +526,7 @@ async function initializeStylesheets(
   } finally {
     stop?.();
   }
+  return started;
 }
 
 /** Rescan when a stylesheet becomes eligible after the initial head pass. */
@@ -539,7 +553,9 @@ function watchHeadStylesheets(
     const changedStyle = (element: Element) =>
       element.localName === 'style'
         ? inline.get(element) !== element.textContent
-        : element.localName === 'link' && !headLinkLoads.has(element);
+        : element.localName === 'link' &&
+          !privateStylesheetLinks.has(element) &&
+          !headLinkLoads.has(element);
     if (
       records.some(({ type, target, addedNodes }) => {
         if (type === 'attributes') return true;
@@ -689,8 +705,12 @@ async function initializeHead(
         }
       }
     };
-    if (asyncClassic) asynchronous.push(run().catch(onError));
-    else if (module || (script.hasAttribute('src') && script.defer))
+    if (asyncClassic) {
+      const completion = run();
+      // Parsing can continue before boot reaches the window load barrier.
+      void completion.catch(() => {});
+      asynchronous.push(completion);
+    } else if (module || (script.hasAttribute('src') && script.defer))
       deferred.push(run);
     else await run();
   }
@@ -711,7 +731,7 @@ async function initializeHead(
   return {
     refreshStylesheets:
       invalidate && watchHeadStylesheets(stylesheets, invalidate),
-    asyncScripts: Promise.all(asynchronous),
+    asyncScripts: asynchronous,
   };
 }
 
@@ -842,7 +862,7 @@ export async function bootStory(options: BootStoryOptions): Promise<StoryAPI> {
     });
     boot(data);
     document.dispatchEvent(new Event('DOMContentLoaded', { bubbles: true }));
-    await asyncScripts;
+    await Promise.all(asyncScripts);
     await refreshStylesheets?.(true);
     // DOM-ready listeners and modules resumed by them drain their microtasks
     // while the document is still interactive.
