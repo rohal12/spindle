@@ -140,15 +140,11 @@ function markupErrors(
  * first passage is shown. Call once per page (module state is global).
  * The browser story format calls it from `main.tsx`.
  */
-export function boot(
-  storyData = parseStoryData(),
-  prepareStylesheet?: (element: HTMLStyleElement) => void,
-) {
+export function boot(storyData = parseStoryData()) {
   // Inject built-in styles with an id so they can be disabled at runtime
   const builtinStyle = document.createElement('style');
   builtinStyle.id = 'spindle-styles';
   builtinStyle.textContent = builtinCSS;
-  prepareStylesheet?.(builtinStyle);
   document.head.appendChild(builtinStyle);
 
   // Install Story API before author script runs
@@ -158,7 +154,6 @@ export function boot(
   if (storyData.userCSS) {
     const style = document.createElement('style');
     style.textContent = storyData.userCSS;
-    prepareStylesheet?.(style);
     document.head.appendChild(style);
   }
 
@@ -242,7 +237,9 @@ export function boot(
   defaults = extractDefaults(schema);
   setDeclaredVariables(Object.keys(defaults), Object.keys(transientDefaults));
 
-  useStoryStore.getState().init(storyData, defaults, transientDefaults);
+  orStop(() =>
+    useStoryStore.getState().init(storyData, defaults, transientDefaults),
+  );
 
   // Enter runtime phase — handlers registered from here on are cleaned on restart
   enterRuntimePhase();

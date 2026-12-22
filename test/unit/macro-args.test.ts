@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  DELAY_PARAMETER,
   MacroArgumentError,
   evaluatePassageName,
   parseMacroArgs,
@@ -8,6 +9,25 @@ import {
 import type { StoryData } from '../../src/parser';
 
 describe('parseMacroArgs', () => {
+  it.each([
+    '2147483648ms',
+    '2147483.648s',
+    'invalid',
+    '100msx',
+    '-1ms',
+    '1e999',
+  ])('rejects the invalid timer delay %j (#976)', (delay) => {
+    expect(() => parseMacroArgs(delay, [DELAY_PARAMETER])).toThrow(
+      /delay between 0 and 2147483647ms/,
+    );
+  });
+
+  it('accepts the platform timer limit (#976)', () => {
+    expect(parseMacroArgs('2147483647ms', [DELAY_PARAMETER])).toEqual({
+      delay: 2_147_483_647,
+    });
+  });
+
   it.each([
     ['a', 'b', 'c'],
     ['a', 'c', 'b'],

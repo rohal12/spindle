@@ -15,6 +15,7 @@
  * empty).
  */
 import { parseDelay } from '../../utils/parse-delay';
+import { isTimerDelay, MAX_TIMEOUT_MS } from '../../utils/timer-delay';
 import type { Span as SourceSpan } from '../../markup/tokens';
 import type { MacroArgs, ParameterDef } from '../../registry';
 import type { StoryState } from '../../store';
@@ -75,13 +76,14 @@ export function readText(src: string): string {
 }
 
 /**
- * An argument that doesn't have its parameter's form: a `string` parameter
- * given anything but one quoted string.
+ * An argument that doesn't have its parameter's form.
  */
 export class MacroArgumentError extends Error {
   constructor(param: ParameterDef, src: string) {
     super(
-      `The ${param.name} must be a quoted string ("…" or '…'), ${src ? `not ${src}` : 'but it has no value'}`,
+      param.type === 'delay'
+        ? `The ${param.name} must be a delay between 0 and ${MAX_TIMEOUT_MS}ms (using ms, s, or no unit), got ${src}`
+        : `The ${param.name} must be a quoted string ("…" or '…'), ${src ? `not ${src}` : 'but it has no value'}`,
     );
     this.name = 'MacroArgumentError';
   }
@@ -107,8 +109,11 @@ function readValue(param: ParameterDef, src: string, place: Place): unknown {
       return readText(src);
     case 'names':
       return src.split(',').map((name) => name.trim());
-    case 'delay':
-      return parseDelay(src);
+    case 'delay': {
+      const delay = parseDelay(src);
+      if (!isTimerDelay(delay)) throw new MacroArgumentError(param, src);
+      return delay;
+    }
     case 'number':
       return Number(src);
     case 'options':

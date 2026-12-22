@@ -1508,6 +1508,11 @@ export const useStoryStore = create<StoryState>()(
           `spindle: Start passage (pid=${storyData.startNode}) not found.`,
         );
       }
+      if (isSpecialPassage(startPassage.name)) {
+        throw new Error(
+          `Special passage "${startPassage.name}" cannot be the story start.`,
+        );
+      }
 
       const initialVars = startVariables(variableDefaults);
 

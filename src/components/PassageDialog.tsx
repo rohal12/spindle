@@ -21,7 +21,7 @@ import { usePassageRenderOptions } from '../hooks/use-render-options';
 import { useStoryFields } from '../hooks/use-story-fields';
 import { emitFromRender } from '../event-emitter';
 import { useModalFocus } from '../hooks/use-modal-focus';
-import { registerOpenDialog } from '../triggers';
+import { registerOpenDialog, type DialogRequest } from '../triggers';
 import { errorMessage } from '../utils/error-message';
 import { actionAttributes, useControlAction } from '../hooks/use-action';
 
@@ -65,7 +65,8 @@ interface PassageDialogProps {
   passageName?: string;
   fallbackMarkup?: string;
   panelClass?: string;
-  onClose: () => void;
+  onClose?: () => void;
+  request?: DialogRequest;
   /**
    * The dialog's accessible name. Without one, the first heading authored in
    * the dialog names it, or else its passage.
@@ -86,6 +87,7 @@ export function PassageDialog({
   fallbackMarkup,
   panelClass,
   onClose,
+  request,
   label,
   dismissible = true,
   showCloseButton = dismissible,
@@ -98,7 +100,7 @@ export function PassageDialog({
     // Every close route advances the registry before Preact unmounts the
     // dialog, so a synchronous Story.closeDialog() reaches the next entry.
     unregisterRef.current?.();
-    onCloseRef.current();
+    onCloseRef.current?.();
   }, []);
 
   const { storyData } = useStoryFields('storyData');
@@ -107,6 +109,8 @@ export function PassageDialog({
     ? storyData?.passages.get(passageName)
     : undefined;
   const markup = passage?.content ?? fallbackMarkup;
+  const missingContent = markup === undefined;
+  const canDismiss = missingContent || dismissible;
   // A [nobr] passage renders without <p> wrapping in a dialog too, like
   // Passage and {include} (top-level text and nested content).
   const nobr = passage?.tags.includes('nobr') ?? false;
@@ -114,8 +118,14 @@ export function PassageDialog({
   const options = usePassageRenderOptions(nobr);
 
   const content = useMemo(() => {
-    if (!markup) {
-      return <div class="error">Dialog: no content available</div>;
+    if (markup === undefined) {
+      return (
+        <div class="error">
+          {passageName
+            ? `Dialog: no passage named ${JSON.stringify(passageName)}`
+            : 'Dialog: no content available'}
+        </div>
+      );
     }
     try {
       const ast = parseMarkup(markup);
@@ -128,7 +138,7 @@ export function PassageDialog({
     } catch (err) {
       return <div class="error">Error in dialog: {errorMessage(err)}</div>;
     }
-  }, [markup, nobr, options.nobrBodies, parseGeneration()]);
+  }, [markup, nobr, passageName, options.nobrBodies, parseGeneration()]);
 
   const panelRef = useRef<HTMLDivElement>(null);
   const labelId = useId();
@@ -136,14 +146,18 @@ export function PassageDialog({
 
   // Focus into the dialog, trap Tab, Escape to close, restore focus on close.
   // Declared before the dialogrender effect so handlers can move focus.
-  useModalFocus(panelRef, '.dialog-body', dismissible, stableOnClose);
+  useModalFocus(panelRef, '.dialog-body', canDismiss, stableOnClose);
 
   // Be on the stack of displayed dialogs the Story dialog API works on.
   useLayoutEffect(() => {
-    const unregister = registerOpenDialog(stableOnClose, panelRef.current);
+    const unregister = registerOpenDialog(
+      stableOnClose,
+      panelRef.current,
+      request,
+    );
     unregisterRef.current = unregister;
     return unregister;
-  }, [stableOnClose]);
+  }, [stableOnClose, request]);
 
   // Name the dialog after its first heading when no label is given
   useLayoutEffect(() => {
@@ -168,7 +182,7 @@ export function PassageDialog({
   }, []);
 
   const handleBackdrop = (e: MouseEvent) => {
-    if (!dismissible) return;
+    if (!canDismiss) return;
     // Only a click on this overlay itself: a nested dialog's backdrop click
     // bubbles through the outer overlay, whose target is not its own.
     if (e.target === e.currentTarget) stableOnClose();
@@ -193,7 +207,7 @@ export function PassageDialog({
               aria-label={label ?? passageName}
               tabIndex={-1}
             >
-              {showCloseButton && (
+              {(missingContent || showCloseButton) && (
                 <DialogCloseButton
                   dialogName={passageName ?? label ?? 'dialog'}
                   passageName={passageName}
