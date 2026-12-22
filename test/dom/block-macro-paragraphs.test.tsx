@@ -322,6 +322,21 @@ describe('paragraphs around block macros (#982)', () => {
     );
   });
 
+  it.each([
+    ['{if $on}\n- First\n- Second\n{/if}', ['ul']],
+    ['{if $off}Hidden{else}\n## Heading\n{/if}', ['h2']],
+    ['{for @n of [1, 2]}\n## Heading {@n}\n{/for}', ['h2', 'h2']],
+  ])('splits prose around Markdown blocks in %s (#992)', (macro, tags) => {
+    const el = mount(`Before. ${macro} After.`);
+    expect(Array.from(el.children, (child) => child.localName)).toEqual([
+      'p',
+      ...tags,
+      'p',
+    ]);
+    expect(el.firstElementChild?.textContent?.trim()).toBe('Before.');
+    expect(el.lastElementChild?.textContent?.trim()).toBe('After.');
+  });
+
   it('makes a paragraph of speech that is all a branch holds', () => {
     expect(html('{if $on}\n  {say "a"}"Hi."{/say}\n{/if}')).toBe(
       '<p><span class="say">"Hi."</span></p>',

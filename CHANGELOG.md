@@ -23,6 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Markdown lists, headings and other blocks inside conditionals and loops keep their formatting beside prose (#992).
+- Headless play expands stylesheet imports when head links are added or changed and fires one load event per source (#993).
+- External classic async scripts in the head allow parsing to continue and finish before window load in headless play (#994).
+- Headless play updates the cascade immediately when an authored stylesheet is disabled or re-enabled through CSSOM (#995).
 - Outgoing transition snapshots honor the story's positioning rules, so the incoming passage can lay out in its final position immediately (#984).
 - Newly revealed macros can focus or measure their content from layout effects inside generated paragraphs (#985).
 - Headless play expands imports in head stylesheets added or edited during play and honors matching alternatives in CSS media lists (#986, #989).

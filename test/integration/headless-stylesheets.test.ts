@@ -530,6 +530,103 @@ it('expands imports when a head style is enabled through its disabled property (
   }
 });
 
+it('loads imports once for a head link added at startup and reloads it when href changes (#993)', async () => {
+  const start = requests.length;
+  const session = await openPlaySession({
+    trusted: true,
+    html: storyHtml({
+      StoryVariables: '$loads = 0',
+      Start: `Loads: {$loads}<span class="secret">SECRET</span>
+        {button "Change theme"}{do}
+          document.getElementById('theme').href = 'imports.css';
+        {/do}{/button}
+        {button "Add theme"}{do}
+          const link = document.createElement('link');
+          link.rel = 'stylesheet';
+          link.href = 'imports.css';
+          document.getElementById('theme').remove();
+          document.head.append(link);
+        {/do}{/button}`,
+    }).replace(
+      '<body>',
+      `<head><base href="${base}/assets/"><script>
+        window.addEventListener('load', () => {
+          const link = document.createElement('link');
+          link.id = 'theme';
+          link.rel = 'stylesheet';
+          link.href = 'trigger.css';
+          link.addEventListener('load', () => Story.set('loads', Story.get('loads') + 1));
+          document.head.append(link);
+        });
+      </script></head><body>`,
+    ),
+  });
+  try {
+    const { text, actions } = await session.observe();
+    expect(text).toContain('Loads: 1SECRET');
+    const change = actions.find(({ label }) => label === 'Change theme')!;
+    const add = actions.find(({ label }) => label === 'Add theme')!;
+    expect((await session.step(change.id)).text).toContain('Loads: 2');
+    expect((await session.observe()).text).not.toContain('SECRET');
+    expect((await session.step(add.id)).text).not.toContain('SECRET');
+    expect(requests.slice(start)).toEqual([
+      '/assets/trigger.css',
+      '/assets/imports.css',
+      '/theme/main.css',
+      '/theme/palette.css',
+      '/assets/imports.css',
+      '/theme/main.css',
+      '/theme/palette.css',
+    ]);
+  } finally {
+    await session.close();
+  }
+});
+
+it.each([
+  '<style id="theme">.secret { display: none; }</style>',
+  '<link id="theme" rel="stylesheet" href="theme.css">',
+])(
+  'honors CSSOM disabled changes to %s immediately and during play (#995)',
+  async (head) => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '',
+        Start: `<span class="secret">SECRET</span>
+        {button "Enable theme"}{do}
+          themeSheet.disabled = false;
+          if (getComputedStyle(document.querySelector('.secret')).display !== 'none')
+            throw Error('Expected the enabled sheet to hide the target immediately');
+        {/do}{/button}
+        {button "Disable theme"}{do}
+          themeSheet.disabled = true;
+          if (getComputedStyle(document.querySelector('.secret')).display === 'none')
+            throw Error('Expected the disabled sheet to reveal the target immediately');
+        {/do}{/button}`,
+      }).replace(
+        '<body>',
+        `<head><base href="${base}/assets/">${head}<script>
+        const themeSheet = document.getElementById('theme').sheet;
+        themeSheet.disabled = true;
+        if (!Array.from(document.styleSheets).includes(themeSheet))
+          throw Error('Disabled sheet missing from CSSOM');
+      </script></head><body>`,
+      ),
+    });
+    try {
+      const { text, actions } = await session.observe();
+      expect(text).toContain('SECRET');
+      const enable = actions.find(({ label }) => label === 'Enable theme')!;
+      const disable = actions.find(({ label }) => label === 'Disable theme')!;
+      expect((await session.step(enable.id)).text).not.toContain('SECRET');
+      expect((await session.step(disable.id)).text).toContain('SECRET');
+    } finally {
+      await session.close();
+    }
+  },
+);
+
 it('expands leading imports before malformed declarations (#936)', async () => {
   const session = await openPlaySession({
     trusted: true,

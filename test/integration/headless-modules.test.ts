@@ -35,6 +35,15 @@ const sources: Record<string, string> = {
 const server = createServer((req, res) => {
   const url = req.url!;
   requests.push(url);
+  if (url === '/assets/async.js') {
+    setTimeout(() => {
+      res.writeHead(200, { 'Content-Type': 'text/javascript' });
+      res.end(
+        `window.asyncScore = Number(document.querySelector('#later')?.content || 0);`,
+      );
+    }, 150);
+    return;
+  }
   if (url === '/redirect.js') {
     res.writeHead(302, { location: '/assets/main.js' }).end();
     return;
@@ -69,6 +78,27 @@ function html(head: string): string {
     `<head><base href="${base}/assets/">${head}</head><body>`,
   );
 }
+
+it('continues parsing while an async classic script loads and runs it before window load (#994)', async () => {
+  const session = await openPlaySession({
+    trusted: true,
+    html: html(`
+      <script async src="async.js"></script>
+      <meta id="later" content="8">
+      <script>
+        const pendingDuringParsing = window.asyncScore === undefined;
+        window.addEventListener('load', () => {
+          Story.set('health', pendingDuringParsing ? window.asyncScore : -1);
+        });
+      </script>
+    `),
+  });
+  try {
+    expect((await session.observe()).text).toBe('Health: 8');
+  } finally {
+    await session.close();
+  }
+});
 
 it.each([
   [
