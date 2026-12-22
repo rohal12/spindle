@@ -311,45 +311,56 @@ it('disables and re-enables the built-in stylesheet synchronously (#967)', async
   }
 });
 
-it('filters dynamic head styles as their media changes (#977)', async () => {
-  const session = await openPlaySession({
-    trusted: true,
-    html: storyHtml({
-      StoryVariables: '',
-      Start: `<span class="target">Visible</span>
+it.each([
+  ['print', 'screen'],
+  ['(max-width: 1em)', '(min-width: 1em)'],
+])(
+  'filters dynamic head styles from %s to %s and back (#977)',
+  async (inactive, active) => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$display = ""',
+        Start: `<span class="target">Visible</span>
         <svg><defs><text id="label" class="target">Icon label</text></defs><use href="#label"/></svg>
-        {button "Add print CSS"}{do}
+        {button "Add CSS"}{do}
           const style = document.createElement("style");
           style.id = "dynamic-css";
-          style.media = "print";
+          style.media = ${JSON.stringify(inactive)};
           style.textContent = ".target { display: none; }";
           document.head.append(style);
         {/do}{/button}
         {button "Change media"}{do}
           const style = document.getElementById("dynamic-css");
-          style.media = style.media === "print" ? "screen" : "print";
-        {/do}{/button}`,
-    }),
-  });
-  try {
-    const initial = await session.observe();
-    const add = initial.actions.find(({ label }) => label === 'Add print CSS')!;
-    const change = initial.actions.find(
-      ({ label }) => label === 'Change media',
-    )!;
-    for (const [id, visible] of [
-      [add.id, true],
-      [change.id, false],
-      [change.id, true],
-    ] as const) {
-      const { text } = await session.step(id);
-      expect(text.includes('Visible')).toBe(visible);
-      expect(text.includes('Icon label')).toBe(visible);
+          style.media = style.media === ${JSON.stringify(inactive)} ? ${JSON.stringify(active)} : ${JSON.stringify(inactive)};
+          $display = getComputedStyle(document.querySelector(".target")).display;
+        {/do}{/button}
+        Display: {$display}`,
+      }),
+    });
+    try {
+      const initial = await session.observe();
+      const add = initial.actions.find(({ label }) => label === 'Add CSS')!;
+      const change = initial.actions.find(
+        ({ label }) => label === 'Change media',
+      )!;
+      for (const [id, visible] of [
+        [add.id, true],
+        [change.id, false],
+        [change.id, true],
+      ] as const) {
+        const { text } = await session.step(id);
+        expect(text.includes('Visible')).toBe(visible);
+        expect(text.includes('Icon label')).toBe(visible);
+        if (id === change.id) {
+          expect(text.includes('Display: none')).toBe(!visible);
+        }
+      }
+    } finally {
+      await session.close();
     }
-  } finally {
-    await session.close();
-  }
-});
+  },
+);
 
 it('exposes inactive inline sheets to head scripts without applying them (#979)', async () => {
   const session = await openPlaySession({
