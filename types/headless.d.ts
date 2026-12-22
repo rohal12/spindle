@@ -21,16 +21,18 @@ export interface BootStoryOptions {
  * Boot a compiled story in the current `document` (provided by happy-dom,
  * jsdom, ...) and resolve with the `Story` API once the first passage is
  * shown. One story per module instance: boot each story in its own test file.
- * Retains head assets and awaits applicable stylesheets before following head
- * scripts. Story Stylesheet imports finish before Story JavaScript and story
- * defaults. Happy DOM CSS loading is enabled; other DOM hosts must provide a
- * stylesheet resource loader for links. Excludes the compiled
- * format's runtime. Suspended modules yield to later scripts and story boot.
- * Classic scripts see a loading document; deferred scripts and modules see
- * interactive. DOMContentLoaded is dispatched after the runtime boots, followed
- * by window load when readyState becomes complete. A fresh host's native load
- * settles before author assets install, so author listeners run once. Load
- * listeners can call Story.ready() to release deferred rendering.
+ * Retains head assets and awaits applicable stylesheets before following
+ * parser-blocking scripts. Story Stylesheet imports finish before Story
+ * JavaScript and story defaults. Happy DOM CSS loading is enabled. Other DOM
+ * hosts must provide a stylesheet resource loader for links. Excludes the
+ * compiled format's runtime. Suspended modules yield to later scripts and boot.
+ * Parser-blocking scripts see a loading document. Deferred scripts and modules
+ * see an interactive document. External classic async scripts load alongside
+ * parsing and finish before window load. DOMContentLoaded is dispatched after
+ * the runtime boots, followed by window load when readyState becomes complete.
+ * A fresh host's native load settles before author assets install, so author
+ * listeners run once. Load listeners can call Story.ready() to release deferred
+ * rendering.
  * HTTP modules support JSON imports with native import-attribute validation.
  * Asset initialization failures reject; module failures after readiness emit
  * an `error` event on the window.

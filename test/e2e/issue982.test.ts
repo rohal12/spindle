@@ -86,6 +86,16 @@ Before.
 {button "Show"}{set $late = true}{/button}
 
 <form id="dose-form">{numberbox $dose}<button type="submit">Submit dose</button></form>
+
+:: MarkdownBlocks
+Before. {if $on}
+- First
+- Second
+{/if} After.
+
+Before the loop. {for @n of [1, 2]}
+## Heading {@n}
+{/for} After the loop.
 `,
   );
   const output = resolve(directory, 'story.html');
@@ -111,6 +121,33 @@ afterAll(async () => {
     server ? server.close(() => done()) : done(),
   );
   if (directory) rmSync(directory, { recursive: true, force: true });
+});
+
+it('renders lists and headings from macros between paragraphs (#992)', async () => {
+  const page = await browser.newPage();
+  await page.goto(baseUrl);
+  await page.evaluate(async () => {
+    await Story.waitForActions();
+    Story.goto('MarkdownBlocks');
+    await Story.waitForActions();
+  });
+  await page.locator('.passage > h2').last().waitFor();
+  expect(await page.locator('.passage > ul > li').allTextContents()).toEqual([
+    'First',
+    'Second',
+  ]);
+  expect(await page.locator('.passage > h2').allTextContents()).toEqual([
+    'Heading 1',
+    'Heading 2',
+  ]);
+  const paragraphs = await page.locator('.passage > p').allTextContents();
+  expect(paragraphs.map((text) => text.trim())).toEqual([
+    'Before.',
+    'After.',
+    'Before the loop.',
+    'After the loop.',
+  ]);
+  await page.close();
 });
 
 it('focuses a newly revealed input from its mount layout effect (#985)', async () => {

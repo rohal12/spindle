@@ -237,16 +237,16 @@ export function hasMarkdownBlocks(nodes: ASTNode[]): boolean {
   return blocks;
 }
 
-function hasIncludedMarkdownBlocks(node: ASTNode): boolean {
-  if (
-    node.type !== 'macro' ||
-    node.name.toLowerCase() !== 'include' ||
-    !isBuiltin(node) ||
-    includesInline(node)
-  )
-    return false;
-  const [body] = macroBodies(node);
-  return !!body && hasMarkdownBlocks(body);
+function hasMacroMarkdownBlocks(node: ASTNode): boolean {
+  if (node.type !== 'macro') return false;
+  const name = node.name.toLowerCase();
+  return (
+    (!!getWidget(node.name) ||
+      (isBuiltin(node) &&
+        CONTENT_MACROS.has(name) &&
+        !(name === 'include' && includesInline(node)))) &&
+    macroBodies(node).some(hasMarkdownBlocks)
+  );
 }
 
 /** Whether nodes show blocks or, outside nobr, several paragraphs. */
@@ -262,7 +262,7 @@ export function showsBlocks(
       isBlockHtml(node) ||
       paragraphRole(node) === 'block' ||
       (!plain &&
-        (hasIncludedMarkdownBlocks(node) ||
+        (hasMacroMarkdownBlocks(node) ||
           (node.type === 'text' &&
             !node.comment &&
             BLANK_LINE_RE.test(node.value)))),
