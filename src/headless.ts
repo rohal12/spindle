@@ -24,6 +24,10 @@ import type {
 } from 'happy-dom';
 import { isJavaScriptType } from './utils/script-type';
 import {
+  cascadeStylesheets,
+  setHeadlessStylesheetCollector,
+} from './utils/cascade-stylesheets';
+import {
   expandStylesheetImports,
   interceptStylesheetImports,
 } from './headless-css';
@@ -119,17 +123,22 @@ function withoutStylesheetLoading<T>(install: () => T): T {
   }
 }
 
-function stylesheetApplies(element: Element): boolean {
-  const media = element.getAttribute('media');
+function isCSSStylesheet(element: Element): boolean {
   const inline = element.localName === 'style';
   const authoredType = (element.getAttribute('type') ?? '').toLowerCase();
   const type = inline ? authoredType : authoredType.split(';')[0]!.trim();
+  return !type || type === 'text/css';
+}
+
+function stylesheetApplies(element: Element): boolean {
+  const media = element.getAttribute('media');
+  const inline = element.localName === 'style';
   const disabled = inline
     ? (element as HTMLStyleElement).disabled
     : element.hasAttribute('disabled');
   const view = element.ownerDocument.defaultView;
   return (
-    (!type || type === 'text/css') &&
+    isCSSStylesheet(element) &&
     !disabled &&
     (!media || !view || view.matchMedia(media).matches)
   );
@@ -145,11 +154,28 @@ function isStylesheetLink(link: Element): boolean {
 const stylesheetDocuments = new WeakSet<Document>();
 let installStylesheetLookup: Promise<void> | undefined;
 
-/** Let Happy DOM collect mixed-case and token-list rel values in DOM order. */
-async function honorStylesheetRelationships(doc: Document): Promise<void> {
+function collectStylesheets(
+  doc: Document,
+  activeOnly: boolean,
+): CSSStyleSheet[] {
+  const sheets = [];
+  for (const element of doc.querySelectorAll<
+    HTMLStyleElement | HTMLLinkElement
+  >('style, link[href]')) {
+    if (element.localName === 'link' && !isStylesheetLink(element)) continue;
+    if (activeOnly ? !stylesheetApplies(element) : !isCSSStylesheet(element))
+      continue;
+    const sheet = element.sheet;
+    if (sheet) sheets.push(sheet);
+  }
+  return sheets;
+}
+
+/** Apply media and disabled filtering only when computing the cascade. */
+async function honorStylesheetCascade(doc: Document): Promise<void> {
   if (stylesheetDocuments.has(doc)) return;
-  // Happy DOM's private computed-style collector uses an exact rel selector.
-  // Override it only for booted story documents, leaving DOM queries intact.
+  // Happy DOM's private collector uses an exact rel selector and doesn't
+  // check media. Override it only for booted story documents.
   installStylesheetLookup ??= (async () => {
     const module =
       'happy-dom/lib/css/declaration/computed-style/CSSComputedStyle.js';
@@ -164,10 +190,8 @@ async function honorStylesheetRelationships(doc: Document): Promise<void> {
     };
     const native = computedStyle.prototype.getStyleSheets;
     computedStyle.prototype.getStyleSheets = function (root) {
-      if (root && stylesheetDocuments.has(root as Document)) {
-        const doc = root as Document;
-        return [...doc.styleSheets, ...doc.adoptedStyleSheets];
-      }
+      if (root && stylesheetDocuments.has(root as Document))
+        return cascadeStylesheets(root);
       return native.call(this, root);
     };
   })();
@@ -175,50 +199,59 @@ async function honorStylesheetRelationships(doc: Document): Promise<void> {
   if (stylesheetDocuments.has(doc)) return;
   Object.defineProperty(doc, 'styleSheets', {
     configurable: true,
-    get: () => {
-      const sheets = [];
-      for (const element of doc.querySelectorAll<
-        HTMLStyleElement | HTMLLinkElement
-      >('style, link[href]')) {
-        if (element.localName === 'link' && !isStylesheetLink(element))
-          continue;
-        const sheet = element.sheet;
-        if (sheet) sheets.push(sheet);
-      }
-      return sheets;
-    },
+    get: () => collectStylesheets(doc, false),
   });
+  setHeadlessStylesheetCollector(doc, () => collectStylesheets(doc, true));
   stylesheetDocuments.add(doc);
 }
 
-/** Happy DOM reads sheet for the cascade without checking eligibility. */
-function honorStylesheetAttributes(
-  style: HTMLStyleElement | HTMLLinkElement,
-  invalidate: () => void,
+const patchedStylePrototypes = new WeakSet<object>();
+
+function honorStylesheetProperties(
+  symbol: typeof import('happy-dom').PropertySymbol.clearComputedStyleCache,
 ): void {
-  const prototype = Object.getPrototypeOf(style);
-  const getSheet = Object.getOwnPropertyDescriptor(prototype, 'sheet')!.get!;
-  Object.defineProperty(style, 'sheet', {
-    configurable: true,
-    get: () => (stylesheetApplies(style) ? getSheet.call(style) : null),
-  });
-  if (style.localName === 'style') {
-    const disabled = Object.getOwnPropertyDescriptor(prototype, 'disabled')!;
-    Object.defineProperty(style, 'disabled', {
-      ...disabled,
-      set(value: boolean) {
-        disabled.set!.call(this, value);
-        invalidate();
+  const invalidate = ({ ownerDocument }: Element) => {
+    if (stylesheetDocuments.has(ownerDocument))
+      (ownerDocument as unknown as HappyDomWindow['document'])[symbol]();
+  };
+  const stylePrototype = Object.getPrototypeOf(document.createElement('style'));
+  if (!patchedStylePrototypes.has(stylePrototype)) {
+    const sheet = Object.getOwnPropertyDescriptor(stylePrototype, 'sheet')!;
+    Object.defineProperty(stylePrototype, 'sheet', {
+      ...sheet,
+      get(this: HTMLStyleElement) {
+        if (
+          stylesheetDocuments.has(this.ownerDocument) &&
+          !isCSSStylesheet(this)
+        )
+          return null;
+        return sheet.get!.call(this);
       },
     });
-  } else if (!Reflect.has(style, 'disabled')) {
-    // Happy DOM lacks the link property that reflects this boolean attribute.
-    Object.defineProperty(style, 'disabled', {
+    const disabled = Object.getOwnPropertyDescriptor(
+      stylePrototype,
+      'disabled',
+    )!;
+    Object.defineProperty(stylePrototype, 'disabled', {
+      ...disabled,
+      set(this: HTMLStyleElement, value: boolean) {
+        disabled.set!.call(this, value);
+        invalidate(this);
+      },
+    });
+    patchedStylePrototypes.add(stylePrototype);
+  }
+  // Happy DOM lacks the link property that reflects this boolean attribute.
+  const linkPrototype = Object.getPrototypeOf(document.createElement('link'));
+  if (!Reflect.has(linkPrototype, 'disabled')) {
+    Object.defineProperty(linkPrototype, 'disabled', {
       configurable: true,
-      get: () => style.hasAttribute('disabled'),
-      set(value: boolean) {
-        style.toggleAttribute('disabled', Boolean(value));
-        invalidate();
+      get(this: HTMLLinkElement) {
+        return this.hasAttribute('disabled');
+      },
+      set(this: HTMLLinkElement, value: boolean) {
+        this.toggleAttribute('disabled', Boolean(value));
+        invalidate(this);
       },
     });
   }
@@ -321,8 +354,6 @@ async function initializeStylesheets(
           !isStylesheetLink(original)
         )
           return;
-        if (original.getAttribute('rel') !== 'stylesheet')
-          await honorStylesheetRelationships(document);
         (original as unknown as HappyDomLink)[PropertySymbol.sheet] = (
           link as unknown as HappyDomLink
         )[PropertySymbol.sheet];
@@ -419,11 +450,6 @@ async function initializeHead(
       const tag = (node as Element).localName;
       if (tag === 'base' && document.head.firstChild)
         await initializeStylesheets(stylesheets);
-      if ((tag === 'style' || tag === 'link') && invalidate)
-        honorStylesheetAttributes(
-          node as HTMLStyleElement | HTMLLinkElement,
-          invalidate,
-        );
       withoutStylesheetLoading(() => document.head.append(node));
     }
   };
@@ -620,6 +646,8 @@ export async function bootStory(options: BootStoryOptions): Promise<StoryAPI> {
       );
       const doc = document as unknown as HappyDomWindow['document'];
       invalidate = () => doc[PropertySymbol.clearComputedStyleCache]();
+      await honorStylesheetCascade(document);
+      honorStylesheetProperties(PropertySymbol.clearComputedStyleCache);
     }
     const refreshStylesheets = await Promise.race([
       initializeHead(parsed, onError, invalidate),
@@ -635,10 +663,7 @@ export async function bootStory(options: BootStoryOptions): Promise<StoryAPI> {
         once: true,
       });
     });
-    boot(
-      data,
-      invalidate && ((style) => honorStylesheetAttributes(style, invalidate)),
-    );
+    boot(data);
     document.dispatchEvent(new Event('DOMContentLoaded', { bubbles: true }));
     await refreshStylesheets?.();
     // DOM-ready listeners and modules resumed by them drain their microtasks

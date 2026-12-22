@@ -1,3 +1,5 @@
+import { cascadeStylesheets } from '../utils/cascade-stylesheets';
+
 // Keep the isolated browsing context across observations. Repeatedly inserting
 // and removing it would retrigger author MutationObservers that call observe().
 const frames = new WeakMap<Document, HTMLIFrameElement>();
@@ -54,10 +56,7 @@ export class SvgInstances {
         return '';
       }
     };
-    const text = [
-      ...(root.styleSheets ?? []),
-      ...(root.adoptedStyleSheets ?? []),
-    ]
+    const text = cascadeStylesheets(root)
       .filter((sheet) => !sheet.disabled)
       .map((sheet) => {
         const text = rules(sheet);

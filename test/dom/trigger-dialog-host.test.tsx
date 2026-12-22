@@ -116,4 +116,32 @@ describe('TriggerDialogHost + Story.openDialog', () => {
     });
     expect(container.querySelectorAll('.dialog-overlay')).toHaveLength(1);
   });
+
+  it('cancels the pending dialog above a mounted one (#980)', () => {
+    act(() => window.Story.openDialog('Choice'));
+    act(() => {
+      window.Story.openDialog('Start');
+      window.Story.closeDialog();
+    });
+    const panels = container.querySelectorAll('.dialog-panel');
+    expect(panels).toHaveLength(1);
+    expect(panels[0]?.getAttribute('data-dialog-passage')).toBe('Choice');
+  });
+
+  it('makes a missing required dialog dismissible and names its passage (#978)', () => {
+    act(() =>
+      window.Story.openDialog('Missing', {
+        dismissible: false,
+        showCloseButton: false,
+      }),
+    );
+    expect(container.querySelector('.dialog-body')?.textContent).toContain(
+      'no passage named "Missing"',
+    );
+    const close = container.querySelector<HTMLButtonElement>('.dialog-close');
+    expect(close).not.toBeNull();
+    act(() => close!.click());
+    expect(overlay()).toBeNull();
+    expect(window.Story.isDialogOpen()).toBe(false);
+  });
 });

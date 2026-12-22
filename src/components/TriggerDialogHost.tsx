@@ -1,71 +1,20 @@
-import { useState, useEffect, useCallback, useRef } from 'preact/hooks';
+import { useSyncExternalStore } from 'preact/compat';
 import { PassageDialog } from './PassageDialog';
-import {
-  subscribeTriggerDialogs,
-  shiftDialogQueue,
-  dialogQueueLength,
-  registerDialogHost,
-} from '../triggers';
-import type { QueuedDialog } from '../triggers';
-
-interface DialogEntry extends QueuedDialog {
-  id: number;
-}
+import { getDialogRequests, subscribeTriggerDialogs } from '../triggers';
 
 export function TriggerDialogHost() {
-  const [stack, setStack] = useState<DialogEntry[]>([]);
-  const nextId = useRef(0);
-  const stackRef = useRef(stack);
-  stackRef.current = stack;
-
-  const push = useCallback((item: QueuedDialog) => {
-    const entry = { ...item, id: nextId.current++ };
-    setStack((prev) => [...prev, entry]);
-  }, []);
-
-  const closeEntry = useCallback((id: number) => {
-    setStack((prev) => prev.filter((dialog) => dialog.id !== id));
-  }, []);
-
-  const handleClose = useCallback(() => {
-    setStack((prev) => prev.slice(0, -1));
-  }, []);
-
-  const handleCloseAll = useCallback(() => {
-    setStack([]);
-  }, []);
-
-  useEffect(() => {
-    return registerDialogHost({
-      close: handleClose,
-      closeAll: handleCloseAll,
-      push,
-      isOpen: () => stackRef.current.length > 0,
-    });
-  }, [handleClose, handleCloseAll, push]);
-
-  // Flush any dialogs that were queued before the host mounted
-  useEffect(() => {
-    return subscribeTriggerDialogs(() => {
-      while (dialogQueueLength() > 0) {
-        const next = shiftDialogQueue();
-        if (next) push(next);
-      }
-    });
-  }, [push]);
-
-  if (stack.length === 0) return null;
+  const dialogs = useSyncExternalStore(
+    subscribeTriggerDialogs,
+    getDialogRequests,
+  );
 
   return (
     <>
-      {stack.map((dialog) => (
+      {dialogs.map((request) => (
         <PassageDialog
-          key={dialog.id}
-          passageName={dialog.passageName}
-          panelClass={dialog.panelClass}
-          onClose={() => closeEntry(dialog.id)}
-          showCloseButton={dialog.showCloseButton}
-          dismissible={dialog.dismissible}
+          key={request.id}
+          request={request}
+          {...request.options}
         />
       ))}
     </>

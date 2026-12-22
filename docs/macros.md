@@ -441,6 +441,8 @@ Show content after a delay. Chain sections with `{next}`.
 
 Delay formats: `2s` (seconds), `500ms` (milliseconds), or `500` (bare number = milliseconds).
 
+Timing delays must be between 0 and 2,147,483,647 milliseconds.
+
 CSS selectors apply per-section — each section's `.class#id` only affects that section:
 
 ```

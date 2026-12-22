@@ -22,6 +22,7 @@ import { defineMacro } from '../../define-macro';
 import { resolveTransition, type ResolvedTransition } from '../../transition';
 import { skipString } from './arg-utils';
 import { InterfaceContext } from '../../markup/render';
+import { cascadeStylesheets } from '../../utils/cascade-stylesheets';
 
 /** Input types whose `value` is not what the user sees or edits. */
 const VALUELESS_INPUTS = new Set([
@@ -317,10 +318,7 @@ function installSnapshotSvgStyles(
   root: Document | ShadowRoot,
   ids: ReadonlyMap<string, string>,
   marker: string,
-  targetSheets: readonly CSSStyleSheet[] = [
-    ...root.styleSheets,
-    ...root.adoptedStyleSheets,
-  ],
+  targetSheets: readonly CSSStyleSheet[] = cascadeStylesheets(root),
 ): () => void {
   if (!root.querySelector('svg')) return () => {};
   const customTags = new Set(
