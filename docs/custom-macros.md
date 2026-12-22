@@ -516,25 +516,25 @@ This metadata is accessible at runtime via `Story.getMacroRegistry()` and from N
 
 ### Always-Available Context
 
-| Property                         | Description                                                                                  |
-| -------------------------------- | -------------------------------------------------------------------------------------------- |
-| `ctx.h(tag, attrs, ...children)` | Create HTML elements (like JSX but as a function call)                                       |
-| `ctx.args`                       | The arguments, read into the declared `parameters` (see [Parameter Types](#parameter-types)) |
-| `ctx.renderNodes(nodes)`         | Render child nodes as block content                                                          |
-| `ctx.renderInlineNodes(nodes)`   | Render child nodes as inline content                                                         |
-| `ctx.className`                  | Resolved CSS class string (or raw if `interpolate` is off)                                   |
-| `ctx.id`                         | Resolved CSS id string (or raw if `interpolate` is off)                                      |
-| `ctx.cls`                        | Pre-built `"macro-{name} {className}"` class string                                          |
-| `ctx.wrap(content)`              | Wrap content in `<span>` with class/id if set, bare content otherwise                        |
-| `ctx.mutate(code)`               | Run a Spindle expression that modifies variables                                             |
-| `ctx.update(key, val)`           | Directly update a local (`@`) variable                                                       |
-| `ctx.getValues()`                | Get the current local variable values                                                        |
-| `ctx.collectText(nodes)`         | Extract plain text from child AST nodes (e.g. for labels or code strings)                    |
-| `ctx.sourceLocation()`           | Returns a string like `" (in passage 'Forest')"` for error messages                          |
-| `ctx.parseVarArgs(rawArgs)`      | Parse `"$var 'placeholder'"` into `{ varName, placeholder }` — useful for input macros       |
-| `ctx.extractOptions(children)`   | Walk child AST nodes to collect `{option}` sub-macro values as a `string[]`                  |
-| `ctx.useAction(config)`          | Register an action for testing/automation tools                                              |
-| `ctx.hooks`                      | `useState`, `useRef`, `useEffect`, `useLayoutEffect`, `useCallback`, `useMemo`, `useContext` |
+| Property                         | Description                                                                                              |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `ctx.h(tag, attrs, ...children)` | Create HTML elements (like JSX but as a function call)                                                   |
+| `ctx.args`                       | The arguments, read into the declared `parameters` (see [Parameter Types](#parameter-types))             |
+| `ctx.renderNodes(nodes)`         | Render child nodes, with paragraphs unless the macro is [in a sentence](markup.md#paragraphs-and-macros) |
+| `ctx.renderInlineNodes(nodes)`   | Render child nodes as inline content                                                                     |
+| `ctx.className`                  | Resolved CSS class string (or raw if `interpolate` is off)                                               |
+| `ctx.id`                         | Resolved CSS id string (or raw if `interpolate` is off)                                                  |
+| `ctx.cls`                        | Pre-built `"macro-{name} {className}"` class string                                                      |
+| `ctx.wrap(content)`              | Wrap content in `<span>` with class/id if set, bare content otherwise                                    |
+| `ctx.mutate(code)`               | Run a Spindle expression that modifies variables                                                         |
+| `ctx.update(key, val)`           | Directly update a local (`@`) variable                                                                   |
+| `ctx.getValues()`                | Get the current local variable values                                                                    |
+| `ctx.collectText(nodes)`         | Extract plain text from child AST nodes (e.g. for labels or code strings)                                |
+| `ctx.sourceLocation()`           | Returns a string like `" (in passage 'Forest')"` for error messages                                      |
+| `ctx.parseVarArgs(rawArgs)`      | Parse `"$var 'placeholder'"` into `{ varName, placeholder }` — useful for input macros                   |
+| `ctx.extractOptions(children)`   | Walk child AST nodes to collect `{option}` sub-macro values as a `string[]`                              |
+| `ctx.useAction(config)`          | Register an action for testing/automation tools                                                          |
+| `ctx.hooks`                      | `useState`, `useRef`, `useEffect`, `useLayoutEffect`, `useCallback`, `useMemo`, `useContext`             |
 
 Rendered nodes are tracked by identity: when `ctx.renderNodes()` is given different nodes than on the previous render (for example, another branch), the old content is unmounted and the new content is mounted fresh, so its `{set}` and `{do}` macros run. Passing the same nodes again only updates them. Pass the nodes from `props.children` or `props.branches` as they are. Don't build new node objects on every render.
 
