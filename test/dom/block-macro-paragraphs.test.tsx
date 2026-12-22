@@ -34,6 +34,8 @@ const PASSAGES = {
 
 let container: HTMLElement;
 let setNobr = false;
+let acted = 0;
+let located = false;
 
 function mount(content: string, tags: string[] = []): HTMLElement {
   const passages: Passage[] = Object.entries({
@@ -103,6 +105,31 @@ beforeEach(() => {
     render: ({ children = [] }, ctx) =>
       ctx.h('i', null, ctx.renderNodes(children, { inline: true })),
   });
+  window.Story.defineMacro({
+    name: 'act',
+    render: (_props, ctx) => {
+      ctx.hooks.useState(() => {
+        acted++;
+      });
+      return null;
+    },
+  });
+  window.Story.defineMacro({
+    name: 'show',
+    merged: true,
+    render: ({ rawArgs }, ctx) => (ctx.evaluate!(rawArgs) ? 'Shown.' : null),
+  });
+  window.Story.defineMacro({
+    name: 'located',
+    render: (_props, ctx) => {
+      const ref = ctx.hooks.useRef<HTMLElement>(null);
+      ctx.hooks.useLayoutEffect(() => {
+        located = ref.current!.closest('.passage') !== null;
+      }, []);
+      return ctx.h('i', { ref }, 'here');
+    },
+  });
+  acted = 0;
   container = document.createElement('div');
   document.body.appendChild(container);
 });
@@ -343,6 +370,81 @@ describe('paragraphs around block macros (#982)', () => {
       count: 1,
       inner: 1,
       end: 1,
+    });
+  });
+
+  describe('of macros that show nothing', () => {
+    it.each([
+      ['a custom macro', '{act}'],
+      ['custom macros side by side', '{act} {act}\n{set $a = 1}'],
+      ['a custom macro with an empty body', '{plain}{set $a = 1}{/plain}'],
+      ['two false {if}s on one line', '{if $off}a{/if} {if $off}b{/if}'],
+      ['a false {if} beside a custom macro', '{if $off}a{/if}{act}'],
+      ['a custom macro in {if}', '{if $on}\n{act}\n{/if}'],
+      ['an unset variable', '{$missing}'],
+      ['an empty {print}', '{print ""} {$missing}'],
+      ['a loop over nothing', '{for @x of []}{@x}{/for}'],
+      ['a loop of macros', '{for @x of [1,2]}{act}{/for}'],
+      ['a widget', '{aside}{act}{/aside}'],
+      ['{nobr}', '{nobr}{if $off}a{/if}{/nobr}'],
+    ])('leaves no paragraph for %s', (_name, markup) => {
+      expect(html(`Before.\n\n${markup}\n\nAfter.`)).toBe(
+        '<p>Before.</p><p>After.</p>',
+      );
+    });
+
+    it('adds and removes the paragraph in its place, running macros once', async () => {
+      const el = mount(
+        'Before.\n\n{if $a}One.{/if}{set $runs = ($runs || 0) + 1} {if $b}Two.{/if}\n\n{show $c}{act}\n\nAfter.',
+      );
+      const update = async (values: Record<string, boolean>) => {
+        await act(async () => {
+          for (const [name, value] of Object.entries(values))
+            useStoryStore.getState().setVariable(name, value);
+        });
+        return fold(el.innerHTML);
+      };
+      const before = '<p>Before.</p>';
+      const after = '<p>After.</p>';
+      expect(fold(el.innerHTML)).toBe(before + after);
+      expect(await update({ c: true })).toBe(`${before}<p>Shown.</p>${after}`);
+      expect(await update({ b: true })).toBe(
+        `${before}<p>Two.</p><p>Shown.</p>${after}`,
+      );
+      expect(await update({ a: true, c: false })).toBe(
+        `${before}<p>One. Two.</p>${after}`,
+      );
+      expect(await update({ a: false, b: false })).toBe(before + after);
+      expect(acted).toBe(1);
+      expect(useStoryStore.getState().variables.runs).toBe(1);
+    });
+
+    it('is in the document when effects of the content run', () => {
+      expect(html('{located}\n\nAfter.')).toBe(
+        '<p><i>here</i></p><p>After.</p>',
+      );
+      expect(located).toBe(true);
+    });
+
+    it('goes with the branch it is in', async () => {
+      const el = mount('{if $on}\n{show true} {act}\n\nMore.\n{/if}\n\nEnd.');
+      expect(fold(el.innerHTML)).toBe('<p>Shown.</p><p>More.</p><p>End.</p>');
+      await act(async () => useStoryStore.getState().setVariable('on', false));
+      expect(fold(el.innerHTML)).toBe('<p>End.</p>');
+      await act(async () => useStoryStore.getState().setVariable('on', true));
+      expect(fold(el.innerHTML)).toBe('<p>Shown.</p><p>More.</p><p>End.</p>');
+    });
+
+    it('keeps its order in a loop that changes', async () => {
+      const el = mount(
+        '{set $l = ["a","b"]}\n\n{for @x of $l}\n{show @x} {@x}\n{/for}\n\nEnd.',
+      );
+      const text = () => Array.from(el.children, (p) => fold(p.textContent!));
+      expect(text()).toEqual(['Shown. a', 'Shown. b', 'End.']);
+      await act(async () =>
+        useStoryStore.getState().setVariable('l', ['c', 'b', '', 'd']),
+      );
+      expect(text()).toEqual(['Shown. c', 'Shown. b', 'Shown. d', 'End.']);
     });
   });
 

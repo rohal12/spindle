@@ -220,7 +220,7 @@ export function showsBlocks(
 }
 
 /** Whether nodes show text written in the markup, outside HTML elements. */
-function showsText(nodes: ASTNode[], slot?: Slot): boolean {
+export function showsText(nodes: ASTNode[], slot?: Slot): boolean {
   return someShown(
     nodes,
     slot,
@@ -390,4 +390,22 @@ export function readsAsText(
     previous = node;
   }
   return false;
+}
+
+/**
+ * Whether a paragraph made of `parts` may turn out to show nothing: all of it
+ * is values and macros whose output only rendering tells.
+ */
+export function mayShowNothing(parts: ParagraphPart[]): boolean {
+  return parts.every((part) => {
+    if (typeof part === 'string') return !/[^ \t\r\n]/.test(part);
+    if (!part) return false;
+    if (part.type === 'variable' || part.type === 'expression') {
+      return !part.className && !part.id;
+    }
+    return (
+      paragraphRole(part) !== 'phrasing' ||
+      (part.type === 'macro' && part.name === 'print')
+    );
+  });
 }

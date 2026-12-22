@@ -321,7 +321,7 @@ The hall is empty.
 - **On lines of its own right after or before other text**, with the body on the lines between the tags, a built-in macro such as `{if}` or `{for}` also starts a new paragraph.
 - **With several paragraphs or block elements in its body**, a macro always splits the text around it.
 
-This applies to `{if}`, `{switch}`, `{for}`, `{timed}`, `{repeat}`, `{include}`, widgets and [custom macros](custom-macros.md) that render their content with `ctx.renderNodes()`. An `{include}` whose passage name is computed starts a new paragraph when it is alone on its line. A paragraph that holds only macros that show nothing, such as `{set}`, `{do}` and `{computed}`, leaves no empty `<p>`.
+This applies to `{if}`, `{switch}`, `{for}`, `{timed}`, `{repeat}`, `{include}`, widgets and [custom macros](custom-macros.md) that render their content with `ctx.renderNodes()`. An `{include}` whose passage name is computed starts a new paragraph when it is alone on its line. A paragraph whose macros and variables show nothing leaves no empty `<p>`: `{set}` and `{do}`, a false `{if}`, or a custom macro that only acts. If they show something later, the `<p>` appears in its place.
 
 Two macros on the same line are one sentence: `{if $a}One.{/if} {if $b}Two.{/if}` is one paragraph. A macro with [CSS selectors](#macros-with-css-selectors) wraps its body in a `<span>`, so its paragraphs are inside that element.
 

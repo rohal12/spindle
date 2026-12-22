@@ -30,15 +30,18 @@ import { EMPTY_NAMESPACE } from '../utils/namespace';
 import { authorElement, isHtmlEncoding } from './html-integration';
 import { svgTagName, svgAttributeName, mathAttributeName } from './svg-names';
 import { parseMarkup } from './parse';
+import { OptionalParagraph } from './optional-paragraph';
 import {
   BLANK_LINE_RE,
   isBlankText,
   isSetupMacro,
   macroBodies,
+  mayShowNothing,
   paragraphOwner,
   paragraphRole,
   readsAsText,
   showsBlocks,
+  showsText,
   splitsParagraph,
 } from './paragraphs';
 
@@ -526,22 +529,27 @@ function paragraphVnodes(
   const result: preact.ComponentChildren[] = [];
   let run: preact.ComponentChildren[] = [];
   const flush = () => {
-    const owner = ph.placed
-      ? paragraphOwner(
-          run.map((child) =>
-            typeof child === 'string'
-              ? child
-              : (ph.placed!.get(child)?.node ?? null),
-          ),
+    if (!ph.placed) {
+      // Macros leave the paragraphs around them alone
+      if (
+        run.some(
+          (child) =>
+            typeof child !== 'string' ||
+            skipChars(child, 0, 1, EDGE_WS) < child.length,
         )
-      : run.some(
-            (child) =>
-              typeof child !== 'string' ||
-              skipChars(child, 0, 1, EDGE_WS) < child.length,
-          )
-        ? 'paragraph'
-        : 'none';
-    if (owner === 'paragraph') result.push(h('p', null, run));
+      )
+        result.push(h('p', null, run));
+      run = [];
+      return;
+    }
+    const parts = run.map((child) =>
+      typeof child === 'string' ? child : (ph.placed!.get(child)?.node ?? null),
+    );
+    const owner = paragraphOwner(parts);
+    if (owner === 'paragraph')
+      result.push(
+        h(mayShowNothing(parts) ? OptionalParagraph : 'p', null, run),
+      );
     else if (owner === 'bodies')
       result.push(...run.map((child) => ph.placed!.get(child)?.alone ?? child));
     // What shows nothing still has to run
@@ -1371,8 +1379,10 @@ export function renderNodes(
     return showsBlocks(nodes, options.widgetChildren, true) ||
       nodes.every((n) => paragraphRole(n) === 'silent') ? (
       content
-    ) : (
+    ) : showsText(nodes, options.widgetChildren) ? (
       <p>{content}</p>
+    ) : (
+      <OptionalParagraph>{content}</OptionalParagraph>
     );
   }
   // Inline content (inside <span> etc.) never gets <p> wrappers (#220).

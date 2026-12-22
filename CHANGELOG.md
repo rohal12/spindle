@@ -23,7 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Block macro bodies no longer put a `<p>` inside a `<p>`: a macro in a sentence stays in its paragraph, one that stands alone puts its paragraphs beside the others, and a paragraph of only setup macros leaves no empty `<p>` (#982).
+- Block macro bodies no longer put a `<p>` inside a `<p>`: a macro in a sentence stays in its paragraph, one that stands alone puts its paragraphs beside the others, and a paragraph whose macros show nothing leaves no empty `<p>` (#982).
 - Headless play resolves relative assets in Twee projects from the intended output location (#964).
 - Form resets preserve updates to bound variables made by document capture handlers (#965).
 - Headless play waits for stylesheets activated by window load handlers before the first observation (#966).

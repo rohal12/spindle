@@ -8,7 +8,7 @@ it('renders the paragraphs of block macros beside the others (#982)', async () =
     html: storyHtml({
       StoryVariables: '$on = true',
       Start:
-        '{set $on = true}\n\nSay {if $on}more{/if} now.\n\n{if $on}\nOne.\n\nTwo.\n{/if}\n\nAfter.',
+        '{set $on = true}\n\nSay {if $on}more{/if} now.\n\n{if !$on}A.{/if} {if !$on}B.{/if}\n\n{if $on}\nOne.\n\nTwo.\n{/if}\n\nAfter.',
     }),
   });
   await Story.waitForActions();

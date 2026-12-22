@@ -27,14 +27,24 @@ Block macro paragraphs
 
 :: StoryVariables
 $on = true
+$late = false
+$never = false
+$runs = 0
 
 :: Widgets [widget]
 {widget "say" @who}<span class="say">{@children}</span>{/widget}
+
+:: Code [script]
+Story.defineMacro({ name: 'record', render: () => null });
 
 :: Start
 {set $on = true}
 
 Say {if $on}more{/if} now.
+
+{record}
+
+{if $late}Late.{/if} {if $never}Never.{/if}{set $runs = ($runs || 0) + 1}
 
 {if $on}
 One.
@@ -114,4 +124,17 @@ it('lays out block macro bodies as sibling paragraphs (#982)', async () => {
     expect(tops[i]!.height).toBeCloseTo(tops[0]!.height, 0);
     expect(tops[i]!.top).toBeGreaterThan(tops[i - 1]!.bottom + 4);
   }
+
+  // A paragraph with nothing to show is there once it has something
+  const later = await page.evaluate(async () => {
+    Story.set('late', true);
+    await Story.waitForActions();
+    return [
+      ...[...document.querySelectorAll('.passage > p')]
+        .slice(0, 3)
+        .map((p) => p.textContent!.trim()),
+      Story.get('runs'),
+    ];
+  });
+  expect(later).toEqual(['Say more now.', 'Late.', 'One.', 1]);
 });
