@@ -30,9 +30,17 @@ import { EMPTY_NAMESPACE } from '../utils/namespace';
 import { authorElement, isHtmlEncoding } from './html-integration';
 import { svgTagName, svgAttributeName, mathAttributeName } from './svg-names';
 import { parseMarkup } from './parse';
-import { useStoryStore } from '../store';
-import { passageTarget } from '../components/macros/macro-args';
-import { splitIncludeFlag } from '../components/macros/include-args';
+import {
+  BLANK_LINE_RE,
+  isBlankText,
+  isSetupMacro,
+  macroBodies,
+  paragraphOwner,
+  paragraphRole,
+  readsAsText,
+  showsBlocks,
+  splitsParagraph,
+} from './paragraphs';
 
 export interface LocalsUpdater {
   update: (key: string, value: unknown) => void;
@@ -60,6 +68,15 @@ export const InterfaceContext = createContext(false);
  * Macro and widget bodies read it so their content stays inline too.
  */
 export const InlineContext = createContext(false);
+/**
+ * How content that stands where paragraphs go gets them. `true`: the macro
+ * around it stands alone in a paragraph and left the `<p>` to its body, which
+ * makes one also around a lone variable or button. `'prose'`: the text of a
+ * passage or dialog. `false`: other content, such as an element's, where only
+ * text makes paragraphs (see paragraphs.ts).
+ */
+export type Flow = boolean | 'prose';
+export const FlowContext = createContext<Flow>(false);
 /**
  * True while rendering the content of a structural HTML element (see
  * STRUCTURAL_ELEMENTS) whose own children are all elements: macro and widget
@@ -138,6 +155,15 @@ interface Placeholders {
   nonce: string;
   components: preact.ComponentChildren[];
   blocks: Set<preact.ComponentChildren>;
+  /**
+   * The node of each component, and the component as it renders when it
+   * stands alone and its body makes the paragraphs. Unset where macros leave
+   * the paragraphs around them alone (nobr and inline content).
+   */
+  placed?: Map<
+    preact.ComponentChildren,
+    { node: ASTNode; alone: preact.ComponentChildren }
+  >;
   /**
    * Per placeholder, its node, for use in an attribute (image alt text, a
    * link title), where it stands for its text (see interpolation.ts).
@@ -332,7 +358,9 @@ function htmlToPreact(
         children.push(convertDomNode(node, children.length, ph));
       }
     } else {
-      children.push(convertDomNode(child, children.length, ph));
+      const vnode = convertDomNode(child, children.length, ph);
+      // Outside a paragraph (after an HTML comment, say) a macro stands alone
+      children.push(ph.placed?.get(vnode)?.alone ?? vnode);
     }
   }
   return <>{children}</>;
@@ -392,7 +420,8 @@ function convertDomNode(
     // inline behavior, including when a code span contains only one token.
     const containsBlock =
       tag !== 'code' && children.some((child) => ph.blocks.has(child));
-    if (tag === 'p' && containsBlock) return paragraphVnodes(children, ph);
+    if (tag === 'p' && (containsBlock || ph.placed))
+      return paragraphVnodes(children, ph);
 
     let element: preact.ComponentChildren;
     if (placeholders) {
@@ -486,35 +515,10 @@ const INLINE_ELEMENTS = new Set([
   'wbr',
 ]);
 
-/** Literal block elements must stay outside generated Markdown paragraphs. */
-const BLOCK_ELEMENTS = new Set(
-  (
-    'address article aside blockquote details dialog div dl dt dd fieldset ' +
-    'figcaption figure footer form h1 h2 h3 h4 h5 h6 header hgroup hr li ' +
-    'main menu nav ol p pre search section table ul'
-  ).split(' '),
-);
-
-/** Transparent HTML containers can wrap either phrasing or block content. */
-const TRANSPARENT_ELEMENTS = new Set(
-  'a audio canvas del ins map noscript object slot video'.split(' '),
-);
-const blockHtml = new WeakMap<HtmlNode, boolean>();
-
-function isBlockHtml(node: ASTNode): boolean {
-  if (node.type !== 'html') return false;
-  let block = blockHtml.get(node);
-  if (block === undefined) {
-    const tag = node.tag.toLowerCase();
-    block =
-      BLOCK_ELEMENTS.has(tag) ||
-      (TRANSPARENT_ELEMENTS.has(tag) && node.children.some(isBlockHtml));
-    blockHtml.set(node, block);
-  }
-  return block;
-}
-
-/** Split a generated paragraph at literal blocks, shared by both render paths. */
+/**
+ * A generated paragraph, split at the blocks in it. Shared by both render
+ * paths.
+ */
 function paragraphVnodes(
   children: preact.ComponentChildren[],
   ph: Placeholders,
@@ -522,14 +526,26 @@ function paragraphVnodes(
   const result: preact.ComponentChildren[] = [];
   let run: preact.ComponentChildren[] = [];
   const flush = () => {
-    if (
-      run.some(
-        (child) =>
-          typeof child !== 'string' ||
-          skipChars(child, 0, 1, EDGE_WS) < child.length,
-      )
-    )
-      result.push(h('p', null, run));
+    const owner = ph.placed
+      ? paragraphOwner(
+          run.map((child) =>
+            typeof child === 'string'
+              ? child
+              : (ph.placed!.get(child)?.node ?? null),
+          ),
+        )
+      : run.some(
+            (child) =>
+              typeof child !== 'string' ||
+              skipChars(child, 0, 1, EDGE_WS) < child.length,
+          )
+        ? 'paragraph'
+        : 'none';
+    if (owner === 'paragraph') result.push(h('p', null, run));
+    else if (owner === 'bodies')
+      result.push(...run.map((child) => ph.placed!.get(child)?.alone ?? child));
+    // What shows nothing still has to run
+    else result.push(...run.filter((child) => typeof child !== 'string'));
     run = [];
   };
   for (const child of children) {
@@ -540,6 +556,60 @@ function paragraphVnodes(
   }
   flush();
   return <>{result}</>;
+}
+
+/**
+ * Give a macro of a Markdown document its place (see paragraphs.ts), and
+ * return its component for use in a sentence, or for a block, among the
+ * paragraphs.
+ */
+function placeNode(
+  nodes: ASTNode[],
+  at: number,
+  ph: Placeholders,
+  options: RenderOptions,
+): preact.ComponentChildren {
+  const node = nodes[at]!;
+  const component = renderSingleNode(node);
+  // Where bodies make no paragraphs, only literal blocks split one
+  const block =
+    (ph.placed || node.type === 'html') &&
+    splitsParagraph(nodes, at, options.widgetChildren);
+  if (!ph.placed) {
+    if (block) ph.blocks.add(component);
+    return component;
+  }
+  const role = paragraphRole(node);
+  const key = nodeKey(node);
+  const inFlow = (value: Flow) => (
+    <FlowContext.Provider
+      key={key}
+      value={value}
+    >
+      {component}
+    </FlowContext.Provider>
+  );
+  let alone = component;
+  let placed = component;
+  if (role === 'content' || role === 'widget') alone = inFlow(true);
+  else if (role === 'wrapper' || role === 'nobr') {
+    if (options.flow) placed = alone = inFlow(false);
+  }
+  if (block) placed = alone;
+  else if (role === 'content' || role === 'widget' || role === 'wrapper') {
+    placed = (
+      <InlineContext.Provider
+        key={key}
+        value={true}
+      >
+        {component}
+      </InlineContext.Provider>
+    );
+    if (role === 'wrapper') alone = placed;
+  }
+  ph.placed.set(placed, { node, alone });
+  if (block) ph.blocks.add(placed);
+  return placed;
 }
 
 /**
@@ -814,11 +884,6 @@ function resolveAttributeValue(
   return result.text;
 }
 
-/** Whether a node shows nothing as text: whitespace, or a closed HTML comment. */
-function isBlankText(n: ASTNode): boolean {
-  return n.type === 'text' && (n.comment === true || n.value.trim() === '');
-}
-
 /**
  * The element a container must open with, to stay its direct child: the
  * summary of a details element (#382), the legend of a fieldset (#475), whose
@@ -828,15 +893,8 @@ const LEADING_PARTS: Record<string, string> = {
   details: 'summary',
   fieldset: 'legend',
 };
-const SETUP_MACROS = new Set(['set', 'unset', 'do', 'widget']);
-
-function isSetupMacro(node: MacroNode): boolean {
-  return (
-    SETUP_MACROS.has(node.name.toLowerCase()) &&
-    !getWidget(node.name) &&
-    getMacroParameters.source(node.name) === 'builtin'
-  );
-}
+/** Built-in macros whose bodies may hold a leading part. */
+const LEADING_BODY_MACROS = new Set(['if', 'switch', 'for', 'nobr', 'include']);
 
 /**
  * Only promote bodies whose first output is a literal part (or nothing).
@@ -845,36 +903,15 @@ function isSetupMacro(node: MacroNode): boolean {
  */
 function hasKnownLeadingPart(node: MacroNode, part: string): boolean {
   if (node.className || node.id) return false;
-  const widget = getWidget(node.name);
-  let bodies: ASTNode[][];
-  if (widget) {
-    bodies = [widget.body];
-  } else if (getMacroParameters.source(node.name) === 'builtin') {
-    const name = node.name.toLowerCase();
-    if (name === 'if' || name === 'switch') {
-      const branches = node.branches ?? [];
-      if (branches.some((branch) => branch.className || branch.id))
-        return false;
-      bodies = branches.map((branch) => branch.children);
-    } else if (name === 'for' || name === 'nobr') {
-      bodies = [node.children];
-    } else if (name === 'include') {
-      try {
-        const target = passageTarget(
-          splitIncludeFlag(node.rawArgs).passage ?? '',
-        );
-        if (target.kind !== 'name') return false;
-        const passage = useStoryStore
-          .getState()
-          .storyData?.passages.get(target.name);
-        if (!passage) return false;
-        bodies = [parseMarkup(passage.content)];
-      } catch {
-        // Let the include report its own argument or parsing error at render.
-        return false;
-      }
-    } else return false;
-  } else return false;
+  if (
+    !getWidget(node.name) &&
+    (getMacroParameters.source(node.name) !== 'builtin' ||
+      !LEADING_BODY_MACROS.has(node.name.toLowerCase()) ||
+      node.branches?.some((branch) => branch.className || branch.id))
+  ) {
+    return false;
+  }
+  const bodies = macroBodies(node);
   let found = false;
   for (const body of bodies) {
     // Prose makes renderNodes wrap even a literal part in a paragraph.
@@ -934,6 +971,8 @@ function HtmlNodeRenderer({ node }: { node: HtmlNode }) {
     raw: inRaw,
     inline: parentInline,
     structural: parentStructural,
+    flow: parentFlow,
+    widgetChildren,
   } = useRenderOptions();
   const parentNamespace = useContext(ForeignContext);
   const tag = node.tag.toLowerCase();
@@ -993,7 +1032,7 @@ function HtmlNodeRenderer({ node }: { node: HtmlNode }) {
       // the content.
       const leadEnd = leadingPartEnd(tag, node.children);
       const body = (nodes: ASTNode[]) =>
-        renderNodes(nodes, { nobr, locals, inline: isInline });
+        renderNodes(nodes, { nobr, locals, inline: isInline, widgetChildren });
       structural =
         STRUCTURAL_ELEMENTS.has(tag) &&
         node.children.every((n) => n.type !== 'text' || isBlankText(n));
@@ -1014,6 +1053,11 @@ function HtmlNodeRenderer({ node }: { node: HtmlNode }) {
           <InlineContext.Provider value={isInline}>
             {children}
           </InlineContext.Provider>
+        );
+      }
+      if (parentFlow) {
+        children = (
+          <FlowContext.Provider value={false}>{children}</FlowContext.Provider>
         );
       }
       if (structural !== parentStructural) {
@@ -1067,7 +1111,10 @@ function ChildrenSlot() {
   // them forwards the enclosing widget's children (#386).
   return (
     <WidgetChildrenContext.Provider value={children.outer}>
-      {renderNodes(children.nodes, renderOptions)}
+      {renderNodes(children.nodes, {
+        ...renderOptions,
+        widgetChildren: children.outer,
+      })}
     </WidgetChildrenContext.Provider>
   );
 }
@@ -1205,8 +1252,6 @@ export function renderInlineNodes(nodes: ASTNode[]): preact.ComponentChildren {
  */
 const MARKDOWN_SYNTAX_RE =
   /[*_`#|~\[>\\\-+=\r]|!\[|\d{1,9}[.)]|&#?[a-zA-Z0-9]+;| {2}\n|<[!?]/;
-/** Two line endings (LF, CRLF or CR) with only whitespace between them. */
-const BLANK_LINE_RE = /(?:\r\n|\r(?!\n)|\n)\s*[\r\n]/;
 const PLACEHOLDER_STRIP_RE = /<span data-tw=[0-9a-z]+:\d+><\/span>/g;
 
 /** Whitespace that markdown strips at the start and end of a paragraph. */
@@ -1264,6 +1309,28 @@ function buildPlainTextVnodes(
   return unwrapParagraphs ? <>{children}</> : paragraphVnodes(children, ph);
 }
 
+export interface RenderOptions {
+  nobr?: boolean;
+  /** Unused: components read locals from LocalsValuesContext. Kept for API compatibility. */
+  locals?: Record<string, unknown>;
+  inline?: boolean;
+  /** Literal content (see RawTextContext): no markdown processing. */
+  raw?: boolean;
+  /** Content of a structural element (see StructuralContext). */
+  structural?: boolean;
+  /** A content fragment: keep whitespace separating it from its neighbours. */
+  preserveEdges?: boolean;
+  /** How the content gets its paragraphs (see FlowContext). */
+  flow?: Flow;
+  /**
+   * The bodies in the content make no paragraphs, though its own text does:
+   * a passage's own content under `Story.setNobr(true)`.
+   */
+  nobrBodies?: boolean;
+  /** What `{@children}` stands for in the content. */
+  widgetChildren?: WidgetChildren | null;
+}
+
 /**
  * Render AST nodes with full CommonMark markdown support.
  *
@@ -1280,29 +1347,37 @@ function buildPlainTextVnodes(
  */
 export function renderNodes(
   nodes: ASTNode[],
-  options?: {
-    nobr?: boolean;
-    /** Unused: components read locals from LocalsValuesContext. Kept for API compatibility. */
-    locals?: Record<string, unknown>;
-    inline?: boolean;
-    /** Literal content (see RawTextContext): no markdown processing. */
-    raw?: boolean;
-    /** Content of a structural element (see StructuralContext). */
-    structural?: boolean;
-    /** A content fragment: keep whitespace separating it from its neighbours. */
-    preserveEdges?: boolean;
-  },
+  options: RenderOptions = {},
 ): preact.ComponentChildren {
   if (nodes.length === 0) return null;
-  if (options?.raw) return renderInlineNodes(nodes);
+  if (options.raw) return renderInlineNodes(nodes);
   // Only elements and macros between the children of a table, a list...:
   // paragraphs would pull the elements they produce out of it (#436)
   if (
-    options?.structural &&
+    options.structural &&
     nodes.every((n) => n.type !== 'text' || isBlankText(n))
   ) {
     return nodes.filter((n) => n.type !== 'text').map(renderSingleNode);
   }
+
+  const flow = options.flow;
+  // The whole of a nobr passage included on its own is one paragraph
+  if (flow === true && options.nobr && !options.inline) {
+    const content = (
+      <FlowContext.Provider value={false}>
+        {renderNodes(nodes, { ...options, flow: false })}
+      </FlowContext.Provider>
+    );
+    return showsBlocks(nodes, options.widgetChildren, true) ||
+      nodes.every((n) => paragraphRole(n) === 'silent') ? (
+      content
+    ) : (
+      <p>{content}</p>
+    );
+  }
+  // Inline content (inside <span> etc.) never gets <p> wrappers (#220).
+  const unwrapParagraphs = !!(options.nobr || options.inline);
+  const placesMacros = !unwrapParagraphs && !options.nobrBodies;
 
   // Skip the markdown pipeline when text nodes contain only whitespace.
   // This eliminates ~97 redundant micromark + innerHTML calls per render
@@ -1314,7 +1389,14 @@ export function renderNodes(
       n.type === 'text' &&
       (n.value.trim() !== '' || BLANK_LINE_RE.test(n.value)),
   );
-  if (!needsMarkdown) {
+  if (
+    !needsMarkdown &&
+    !(
+      placesMacros &&
+      (flow === true ||
+        readsAsText(nodes, options.widgetChildren, flow === 'prose'))
+    )
+  ) {
     return nodes.map((node) => renderSingleNode(node));
   }
 
@@ -1324,6 +1406,7 @@ export function renderNodes(
     nonce: Math.random().toString(36).slice(2, 10) || '0',
     components,
     blocks: new Set(),
+    placed: placesMacros ? new Map() : undefined,
     nodes: [],
   };
   const chunks: string[] = [];
@@ -1337,8 +1420,7 @@ export function renderNodes(
       continue;
     }
     const phIdx = components.length;
-    components.push(renderSingleNode(node));
-    if (isBlockHtml(node)) ph.blocks.add(components[phIdx]);
+    components.push(placeNode(nodes, i, ph, options));
     ph.nodes.push(node);
     if (trailingBackslash) chunks.push(ESCAPE_GUARD);
     chunks.push(placeholderHtml(ph.nonce, phIdx));
@@ -1350,8 +1432,6 @@ export function renderNodes(
   // This eliminates ~655 innerHTML calls on plain UI text like "ALMA",
   // "▸ Crew", "Activate" that pass through the full pipeline only to
   // produce the same text they started with (issue #145).
-  // Inline content (inside <span> etc.) never gets <p> wrappers (#220).
-  const unwrapParagraphs = !!(options?.nobr || options?.inline);
 
   // Markdown strips whitespace at paragraph edges. In content fragments and
   // without <p> wrappers it separates content from its neighbours (as in
@@ -1363,7 +1443,7 @@ export function renderNodes(
       : combined.slice(skipChars(combined, combined.length, -1, EDGE_WS));
   const core = combined.slice(lead.length, combined.length - trail.length);
   const edges = (content: preact.ComponentChildren) =>
-    (unwrapParagraphs || options?.preserveEdges) && (lead || trail) ? (
+    (unwrapParagraphs || options.preserveEdges) && (lead || trail) ? (
       <>
         {lead}
         {content}
@@ -1379,7 +1459,7 @@ export function renderNodes(
   }
 
   // Run combined text through markdown
-  const html = markdownToHtml(combined, { inline: options?.inline });
+  const html = markdownToHtml(combined, { inline: options.inline });
 
   // Convert HTML to Preact VNodes, replacing placeholders with components
   return edges(htmlToPreact(html, ph, unwrapParagraphs));

@@ -300,6 +300,33 @@ Line two
 
 Without trailing spaces, adjacent lines are joined into a single paragraph.
 
+## Paragraphs and macros
+
+A macro with a body takes part in paragraphs the way its place in the text suggests:
+
+```
+You wave{if $friendly} and smile{/if}.
+
+{if $rain}
+It starts to rain.
+
+You run for the door.
+{/if}
+
+The hall is empty.
+```
+
+- **In a sentence**, the body is part of the sentence's paragraph: `<p>You wave and smile.</p>`.
+- **Alone between blank lines**, the body makes its own paragraphs, next to the ones around it: `It starts to rain.` and `You run for the door.` are two `<p>` elements beside `The hall is empty.`. When the condition is false, nothing is left behind.
+- **On lines of its own right after or before other text**, with the body on the lines between the tags, a built-in macro such as `{if}` or `{for}` also starts a new paragraph.
+- **With several paragraphs or block elements in its body**, a macro always splits the text around it.
+
+This applies to `{if}`, `{switch}`, `{for}`, `{timed}`, `{repeat}`, `{include}`, widgets and [custom macros](custom-macros.md) that render their content with `ctx.renderNodes()`. An `{include}` whose passage name is computed starts a new paragraph when it is alone on its line. A paragraph that holds only macros that show nothing, such as `{set}`, `{do}` and `{computed}`, leaves no empty `<p>`.
+
+Two macros on the same line are one sentence: `{if $a}One.{/if} {if $b}Two.{/if}` is one paragraph. A macro with [CSS selectors](#macros-with-css-selectors) wraps its body in a `<span>`, so its paragraphs are inside that element.
+
+To leave out paragraphs altogether, use [`{nobr}`](macros.md#nobr).
+
 ## Markup errors
 
 Spindle checks the markup of every passage when the story starts, before it shows anything: `StoryInit` before it runs, and every other passage after `StoryInit` has run, so the macros it defines are known. If any passage has an error, the story doesn't start. The page lists every error instead, with its passage, line and column:
