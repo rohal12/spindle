@@ -11,6 +11,7 @@ import { parseGeneration } from '../markup/parse-generation';
 import type { ASTNode } from '../markup/ast';
 import {
   renderNodes,
+  FlowContext,
   NobrContext,
   ViewScopeContext,
   InterfaceContext,
@@ -21,6 +22,7 @@ import {
   OutgoingContext,
   useStoryFields,
 } from '../hooks/use-story-fields';
+import { usePassageRenderOptions } from '../hooks/use-render-options';
 import type { Passage as PassageData } from '../parser';
 import { sourceLocationOf } from '../utils/source-location';
 import { emitFromRender } from '../event-emitter';
@@ -59,10 +61,11 @@ function parsePassage(passage: PassageData): ASTNode[] {
   return ast;
 }
 
+/** Render a passage's text. Call it while rendering: it reads contexts. */
 export function renderPassageContent(passage: PassageData) {
+  const options = usePassageRenderOptions(passage.tags.includes('nobr'));
   const ast = parsePassage(passage);
-  const nobr = passage.tags.includes('nobr');
-  return renderNodes(ast, nobr ? { nobr: true } : undefined);
+  return renderNodes(ast, options);
 }
 
 /**
@@ -230,13 +233,15 @@ export function Passage({
             data-tags={passage.tags.join(' ')}
             data-transition={dataTransition}
           >
-            {specialPassage('PassageHeader', 'header')}
-            <PassageBody
-              passage={passage}
-              content={passage.content}
-            />
-            {specialPassage('PassageFooter', 'footer')}
-            {doneReady && specialPassage('PassageDone', 'done')}
+            <FlowContext.Provider value="prose">
+              {specialPassage('PassageHeader', 'header')}
+              <PassageBody
+                passage={passage}
+                content={passage.content}
+              />
+              {specialPassage('PassageFooter', 'footer')}
+              {doneReady && specialPassage('PassageDone', 'done')}
+            </FlowContext.Provider>
           </div>
         </LateMountContext.Provider>
       </ViewScopeContext.Provider>

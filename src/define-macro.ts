@@ -16,6 +16,7 @@ import { ItemEditContext, runAsItemEdit } from './utils/control-edits';
 import { useMergedLocals } from './hooks/use-merged-locals';
 import { useRenderOptions } from './hooks/use-render-options';
 import {
+  InlineContext,
   LocalsUpdateContext,
   renderNodes as _renderNodes,
   renderInlineNodes,
@@ -189,7 +190,13 @@ export function defineMacro<const P extends readonly ParameterDef[] = []>(
         inline?: boolean;
         raw?: boolean;
       },
-    ) => _renderNodes(nodes, { ...renderOptions, ...options });
+    ) => {
+      const content = _renderNodes(nodes, { ...renderOptions, ...options });
+      // The macros in inline content render inline too (#982)
+      return options?.inline && !renderOptions.inline
+        ? h(InlineContext.Provider, { value: true }, content)
+        : content;
+    };
     let args: MacroArgs<P>;
     try {
       args = parseMacroArgs(props.rawArgs, parameters) as MacroArgs<P>;

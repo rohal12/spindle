@@ -9,11 +9,15 @@ import { parseMarkup } from '../markup/parse';
 import { parseGeneration } from '../markup/parse-generation';
 import {
   renderNodes,
+  FlowContext,
+  InlineContext,
+  StructuralContext,
   NobrContext,
   ViewScopeContext,
   InterfaceContext,
   useViewScope,
 } from '../markup/render';
+import { usePassageRenderOptions } from '../hooks/use-render-options';
 import { useStoryFields } from '../hooks/use-story-fields';
 import { emitFromRender } from '../event-emitter';
 import { useModalFocus } from '../hooks/use-modal-focus';
@@ -107,13 +111,15 @@ export function PassageDialog({
   // Passage and {include} (top-level text and nested content).
   const nobr = passage?.tags.includes('nobr') ?? false;
 
+  const options = usePassageRenderOptions(nobr);
+
   const content = useMemo(() => {
     if (!markup) {
       return <div class="error">Dialog: no content available</div>;
     }
     try {
       const ast = parseMarkup(markup);
-      const nodes = renderNodes(ast, nobr ? { nobr: true } : undefined);
+      const nodes = renderNodes(ast, options);
       return nobr ? (
         <NobrContext.Provider value={true}>{nodes}</NobrContext.Provider>
       ) : (
@@ -122,7 +128,7 @@ export function PassageDialog({
     } catch (err) {
       return <div class="error">Error in dialog: {errorMessage(err)}</div>;
     }
-  }, [markup, nobr, parseGeneration()]);
+  }, [markup, nobr, options.nobrBodies, parseGeneration()]);
 
   const panelRef = useRef<HTMLDivElement>(null);
   const labelId = useId();
@@ -196,7 +202,14 @@ export function PassageDialog({
               )}
               <div class="dialog-body">
                 <ViewScopeContext.Provider value={viewScope}>
-                  {content}
+                  {/* Not part of the sentence its button stands in */}
+                  <InlineContext.Provider value={false}>
+                    <StructuralContext.Provider value={false}>
+                      <FlowContext.Provider value="prose">
+                        {content}
+                      </FlowContext.Provider>
+                    </StructuralContext.Provider>
+                  </InlineContext.Provider>
                 </ViewScopeContext.Provider>
               </div>
             </div>
