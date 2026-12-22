@@ -23,7 +23,7 @@ import type {
   HTMLLinkElement as HappyDomLink,
   Window as HappyDomWindow,
 } from 'happy-dom';
-import type HappyDomMediaQueryList from 'happy-dom/lib/match-media/MediaQueryList.js';
+import type HappyDomMediaQueryParser from 'happy-dom/lib/match-media/MediaQueryParser.js';
 import { isJavaScriptType } from './utils/script-type';
 import {
   cascadeStylesheets,
@@ -133,19 +133,22 @@ function isCSSStylesheet(element: Element): boolean {
 }
 
 const stylesheetDocuments = new WeakSet<Document>();
-let HeadlessMediaQueryList: typeof HappyDomMediaQueryList | undefined;
+let headlessMediaQueryParser: typeof HappyDomMediaQueryParser | undefined;
 
 function stylesheetMediaMatches(doc: Document, media: string): boolean {
   const view = doc.defaultView;
   if (!media || !view) return true;
-  if (HeadlessMediaQueryList && stylesheetDocuments.has(doc)) {
+  if (headlessMediaQueryParser && stylesheetDocuments.has(doc)) {
     // Relative units in media queries use the initial font size. Happy DOM's
     // public matchMedia reads the computed root font size, reentering the cascade.
-    return new HeadlessMediaQueryList({
-      window: view as unknown as HappyDomWindow,
-      media,
-      rootFontSize: 16,
-    }).matches;
+    // A media list applies if any of its queries match.
+    return headlessMediaQueryParser
+      .parse({
+        window: view as unknown as HappyDomWindow,
+        mediaQuery: media,
+        rootFontSize: 16,
+      })
+      .some((query) => query.matches());
   }
   return view.matchMedia(media).matches;
 }
@@ -199,8 +202,8 @@ async function honorStylesheetCascade(doc: Document): Promise<void> {
   installStylesheetLookup ??= (async () => {
     const computedStyleModule =
       'happy-dom/lib/css/declaration/computed-style/CSSComputedStyle.js';
-    const mediaQueryModule = 'happy-dom/lib/match-media/MediaQueryList.js';
-    const [{ default: computedStyle }, { default: mediaQueryList }] =
+    const mediaQueryModule = 'happy-dom/lib/match-media/MediaQueryParser.js';
+    const [{ default: computedStyle }, { default: mediaQueryParser }] =
       await Promise.all([
         import(/* @vite-ignore */ computedStyleModule) as Promise<{
           default: {
@@ -212,10 +215,10 @@ async function honorStylesheetCascade(doc: Document): Promise<void> {
           };
         }>,
         import(/* @vite-ignore */ mediaQueryModule) as Promise<{
-          default: typeof HappyDomMediaQueryList;
+          default: typeof HappyDomMediaQueryParser;
         }>,
       ]);
-    HeadlessMediaQueryList = mediaQueryList;
+    headlessMediaQueryParser = mediaQueryParser;
     const native = computedStyle.prototype.getStyleSheets;
     computedStyle.prototype.getStyleSheets = function (root) {
       if (root && stylesheetDocuments.has(root as Document))

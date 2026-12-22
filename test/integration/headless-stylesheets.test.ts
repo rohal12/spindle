@@ -314,6 +314,7 @@ it('disables and re-enables the built-in stylesheet synchronously (#967)', async
 it.each([
   ['print', 'screen'],
   ['(max-width: 1em)', '(min-width: 1em)'],
+  ['print, (max-width: 1em)', 'print, (min-width: 1em)'],
 ])(
   'filters dynamic head styles from %s to %s and back (#977)',
   async (inactive, active) => {
