@@ -15,6 +15,7 @@ import { widgetChildrenOf, type WidgetChildren } from '../interpolation';
 import { getMacro, getMacroParameters } from '../registry';
 import { useStoryStore } from '../store';
 import { getWidget } from '../widgets/widget-registry';
+import { markdownEvents } from './markdown';
 import { parseMarkup } from './parse';
 
 /** Two line endings (LF, CRLF or CR) with only whitespace between them. */
@@ -49,6 +50,8 @@ const CONTENT_MACROS = new Set([
   'repeat',
   'include',
 ]);
+
+const BLOCK_MACROS = new Set(['meter', 'save-manager', 'settings-controls']);
 
 function isBuiltin(node: MacroNode): boolean {
   return (
@@ -125,10 +128,11 @@ function isBlockHtml(node: ASTNode): boolean {
  * - `wrapper`: shows a body, perhaps in an element (custom macros, `{span}`,
  *   a macro with CSS selectors);
  * - `nobr`: shows a body without paragraphs;
+ * - `block`: produces its own block element;
  * - `phrasing`: anything else, which is part of a sentence.
  */
 export type ParagraphRole =
-  'silent' | 'content' | 'widget' | 'wrapper' | 'nobr' | 'phrasing';
+  'silent' | 'content' | 'widget' | 'wrapper' | 'nobr' | 'block' | 'phrasing';
 
 export function paragraphRole(node: ASTNode): ParagraphRole {
   if (isBlankText(node)) return 'silent';
@@ -148,6 +152,7 @@ export function paragraphRole(node: ASTNode): ParagraphRole {
   if (SETUP_MACROS.has(name)) return 'silent';
   if (name === 'nobr') return 'nobr';
   if (name === 'span') return 'wrapper';
+  if (BLOCK_MACROS.has(name)) return 'block';
   if (!CONTENT_MACROS.has(name)) return 'phrasing';
   return selectors || (name === 'include' && includesInline(node))
     ? 'wrapper'
@@ -182,7 +187,8 @@ function someShown(
   return nodes.some((node) => {
     if (test(node, nobr)) return true;
     const role = paragraphRole(node);
-    if (role === 'silent' || role === 'phrasing') return false;
+    if (role === 'silent' || role === 'phrasing' || role === 'block')
+      return false;
     if (node.type !== 'macro') {
       return !!slot && someShown(slot.nodes, slot.outer, test, nobr, seen);
     }
@@ -193,14 +199,57 @@ function someShown(
       nobr ||
       role === 'nobr' ||
       (node.name.toLowerCase() === 'include' &&
-        includedPassage(node)?.tags.includes('nobr') === true);
+        isBuiltin(node) &&
+        (includesInline(node) ||
+          includedPassage(node)?.tags.includes('nobr') === true));
     return macroBodies(node).some((body) =>
       someShown(body, inner, test, plain, seen),
     );
   });
 }
 
-/** Whether nodes show block elements or, outside nobr, several paragraphs. */
+const MARKDOWN_BLOCKS = new Set([
+  'atxHeading',
+  'setextHeading',
+  'listOrdered',
+  'listUnordered',
+  'blockQuote',
+  'thematicBreak',
+  'codeFenced',
+  'table',
+]);
+const markdownBlocks = new WeakMap<ASTNode[], boolean>();
+
+export function hasMarkdownBlocks(nodes: ASTNode[]): boolean {
+  let blocks = markdownBlocks.get(nodes);
+  if (blocks === undefined) {
+    // Use the same Markdown grammar and opaque inline placeholders as render.
+    const markdown = nodes
+      .map((part) =>
+        part.type === 'text' ? part.value : '<span data-tw=0:0></span>',
+      )
+      .join('');
+    blocks = markdownEvents(markdown).some(
+      ([event, token]) => event === 'enter' && MARKDOWN_BLOCKS.has(token.type),
+    );
+    markdownBlocks.set(nodes, blocks);
+  }
+  return blocks;
+}
+
+function hasIncludedMarkdownBlocks(node: ASTNode): boolean {
+  if (
+    node.type !== 'macro' ||
+    node.name.toLowerCase() !== 'include' ||
+    !isBuiltin(node) ||
+    includesInline(node)
+  )
+    return false;
+  const [body] = macroBodies(node);
+  return !!body && hasMarkdownBlocks(body);
+}
+
+/** Whether nodes show blocks or, outside nobr, several paragraphs. */
 export function showsBlocks(
   nodes: ASTNode[],
   slot?: Slot,
@@ -211,10 +260,12 @@ export function showsBlocks(
     slot,
     (node, plain) =>
       isBlockHtml(node) ||
+      paragraphRole(node) === 'block' ||
       (!plain &&
-        node.type === 'text' &&
-        !node.comment &&
-        BLANK_LINE_RE.test(node.value)),
+        (hasIncludedMarkdownBlocks(node) ||
+          (node.type === 'text' &&
+            !node.comment &&
+            BLANK_LINE_RE.test(node.value)))),
     nobr,
   );
 }

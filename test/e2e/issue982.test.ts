@@ -30,12 +30,25 @@ $on = true
 $late = false
 $never = false
 $runs = 0
+$dose = 1
 
 :: Widgets [widget]
 {widget "say" @who}<span class="say">{@children}</span>{/widget}
 
 :: Code [script]
 Story.defineMacro({ name: 'record', render: () => null });
+Story.defineMacro({
+  name: 'focus-input',
+  render(_props, ctx) {
+    const ref = ctx.hooks.useRef();
+    ctx.hooks.useLayoutEffect(() => ref.current.focus(), []);
+    return ctx.h('input', { ref, id: 'focus-input' });
+  }
+});
+
+:: Style [stylesheet]
+.passage[data-transition="fade-through"] { animation: none; }
+.passage-snapshot { position: absolute; inset-block-start: 0; inset-inline-start: 0; z-index: 3; }
 
 :: Start
 {set $on = true}
@@ -64,6 +77,15 @@ Second.
 {if $on}
 {say "ann"}"Hello,"{/say} Ann says.
 {/if}
+
+:: Controls
+Before.
+
+{if $late}{focus-input}{/if} {if $never}Never.{/if}
+
+{button "Show"}{set $late = true}{/button}
+
+<form id="dose-form">{numberbox $dose}<button type="submit">Submit dose</button></form>
 `,
   );
   const output = resolve(directory, 'story.html');
@@ -89,6 +111,71 @@ afterAll(async () => {
     server ? server.close(() => done()) : done(),
   );
   if (directory) rmSync(directory, { recursive: true, force: true });
+});
+
+it('focuses a newly revealed input from its mount layout effect (#985)', async () => {
+  const page = await browser.newPage();
+  await page.goto(baseUrl);
+  await page.evaluate(async () => {
+    await Story.waitForActions();
+    Story.goto('Controls');
+    await Story.waitForActions();
+  });
+  expect(await page.locator('#focus-input').count()).toBe(0);
+  await page.getByRole('button', { name: 'Show' }).click();
+  await page.locator('.passage > p > #focus-input').waitFor();
+  expect(await page.evaluate(() => document.activeElement?.id)).toBe(
+    'focus-input',
+  );
+});
+
+it('submits a native form with a fractional numberbox value (#990)', async () => {
+  const page = await browser.newPage();
+  await page.goto(baseUrl);
+  await page.evaluate(async () => {
+    await Story.waitForActions();
+    Story.goto('Controls');
+    await Story.waitForActions();
+    const form = document.querySelector('#dose-form')!;
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      form.setAttribute('data-submitted', 'true');
+    });
+  });
+  await page.locator('#dose-form input').fill('1.5');
+  await page.getByRole('button', { name: 'Submit dose' }).click();
+  expect(await page.locator('#dose-form').getAttribute('data-submitted')).toBe(
+    'true',
+  );
+  expect(await page.evaluate(() => Story.get('dose'))).toBe(1.5);
+});
+
+it('uses the authored snapshot placement while showing the destination (#984)', async () => {
+  const page = await browser.newPage();
+  await page.goto(baseUrl);
+  const placement = await page.evaluate(async () => {
+    await Story.waitForActions();
+    const top = document
+      .querySelector('.passage-container')!
+      .getBoundingClientRect().top;
+    Story.setTransition({ type: 'fade-through', duration: 400, pause: 100 });
+    return new Promise<{ offset: number; position: string; zIndex: string }>(
+      (resolve) => {
+        Story.on('passagerender', () => {
+          const snapshot = document.querySelector('.passage-snapshot')!;
+          const { position, zIndex } = getComputedStyle(snapshot);
+          const next = document.querySelector('.passage')!;
+          resolve({
+            offset: next.getBoundingClientRect().top - top,
+            position,
+            zIndex,
+          });
+        });
+        Story.goto('Controls');
+      },
+    );
+  });
+  expect(placement).toEqual({ offset: 0, position: 'absolute', zIndex: '3' });
 });
 
 it('lays out block macro bodies as sibling paragraphs (#982)', async () => {

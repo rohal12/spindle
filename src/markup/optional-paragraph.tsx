@@ -47,6 +47,14 @@ export function OptionalParagraph({
       if (!anchor || isEmpty(paragraph)) paragraph.remove();
       else if (paragraph.nextSibling !== anchor) anchor.before(paragraph);
     };
+    // A portal child can update without refreshing the anchor ref. Place
+    // the paragraph as Preact inserts its output, before that child commits.
+    const insertBefore = paragraph.insertBefore;
+    paragraph.insertBefore = function (node, reference) {
+      const inserted = insertBefore.call(this, node, reference);
+      if (anchor && !paragraph.parentNode) place();
+      return inserted as typeof node;
+    };
     // Refs are set before layout effects run, so the effects of the content
     // (measuring, focusing) find it in the document
     const setAnchor: RefCallback<Anchor> = (instance) => {
@@ -59,7 +67,7 @@ export function OptionalParagraph({
   // Siblings may have moved
   useLayoutEffect(place);
   useLayoutEffect(() => {
-    // The content also updates without this component rendering
+    // Remove a paragraph emptied by a child update, and handle text edits.
     const observer = new MutationObserver(place);
     observer.observe(paragraph, {
       childList: true,

@@ -434,13 +434,100 @@ it('ignores missing inactive imports and keeps available media rules for viewpor
   }
 });
 
-it('still rejects missing imports under active media (#934)', async () => {
-  await expect(
-    openPlaySession({
-      trusted: true,
-      html: html('<style>@import "missing.css" screen;</style>'),
-    }),
-  ).rejects.toThrow(/stylesheet.*missing\.css/i);
+it.each(['screen', 'print, screen'])(
+  'rejects missing imports when a media alternative matches: %s (#934, #989)',
+  async (media) => {
+    await expect(
+      openPlaySession({
+        trusted: true,
+        html: html(`<style>@import "missing.css" ${media};</style>`),
+      }),
+    ).rejects.toThrow(/stylesheet.*missing\.css/i);
+  },
+);
+
+it('applies matching media alternatives in CSS rules and imports (#989)', async () => {
+  const session = await openPlaySession({
+    trusted: true,
+    html: html(`<style>
+      @import "theme.css" print, screen;
+      @media screen {
+        @media print, (min-width: 1px) {
+          :root { --initial-score: 12; }
+        }
+      }
+      @media print, (min-width: 10000px) {
+        :root { --initial-score: 99; }
+      }
+    </style>`),
+  });
+  try {
+    expect((await session.observe()).text).toBe('Score: 12 / 12');
+  } finally {
+    await session.close();
+  }
+});
+
+it('applies imports after a head style is appended and after its text is edited (#986)', async () => {
+  const start = requests.length;
+  const session = await openPlaySession({
+    trusted: true,
+    html: storyHtml({
+      StoryVariables: '',
+      Start: `<span class="secret">SECRET</span>
+        {button "Add CSS"}{do}
+          const style = document.createElement('style');
+          style.id = 'dynamic-import';
+          style.textContent = '@import "theme.css";';
+          document.head.append(style);
+        {/do}{/button}
+        {button "Edit CSS"}{do}
+          document.getElementById('dynamic-import').firstChild.data =
+            '@import "data:text/css,.secret%7Bdisplay%3Ainline%7D";';
+        {/do}{/button}`,
+    }).replace('<body>', `<head><base href="${base}/assets/"></head><body>`),
+  });
+  try {
+    const { text, actions } = await session.observe();
+    expect(text).toContain('SECRET');
+    const add = actions.find(({ label }) => label === 'Add CSS')!;
+    const edit = actions.find(({ label }) => label === 'Edit CSS')!;
+    expect((await session.step(add.id)).text).not.toContain('SECRET');
+    expect((await session.step(edit.id)).text).toContain('SECRET');
+    expect(requests.slice(start)).toEqual(['/assets/theme.css']);
+  } finally {
+    await session.close();
+  }
+});
+
+it('expands imports when a head style is enabled through its disabled property (#986)', async () => {
+  const session = await openPlaySession({
+    trusted: true,
+    html: storyHtml({
+      StoryVariables: '',
+      Start: `<span class="secret">SECRET</span>
+        {button "Enable CSS"}{do}
+          document.getElementById('disabled-import').disabled = false;
+        {/do}{/button}`,
+    }).replace(
+      '<body>',
+      `<head><script>
+        const disabledStyle = document.createElement('style');
+        disabledStyle.id = 'disabled-import';
+        disabledStyle.disabled = true;
+        disabledStyle.textContent = '@import "data:text/css,.secret%7Bdisplay%3Anone%7D";';
+        document.head.append(disabledStyle);
+      </script></head><body>`,
+    ),
+  });
+  try {
+    const { text, actions } = await session.observe();
+    expect(text).toContain('SECRET');
+    const enable = actions.find(({ label }) => label === 'Enable CSS')!;
+    expect((await session.step(enable.id)).text).not.toContain('SECRET');
+  } finally {
+    await session.close();
+  }
 });
 
 it('expands leading imports before malformed declarations (#936)', async () => {

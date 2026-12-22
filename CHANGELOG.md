@@ -23,6 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Outgoing transition snapshots honor the story's positioning rules, so the incoming passage can lay out in its final position immediately (#984).
+- Newly revealed macros can focus or measure their content from layout effects inside generated paragraphs (#985).
+- Headless play expands imports in head stylesheets added or edited during play and honors matching alternatives in CSS media lists (#986, #989).
+- Named passage includes preserve Markdown blocks beside prose, and meters, settings controls, and save managers stay outside generated paragraphs (#987, #988).
+- Native forms accept fractional values entered in `{numberbox}` (#990).
 - Block macro bodies no longer put a `<p>` inside a `<p>`: a macro in a sentence stays in its paragraph, one that stands alone puts its paragraphs beside the others, and a paragraph whose macros show nothing leaves no empty `<p>` (#982).
 - The passage formatter preserves Markdown hard breaks before multiline inline HTML (#974).
 - Startup rejects special passages as the configured story start (#975).

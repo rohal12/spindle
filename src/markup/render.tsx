@@ -33,6 +33,7 @@ import { parseMarkup } from './parse';
 import { OptionalParagraph } from './optional-paragraph';
 import {
   BLANK_LINE_RE,
+  hasMarkdownBlocks,
   isBlankText,
   isSetupMacro,
   macroBodies,
@@ -1369,14 +1370,15 @@ export function renderNodes(
   }
 
   const flow = options.flow;
-  // The whole of a nobr passage included on its own is one paragraph
+  // A nobr passage included on its own can share one paragraph of prose.
   if (flow === true && options.nobr && !options.inline) {
     const content = (
       <FlowContext.Provider value={false}>
         {renderNodes(nodes, { ...options, flow: false })}
       </FlowContext.Provider>
     );
-    return showsBlocks(nodes, options.widgetChildren, true) ||
+    return hasMarkdownBlocks(nodes) ||
+      showsBlocks(nodes, options.widgetChildren, true) ||
       nodes.every((n) => paragraphRole(n) === 'silent') ? (
       content
     ) : showsText(nodes, options.widgetChildren) ? (
