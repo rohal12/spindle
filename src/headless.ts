@@ -135,6 +135,7 @@ function isCSSStylesheet(element: Element): boolean {
 }
 
 const stylesheetDocuments = new WeakSet<Document>();
+const refreshHeadStylesheets = new WeakMap<Document, () => void>();
 
 function stylesheetApplies(element: Element): boolean {
   const inline = element.localName === 'style';
@@ -277,8 +278,12 @@ function honorStylesheetProperties(
     Object.defineProperty(stylePrototype, 'disabled', {
       ...disabled,
       set(this: HTMLStyleElement, value: boolean) {
+        const wasDisabled = disabled.get!.call(this);
         disabled.set!.call(this, value);
-        if (this.isConnected) invalidate(this.ownerDocument);
+        const doc = this.ownerDocument;
+        if (this.isConnected) invalidate(doc);
+        if (wasDisabled && !this.disabled && doc.head?.contains(this))
+          refreshHeadStylesheets.get(doc)?.();
       },
     });
   }
@@ -351,22 +356,21 @@ async function initializeStylesheets(
       if (original.localName === 'style') {
         const source = original.textContent ?? '';
         if (loaded.inline.get(original) === source) return;
-        loaded.inline.set(original, source);
         const stillCurrent = () =>
           document.head.contains(original) && original.textContent === source;
-        const expanded = await expandStylesheetImports(
-          source,
-          document.baseURI,
-          {
-            inline: true,
-          },
-        ).catch((error: unknown) => {
-          if (stillCurrent()) throw error;
-          return source;
-        });
-        if (expanded !== source && stillCurrent()) {
+        try {
+          const expanded = await expandStylesheetImports(
+            source,
+            document.baseURI,
+            { inline: true },
+          );
+          if (!stillCurrent()) return;
           loaded.inline.set(original, expanded);
-          original.textContent = expanded;
+          if (expanded !== source) original.textContent = expanded;
+        } catch (error) {
+          if (!stillCurrent()) return;
+          loaded.inline.set(original, source);
+          throw error;
         }
         return;
       }
@@ -470,6 +474,7 @@ function watchHeadStylesheets(
         );
       });
   };
+  refreshHeadStylesheets.set(document, refresh);
   new MutationObserver((records) => {
     const changedStyle = (element: Element) =>
       element.localName === 'style' &&
@@ -784,9 +789,9 @@ export async function bootStory(options: BootStoryOptions): Promise<StoryAPI> {
     if (refreshStylesheets) {
       const waitForActions = story.waitForActions;
       story.waitForActions = async (options) => {
-        const actions = await waitForActions(options);
+        await waitForActions(options);
         await refreshStylesheets();
-        return actions;
+        return story.getActions();
       };
     }
     return story;

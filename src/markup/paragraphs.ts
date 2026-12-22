@@ -218,7 +218,24 @@ const MARKDOWN_BLOCKS = new Set([
   'codeFenced',
   'table',
 ]);
-const includedMarkdownBlocks = new WeakMap<ASTNode[], boolean>();
+const markdownBlocks = new WeakMap<ASTNode[], boolean>();
+
+export function hasMarkdownBlocks(nodes: ASTNode[]): boolean {
+  let blocks = markdownBlocks.get(nodes);
+  if (blocks === undefined) {
+    // Use the same Markdown grammar and opaque inline placeholders as render.
+    const markdown = nodes
+      .map((part) =>
+        part.type === 'text' ? part.value : '<span data-tw=0:0></span>',
+      )
+      .join('');
+    blocks = markdownEvents(markdown).some(
+      ([event, token]) => event === 'enter' && MARKDOWN_BLOCKS.has(token.type),
+    );
+    markdownBlocks.set(nodes, blocks);
+  }
+  return blocks;
+}
 
 function hasIncludedMarkdownBlocks(node: ASTNode): boolean {
   if (
@@ -229,21 +246,7 @@ function hasIncludedMarkdownBlocks(node: ASTNode): boolean {
   )
     return false;
   const [body] = macroBodies(node);
-  if (!body) return false;
-  let blocks = includedMarkdownBlocks.get(body);
-  if (blocks === undefined) {
-    // Use the same Markdown grammar and opaque inline placeholders as render.
-    const markdown = body
-      .map((part) =>
-        part.type === 'text' ? part.value : '<span data-tw=0:0></span>',
-      )
-      .join('');
-    blocks = markdownEvents(markdown).some(
-      ([event, token]) => event === 'enter' && MARKDOWN_BLOCKS.has(token.type),
-    );
-    includedMarkdownBlocks.set(body, blocks);
-  }
-  return blocks;
+  return !!body && hasMarkdownBlocks(body);
 }
 
 /** Whether nodes show blocks or, outside nobr, several paragraphs. */

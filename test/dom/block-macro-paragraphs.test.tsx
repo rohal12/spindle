@@ -32,6 +32,7 @@ const PASSAGES = {
   Nested: 'A.\n\n{if $on}\nOne.\n\nTwo.\n{/if}',
   Heading: '## Heading {$name}',
   Checklist: '- First\n- Second',
+  BareChecklist: '- First\n- Second',
   Table: '| Key |\n| --- |\n| Value |',
 };
 
@@ -47,7 +48,7 @@ function mount(content: string, tags: string[] = []): HTMLElement {
   }).map(([name, text], i) => ({
     pid: i + 1,
     name,
-    tags: name === 'Start' ? tags : name === 'Bare' ? ['nobr'] : [],
+    tags: name === 'Start' ? tags : name.startsWith('Bare') ? ['nobr'] : [],
     metadata: {},
     content: text,
   }));
@@ -362,6 +363,7 @@ describe('paragraphs around block macros (#982)', () => {
   it.each([
     ['Heading', 'h2', 'Heading Ann'],
     ['Checklist', 'ul', 'First Second'],
+    ['BareChecklist', 'ul', 'First Second'],
     ['Table', 'table', 'Key Value'],
   ])(
     'preserves a named include of %s between prose lines (#987)',
