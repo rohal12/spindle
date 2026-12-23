@@ -70,6 +70,35 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
     }
   });
 
+  it('keeps a replacement body installed by a deferred head script (#1021)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$bodies = 0',
+        Start: `{button "Count bodies"}{do}
+          Story.set('bodies', document.querySelectorAll('body').length);
+        {/do}{/button}`,
+      }).replace(
+        '<body>',
+        `<head><script type="module">
+          const previous = document.body;
+          const replacement = document.createElement('body');
+          replacement.append(...previous.childNodes);
+          previous.replaceWith(replacement);
+        </script></head><body>`,
+      ),
+    });
+    try {
+      const { actions } = await session.observe();
+      await session.step(
+        actions.find(({ label }) => label === 'Count bodies')!.id,
+      );
+      expect(await session.get(['bodies'])).toEqual({ bodies: 1 });
+    } finally {
+      await session.close();
+    }
+  });
+
   it('honors cancelled and uncancelled native form resets in packaged play (#1022)', async () => {
     const session = await openPlaySession({
       trusted: true,

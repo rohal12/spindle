@@ -21,7 +21,11 @@ import { usePassageRenderOptions } from '../hooks/use-render-options';
 import { useStoryFields } from '../hooks/use-story-fields';
 import { emitFromRender } from '../event-emitter';
 import { useModalFocus } from '../hooks/use-modal-focus';
-import { registerOpenDialog, type DialogRequest } from '../triggers';
+import {
+  openDialogPanels,
+  registerOpenDialog,
+  type DialogRequest,
+} from '../triggers';
 import { errorMessage } from '../utils/error-message';
 import { actionAttributes, useControlAction } from '../hooks/use-action';
 
@@ -171,9 +175,14 @@ export function PassageDialog({
       namedHeading = undefined;
     };
     const sync = () => {
+      const nestedPanels = openDialogPanels().filter((other) =>
+        body.contains(other),
+      );
       const heading = Array.from(
         body.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6'),
-      ).find((candidate) => candidate.closest('.dialog-panel') === panel);
+      ).find(
+        (candidate) => !nestedPanels.some((other) => other.contains(candidate)),
+      );
       if (heading !== namedHeading) clearGeneratedId();
       if (heading) {
         if (!heading.id) {

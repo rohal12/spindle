@@ -892,10 +892,12 @@ export async function bootStory(options: BootStoryOptions): Promise<StoryAPI> {
   const root = document.createElement('div');
   root.id = 'root';
   const body = document.body;
+  let waitingForBody = false;
   const finishParsing = () => {
-    if (body.isConnected) return;
+    if (!waitingForBody) return;
     body.replaceChildren(document.importNode(storyData, true), root);
-    document.documentElement.append(body);
+    if (!body.isConnected) document.documentElement.append(body);
+    waitingForBody = false;
   };
   const hostReadyState = Object.getOwnPropertyDescriptor(
     document,
@@ -940,6 +942,7 @@ export async function bootStory(options: BootStoryOptions): Promise<StoryAPI> {
         document[tag].setAttribute(name, value);
     }
     body.remove();
+    waitingForBody = true;
     // A suspended module can fail while later assets are still loading.
     // Stop before boot even if those assets eventually finish.
     let invalidate: (() => void) | undefined;
@@ -1003,7 +1006,8 @@ export async function bootStory(options: BootStoryOptions): Promise<StoryAPI> {
   } finally {
     reportModuleErrors = true;
     document.removeEventListener(':storyready', onReady);
-    if (!body.isConnected) document.documentElement.append(body);
+    if (waitingForBody && !document.body) document.documentElement.append(body);
+    waitingForBody = false;
     // Failed startup can stop at loading or interactive. Restore native host
     // readiness so an isolated module retry does not wait for a load that
     // already happened.

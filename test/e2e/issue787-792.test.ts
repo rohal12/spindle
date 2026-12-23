@@ -456,6 +456,26 @@ it('ignores synthetic reset notifications while honoring a reset button (#1016)'
   await page.waitForFunction(() => Story.get('name') === 'Alice');
 });
 
+it('keeps the defaults in effect when a reset button is activated by script (#1008)', async () => {
+  await boot({
+    StoryVariables: '$name = "Alice"',
+    Start: '<form>{textbox $name}<button type="reset">Reset</button></form>',
+  });
+  await page.locator('form input').fill('Bob');
+  await page.evaluate(async () => {
+    const input = document.querySelector('form input') as HTMLInputElement;
+    const button = document.querySelector('form button') as HTMLButtonElement;
+    button.form!.addEventListener(
+      'reset',
+      () => (input.defaultValue = 'Betty'),
+    );
+    button.click();
+    input.defaultValue = 'Carol';
+    await Story.waitForActions();
+  });
+  expect(await page.evaluate(() => Story.get('name'))).toBe('Betty');
+});
+
 it('masks password values and reports the empty placeholder in observations (#1020)', async () => {
   await boot({ Start: '<input type="password" placeholder="Enter password">' });
   const input = page.locator('input[type=password]');

@@ -134,6 +134,9 @@ Details. {dialog "Open inner"}InnerDialog{/dialog}
 
 :: InnerDialog
 # Inner heading
+
+:: StyledDialog
+<div class="dialog-panel"><h2>Authored heading</h2></div>
 `,
   );
   const output = resolve(directory, 'story.html');
@@ -300,6 +303,19 @@ it('uses the outer passage name when only the nested dialog has a heading (#1017
       .locator('[data-dialog-passage="OuterDialog"]')
       .getAttribute('aria-labelledby'),
   ).toBeNull();
+  await page.close();
+});
+
+it('names the dialog from a heading inside an authored panel class (#1017)', async () => {
+  const page = await browser.newPage();
+  await page.goto(baseUrl);
+  await page.evaluate(async () => {
+    await Story.waitForActions();
+    void Story.openDialog('StyledDialog');
+  });
+  await page.getByRole('dialog', { name: 'Authored heading' }).waitFor({
+    timeout: 4000,
+  });
   await page.close();
 });
 

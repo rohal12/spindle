@@ -22,8 +22,9 @@ export const VARIABLE_PARAMETER = {
 type FormControl = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
 
 interface ResetReader {
+  element: FormControl;
   prepare: () => {
-    capture: () => () => void;
+    capture: (control: FormControl) => () => void;
     off: () => void;
   };
 }
@@ -39,6 +40,7 @@ const formResets = new WeakMap<
 
 const pendingResets: (() => void)[] = [];
 const observedResetPrototypes = new WeakSet<HTMLFormElement>();
+const runningResetMethods = new WeakSet<HTMLFormElement>();
 
 /** Capture script-driven resets before a render can replace the native values. */
 function observeResetMethod(prototype: HTMLFormElement): void {
@@ -46,8 +48,14 @@ function observeResetMethod(prototype: HTMLFormElement): void {
   observedResetPrototypes.add(prototype);
   const reset = prototype.reset;
   prototype.reset = function () {
-    reset.call(this);
-    formResets.get(this)?.capture();
+    if (runningResetMethods.has(this)) return reset.call(this);
+    runningResetMethods.add(this);
+    try {
+      reset.call(this);
+      formResets.get(this)?.capture();
+    } finally {
+      runningResetMethods.delete(this);
+    }
   };
 }
 
@@ -93,16 +101,46 @@ function subscribeFormReset(
       // Finish reading the previous default action before another reset of
       // this form can replace its values in the same task.
       previous?.();
-      const pending = Array.from(readers, (reader) => reader.prepare());
+      const pending = Array.from(readers, ({ element, prepare }) => ({
+        element,
+        ...prepare(),
+      }));
+      const path = runningResetMethods.has(form) ? [] : event.composedPath();
+      const end = path[path.length - 1];
+      let defaults: FormControl[] | undefined;
+      const snapshotDefaults = (current: Event) => {
+        if (
+          current !== event ||
+          (current.currentTarget !== end && !current.cancelBubble) ||
+          current.defaultPrevented
+        )
+          return;
+        // A reset button can finish inside a script that immediately edits
+        // the controls again. Use the defaults in effect during the event.
+        const snapshot = form.ownerDocument.createElement('form');
+        defaults = pending.map(({ element }) => {
+          const clone = element.cloneNode(true) as FormControl;
+          clone.removeAttribute('form');
+          snapshot.appendChild(clone);
+          return clone;
+        });
+        snapshot.reset();
+      };
+      for (const target of path)
+        target.addEventListener('reset', snapshotDefaults);
       let commits: (() => void)[] = [];
       const capture = () => {
         if (previous !== capture || event.eventPhase !== 0) return;
         previous = undefined;
         if (!event.defaultPrevented)
-          commits = pending.map((reader) => reader.capture());
+          commits = pending.map(({ element, capture }, index) =>
+            capture(defaults?.[index] ?? element),
+          );
       };
       previous = capture;
       queueFormReset(() => {
+        for (const target of path)
+          target.removeEventListener('reset', snapshotDefaults);
         capture();
         for (const { off } of pending) off();
         for (const commit of commits) commit();
@@ -221,6 +259,7 @@ export function useVariableAction(
       element,
       form,
       off: subscribeFormReset(form, {
+        element,
         prepare: () => {
           const before = resetValue.current.get!();
           let changed = false;
@@ -236,12 +275,12 @@ export function useVariableAction(
               offWrite();
               offStore();
             },
-            capture: () => {
+            capture: (snapshot) => {
               const value = changed
                 ? undefined
                 : unselected
                   ? unselected.value
-                  : resetValue.current.read!(element);
+                  : resetValue.current.read!(snapshot);
               return () => {
                 if (control.current !== element || element.form !== form)
                   return;
