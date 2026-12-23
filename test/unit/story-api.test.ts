@@ -994,20 +994,20 @@ describe('StoryAPI', () => {
 
   describe('dialog API', () => {
     it('openDialog pushes to dialog queue', async () => {
-      const { shiftDialogQueue, resetTriggers } =
+      const { getDialogRequests, resetTriggers } =
         await import('../../src/triggers');
       resetTriggers();
       Story.openDialog('Help');
-      const item = shiftDialogQueue();
+      const item = getDialogRequests()[0]?.options;
       expect(item).toEqual({ passageName: 'Help' });
     });
 
     it('openDialog with panelClass option', async () => {
-      const { shiftDialogQueue, resetTriggers } =
+      const { getDialogRequests, resetTriggers } =
         await import('../../src/triggers');
       resetTriggers();
       Story.openDialog('Settings', { panelClass: 'wide-panel' });
-      const item = shiftDialogQueue();
+      const item = getDialogRequests()[0]?.options;
       expect(item).toEqual({
         passageName: 'Settings',
         panelClass: 'wide-panel',
@@ -1015,11 +1015,11 @@ describe('StoryAPI', () => {
     });
 
     it('openDialog with showCloseButton option', async () => {
-      const { shiftDialogQueue, resetTriggers } =
+      const { getDialogRequests, resetTriggers } =
         await import('../../src/triggers');
       resetTriggers();
       Story.openDialog('Help', { showCloseButton: false });
-      const item = shiftDialogQueue();
+      const item = getDialogRequests()[0]?.options;
       expect(item).toEqual({
         passageName: 'Help',
         showCloseButton: false,
@@ -1027,62 +1027,31 @@ describe('StoryAPI', () => {
     });
 
     it('openDialog with dismissible option', async () => {
-      const { shiftDialogQueue, resetTriggers } =
+      const { getDialogRequests, resetTriggers } =
         await import('../../src/triggers');
       resetTriggers();
       Story.openDialog('Choice', { dismissible: false });
-      const item = shiftDialogQueue();
+      const item = getDialogRequests()[0]?.options;
       expect(item).toEqual({
         passageName: 'Choice',
         dismissible: false,
       });
     });
 
-    it('closeDialog invokes registered close callback', async () => {
-      const { registerDialogHost, resetTriggers } =
-        await import('../../src/triggers');
-      resetTriggers();
-      const closeFn = vi.fn();
-      const cleanup = registerDialogHost({
-        close: closeFn,
-        closeAll: vi.fn(),
-        push: vi.fn(),
-        isOpen: () => true,
-      });
-      Story.closeDialog();
-      expect(closeFn).toHaveBeenCalledTimes(1);
-      cleanup();
-    });
-
-    it('closeAllDialogs invokes closeAll on host', async () => {
-      const { registerDialogHost, resetTriggers } =
-        await import('../../src/triggers');
-      resetTriggers();
-      const closeAllFn = vi.fn();
-      const cleanup = registerDialogHost({
-        close: vi.fn(),
-        closeAll: closeAllFn,
-        push: vi.fn(),
-        isOpen: () => true,
-      });
-      Story.closeAllDialogs();
-      expect(closeAllFn).toHaveBeenCalledTimes(1);
-      cleanup();
-    });
-
-    it('isDialogOpen returns host status', async () => {
-      const { registerDialogHost, resetTriggers } =
+    it('closes requests before the dialog host mounts', async () => {
+      const { getDialogRequests, resetTriggers } =
         await import('../../src/triggers');
       resetTriggers();
       expect(Story.isDialogOpen()).toBe(false);
-      const cleanup = registerDialogHost({
-        close: vi.fn(),
-        closeAll: vi.fn(),
-        push: vi.fn(),
-        isOpen: () => true,
-      });
-      expect(Story.isDialogOpen()).toBe(true);
-      cleanup();
+      Story.openDialog('Help');
+      Story.openDialog('Settings');
+      expect(Story.isDialogOpen()).toBe(false);
+      Story.closeDialog();
+      expect(
+        getDialogRequests().map(({ options }) => options.passageName),
+      ).toEqual(['Help']);
+      Story.closeAllDialogs();
+      expect(Story.isDialogOpen()).toBe(false);
     });
   });
 

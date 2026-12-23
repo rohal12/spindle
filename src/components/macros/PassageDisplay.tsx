@@ -22,6 +22,7 @@ import { defineMacro } from '../../define-macro';
 import { resolveTransition, type ResolvedTransition } from '../../transition';
 import { skipString } from './arg-utils';
 import { InterfaceContext } from '../../markup/render';
+import { cascadeStylesheets } from '../../utils/cascade-stylesheets';
 
 /** Input types whose `value` is not what the user sees or edits. */
 const VALUELESS_INPUTS = new Set([
@@ -317,10 +318,7 @@ function installSnapshotSvgStyles(
   root: Document | ShadowRoot,
   ids: ReadonlyMap<string, string>,
   marker: string,
-  targetSheets: readonly CSSStyleSheet[] = [
-    ...root.styleSheets,
-    ...root.adoptedStyleSheets,
-  ],
+  targetSheets: readonly CSSStyleSheet[] = cascadeStylesheets(root),
 ): () => void {
   if (!root.querySelector('svg')) return () => {};
   const customTags = new Set(
@@ -715,9 +713,16 @@ function createSnapshot(
     }
   }
   // These belong to the outgoing transition and container, not its frozen
-  // visual content. In particular, copied entrance animation must not win.
+  // visual content. Leave both physical and logical placement to snapshot CSS.
   clone.style.removeProperty('animation');
-  clone.style.removeProperty('grid-area');
+  for (const property of Array.from(clone.style)) {
+    if (
+      /^(?:position(?:-|$)|inset(?:-|$)|top$|right$|bottom$|left$|z-index$|float$|clear$|grid-(?:row|column)-|(?:align|justify)-self$|margin(?:-|$)|overflow(?:-|$)|(?:min-|max-)?(?:width|height|inline-size|block-size)$)/.test(
+        property,
+      )
+    )
+      clone.style.removeProperty(property);
+  }
   for (const name of ['opacity', 'transform']) {
     // Normal declarations let the outgoing keyframes animate these values.
     clone.style.setProperty(name, clone.style.getPropertyValue(name));

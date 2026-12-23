@@ -1,5 +1,5 @@
 import { glob, open, readFile, stat } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type * as TweeTs from '@rohal12/twee-ts';
 import { html as htmlNames, parse, type DefaultTreeAdapterTypes } from 'parse5';
@@ -11,7 +11,7 @@ export type StoryInput = { html: string } | { path: string };
 
 export interface ResolvedStory {
   html: string;
-  /** The file URL of compiled HTML read from disk. */
+  /** The file URL used to resolve relative assets for a path input. */
   documentUrl?: string;
   /** Things worth telling the caller; never errors. */
   notes: string[];
@@ -86,7 +86,11 @@ function withoutFormatOptions(
 async function sourcesFor(
   tweeTs: TweeTsModule,
   path: string,
-): Promise<{ sources: string[]; config: TweeTs.TweeTsConfig }> {
+): Promise<{
+  sources: string[];
+  config: TweeTs.TweeTsConfig;
+  outputDirectory: string;
+}> {
   let isDirectory = false;
   try {
     isDirectory = (await stat(path)).isDirectory();
@@ -101,18 +105,21 @@ async function sourcesFor(
     if (sources.length === 0) {
       throw new Error(`spindle: no story files match ${path}`);
     }
-    return { sources, config: {} };
+    return { sources, config: {}, outputDirectory: process.cwd() };
   }
-  if (!isDirectory) return { sources: [path], config: {} };
-  const found = tweeTs.loadConfig(path);
-  if (!found) return { sources: [path], config: {} };
+  if (!isDirectory)
+    return { sources: [path], config: {}, outputDirectory: dirname(path) };
   // twee-ts resolves config paths and structured excludes against the project
   // directory itself. Rebasing them again would duplicate relative prefixes.
-  const config = found;
+  const config = tweeTs.loadConfig(path) ?? {};
   if (config.sources?.length === 0) {
     throw new Error(`spindle: ${path} has a twee-ts config with no sources`);
   }
-  return { sources: [...(config.sources ?? [resolve(path)])], config };
+  return {
+    sources: [...(config.sources ?? [resolve(path)])],
+    config,
+    outputDirectory: path,
+  };
 }
 
 /** The diagnostics a thrown twee-ts error carries, when it has any. */
@@ -121,13 +128,20 @@ function thrownDiagnostics(err: unknown): TweeTs.Diagnostic[] {
   return Array.isArray(diagnostics) ? diagnostics : [];
 }
 
-async function compileTwee(path: string, env: ResolveEnv): Promise<string> {
+async function compileTwee(
+  path: string,
+  env: ResolveEnv,
+): Promise<{ html: string; documentUrl: string }> {
   const tweeTs = await loadOptional<TweeTsModule>(
     '@rohal12/twee-ts',
     'compiling Twee',
     env.importer,
   );
-  const { sources, config } = await sourcesFor(tweeTs, path);
+  const { sources, config, outputDirectory } = await sourcesFor(tweeTs, path);
+  const output =
+    config.output && config.output !== '-'
+      ? config.output
+      : resolve(outputDirectory, 'story.html');
   let result: TweeTs.CompileResult;
   try {
     result = await tweeTs.compile({
@@ -148,7 +162,7 @@ async function compileTwee(path: string, env: ResolveEnv): Promise<string> {
   if (result.diagnostics.some((d) => d.level === 'error')) {
     throw diagnosticsError(result.diagnostics, 'spindle: Twee did not compile');
   }
-  return result.output;
+  return { html: result.output, documentUrl: pathToFileURL(output).href };
 }
 
 /** The `format-version` of the story's `<tw-storydata>`, if it has one. */
@@ -198,7 +212,8 @@ export async function resolveStoryHtmlWith(
         );
       }
     }
-    html ??= await compileTwee(input.path, env);
+    if (html === undefined)
+      ({ html, documentUrl } = await compileTwee(input.path, env));
   }
   const notes: string[] = [];
   const compiledWith = storyFormatVersion(html);

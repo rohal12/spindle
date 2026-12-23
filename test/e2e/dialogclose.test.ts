@@ -27,6 +27,12 @@ Dialog close
 
 :: StoryVariables
 
+:: StoryInit
+{do}
+Story.openDialog("Inner");
+Story.closeDialog();
+{/do}
+
 :: Script [script]
 window.seen = [];
 Story.on('storyinit', function () {
@@ -44,6 +50,7 @@ Story.on('dialogclose', function (passage) {
 
 :: Start
 {#open button "Open"}{do}Story.openDialog("Outer");{/do}{/button}
+{#missing button "Open missing passage"}{do}Story.openDialog("Missing", { dismissible: false });{/do}{/button}
 <button id="elsewhere">Elsewhere</button>
 
 :: Outer
@@ -108,6 +115,38 @@ const seen = async (): Promise<Seen> => {
 };
 
 describe('dialogclose event', () => {
+  it('cancels a pending dialog both at startup and over a mounted panel (#980)', async () => {
+    await page.goto(baseUrl);
+    await page.waitForSelector('.passage');
+    await page.evaluate(() => Story.waitForActions());
+    expect(await page.locator('.dialog-panel').count()).toBe(0);
+
+    await page.locator('#open').click();
+    await page.locator('#more').waitFor();
+    const passages = await page.evaluate(async () => {
+      Story.openDialog('Inner');
+      Story.closeDialog();
+      await Story.waitForActions();
+      return Story.observe().dialogs.map(({ passage }) => passage);
+    });
+    expect(passages).toEqual(['Outer']);
+  });
+
+  it('can dismiss a missing required dialog using Escape (#978)', async () => {
+    await page.goto(baseUrl);
+    await page.locator('#missing').click();
+    const panel = page.getByRole('dialog', { name: 'Missing' });
+    await panel.getByText('Dialog: no passage named "Missing"').waitFor();
+    await panel.getByRole('button', { name: 'Close' }).waitFor();
+    await page.keyboard.press('Escape');
+    await panel.waitFor({ state: 'detached' });
+    expect(
+      await page
+        .locator('#missing')
+        .evaluate((button) => document.activeElement === button),
+    ).toBe(true);
+  });
+
   it.each<[string, () => Promise<unknown>]>([
     ['the ✕ button', () => page.locator('.dialog-close').click()],
     ['Escape', () => page.keyboard.press('Escape')],

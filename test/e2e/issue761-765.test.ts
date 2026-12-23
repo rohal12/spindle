@@ -113,6 +113,35 @@ Story.on('storyinit', () => {
   },
 );
 
+it('keeps the new StoryInit checkpoint when the old one is incompatible (#970)', async () => {
+  await page.addInitScript(() => {
+    const key = 'spindle.session.TEST-STORY';
+    if (!sessionStorage.getItem('seeded')) {
+      sessionStorage.setItem(
+        key,
+        JSON.stringify({ formatVersion: 99, data: '[]' }),
+      );
+      sessionStorage.setItem('seeded', 'yes');
+    }
+  });
+  await boot({
+    StoryVariables: '$visits = 0',
+    StoryInit: `{do}
+      $visits = Number(sessionStorage.getItem('boots') || 0) + 1;
+      sessionStorage.setItem('boots', $visits);
+      Story.goto('Room');
+    {/do}`,
+    Start: 'Start',
+    Room: 'Visit: {$visits}',
+  });
+  expect(await page.locator('.passage').textContent()).toContain('Visit: 1');
+  await page.reload();
+  await page.waitForSelector('.passage[data-passage="Room"]');
+  await page.evaluate(() => Story.waitForActions());
+  expect(await page.evaluate(() => sessionStorage.getItem('boots'))).toBe('2');
+  expect(await page.locator('.passage').textContent()).toContain('Visit: 1');
+});
+
 it.each(['lowercase', 'mixed case'])(
   'normalizes %s SVG like native HTML parsing (#763)',
   async (casing) => {

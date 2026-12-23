@@ -23,6 +23,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Computed includes, widget slots, and custom block macros preserve Markdown blocks beside prose (#997, #998, #999).
+- Headless play honors CSS `@supports` groups and dispatches external script load events on their elements (#1000, #1001).
+- Same-task form resets apply in order when forms share a bound variable (#1002).
+- Markdown lists, headings and other blocks inside conditionals and loops keep their formatting beside prose (#992).
+- Headless play expands stylesheet imports when head links are added or changed and fires one load event per source (#993).
+- External classic async scripts in the head allow parsing to continue and finish before window load in headless play (#994).
+- Headless play updates the cascade immediately when an authored stylesheet is disabled or re-enabled through CSSOM (#995).
+- Outgoing transition snapshots honor the story's positioning rules, so the incoming passage can lay out in its final position immediately (#984).
+- Newly revealed macros can focus or measure their content from layout effects inside generated paragraphs (#985).
+- Headless play expands imports in head stylesheets added or edited during play and honors matching alternatives in CSS media lists (#986, #989).
+- Named passage includes preserve Markdown blocks beside prose, and meters, settings controls, and save managers stay outside generated paragraphs (#987, #988).
+- Native forms accept fractional values entered in `{numberbox}` (#990).
+- Block macro bodies no longer put a `<p>` inside a `<p>`: a macro in a sentence stays in its paragraph, one that stands alone puts its paragraphs beside the others, and a paragraph whose macros show nothing leaves no empty `<p>` (#982).
+- The passage formatter preserves Markdown hard breaks before multiline inline HTML (#974).
+- Startup rejects special passages as the configured story start (#975).
+- Timing macros report malformed and out-of-range delays before scheduling timers (#976).
+- Headless play honors media queries on dynamically inserted head stylesheets and exposes inactive inline stylesheets through CSSOM (#977, #979).
+- Missing-passage dialogs identify the destination and remain dismissible (#978).
+- Closing a dialog immediately after opening it cancels the pending dialog (#980).
+- Headless play resolves relative assets in Twee projects from the intended output location (#964).
+- Form resets preserve updates to bound variables made by document capture handlers (#965).
+- Headless play waits for stylesheets activated by window load handlers before the first observation (#966).
+- Headless play honors `Story.setCSS()` and preserves authored stylesheet link `rel` values in the cascade (#967, #968).
+- Automation rejects wait durations beyond the platform timer limit (#969).
+- Discarding an incompatible session preserves a fresh checkpoint written by StoryInit (#970).
 - Clearing one story removes its saves and playthroughs from both available durable stores (#958).
 - Classic head scripts can dynamically import modules during headless play (#959).
 - Passage formatting preserves JavaScript on the same line as a script tag (#960).

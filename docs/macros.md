@@ -356,7 +356,7 @@ A number input.
 {numberbox $damage "Enter damage"}
 ```
 
-Parses the input as a number. Defaults to 0 when empty.
+Parses the input as a number and accepts fractional values in native forms. Defaults to 0 when empty.
 
 ### `{textarea}`
 
@@ -441,6 +441,8 @@ Show content after a delay. Chain sections with `{next}`.
 
 Delay formats: `2s` (seconds), `500ms` (milliseconds), or `500` (bare number = milliseconds).
 
+Timing delays must be between 0 and 2,147,483,647 milliseconds.
+
 CSS selectors apply per-section — each section's `.class#id` only affects that section:
 
 ```
@@ -493,7 +495,7 @@ The argument is the delay between characters (including composed letters and emo
 
 ### `{include}`
 
-Render another passage's content inline.
+Render another passage's content at this point. A named passage with a single Markdown paragraph can be included in a sentence. Block content such as headings and lists renders between the surrounding paragraphs.
 
 ```
 {include "Header"}

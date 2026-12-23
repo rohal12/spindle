@@ -237,7 +237,9 @@ export function boot(storyData = parseStoryData()) {
   defaults = extractDefaults(schema);
   setDeclaredVariables(Object.keys(defaults), Object.keys(transientDefaults));
 
-  useStoryStore.getState().init(storyData, defaults, transientDefaults);
+  orStop(() =>
+    useStoryStore.getState().init(storyData, defaults, transientDefaults),
+  );
 
   // Enter runtime phase — handlers registered from here on are cleaned on restart
   enterRuntimePhase();

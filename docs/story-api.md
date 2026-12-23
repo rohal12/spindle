@@ -188,9 +188,11 @@ Which way?
 
 To keep the `✕` button but still ignore backdrop clicks, pass `showCloseButton: true` as well.
 
+If the destination passage is missing, the error dialog names the passage and allows dismissal.
+
 ### `Story.closeDialog()`
 
-Close the topmost dialog. If other dialogs are stacked beneath it, the next one is revealed.
+Close the topmost dialog. If its panel has yet to render, cancel the open request. If other dialogs are stacked beneath it, the next one is revealed.
 
 ```
 {button "Done"}

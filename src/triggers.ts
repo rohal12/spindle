@@ -41,18 +41,6 @@ interface Trigger {
 let triggers: Trigger[] = [];
 let checking = false;
 
-type DialogCallback = () => void;
-let dialogQueue: QueuedDialog[] = [];
-let dialogNotify: DialogCallback | null = null;
-
-interface DialogHostCallbacks {
-  close: () => void;
-  closeAll: () => void;
-  push: (item: QueuedDialog) => void;
-  isOpen: () => boolean;
-}
-let dialogHostCallbacks: DialogHostCallbacks | null = null;
-
 /** A condition's value in program order (see readState). */
 function evalCondition(condition: string): boolean {
   const state = readState();
@@ -383,8 +371,7 @@ function fireTrigger(trigger: Trigger): void {
   }
 
   if (options.dialog) {
-    dialogQueue.push({ passageName: options.dialog });
-    dialogNotify?.();
+    pushDialog({ passageName: options.dialog });
   }
 
   if (options.goto) {
@@ -532,55 +519,48 @@ export function triggerResets(): number {
  */
 export const subscribeTriggerResets = resetListeners.subscribe;
 
-export function subscribeTriggerDialogs(cb: () => void): () => void {
-  dialogNotify = cb;
-  // Flush any queued dialogs
-  if (dialogQueue.length > 0) cb();
-  return () => {
-    if (dialogNotify === cb) dialogNotify = null;
-  };
+export interface DialogRequest {
+  id: number;
+  options: QueuedDialog;
 }
 
-export function shiftDialogQueue(): QueuedDialog | undefined {
-  return dialogQueue.shift();
-}
-
-export function dialogQueueLength(): number {
-  return dialogQueue.length;
-}
-
-export function pushDialog(item: QueuedDialog): void {
-  if (dialogHostCallbacks) {
-    dialogHostCallbacks.push(item);
-  } else {
-    dialogQueue.push(item);
-    dialogNotify?.();
-  }
-}
-
-export function clearDialogQueue(): void {
-  dialogQueue = [];
-}
-
-export function registerDialogHost(callbacks: DialogHostCallbacks): () => void {
-  dialogHostCallbacks = callbacks;
-  return () => {
-    if (dialogHostCallbacks === callbacks) dialogHostCallbacks = null;
-  };
-}
-
-/** A dialog on display: the function that closes it, and its panel. */
 interface OpenDialog {
-  close: () => void;
-  panel: Element | null;
+  request?: DialogRequest;
+  close?: () => void;
+  panel?: Element | null;
 }
 
-/**
- * The dialogs on display, bottom first, whoever opened them: the trigger
- * host, `{dialog}` or a menubar button (each PassageDialog registers itself
- * while mounted).
- */
+// Hosted dialogs take their stack position when requested. Other dialogs
+// (such as a menubar panel) enter the same stack when they mount.
 const openDialogs: OpenDialog[] = [];
+const dialogListeners = createListeners();
+let dialogRequests: readonly DialogRequest[] = [];
+let nextDialogId = 0;
+
+export const subscribeTriggerDialogs = dialogListeners.subscribe;
+
+export function getDialogRequests(): readonly DialogRequest[] {
+  return dialogRequests;
+}
+
+function updateDialogRequests(): void {
+  dialogRequests = openDialogs.flatMap(({ request }) =>
+    request ? [request] : [],
+  );
+  dialogListeners.notify();
+}
+
+export function pushDialog(options: QueuedDialog): void {
+  openDialogs.push({ request: { id: nextDialogId++, options } });
+  updateDialogRequests();
+}
+
+function removeDialog(entry: OpenDialog): void {
+  const index = openDialogs.lastIndexOf(entry);
+  if (index < 0) return;
+  openDialogs.splice(index, 1);
+  if (entry.request) updateDialogRequests();
+}
 
 /**
  * Register a displayed dialog, as the function that closes it (its
@@ -590,18 +570,25 @@ const openDialogs: OpenDialog[] = [];
 export function registerOpenDialog(
   close: () => void,
   panel: Element | null = null,
+  request?: DialogRequest,
 ): () => void {
-  const entry: OpenDialog = { close, panel };
-  openDialogs.push(entry);
-  return () => {
-    const i = openDialogs.lastIndexOf(entry);
-    if (i >= 0) openDialogs.splice(i, 1);
-  };
+  const entry = request
+    ? openDialogs.find((dialog) => dialog.request === request)
+    : {};
+  if (!entry) return () => {};
+  entry.close = close;
+  entry.panel = panel;
+  if (!request) openDialogs.push(entry);
+  return () => removeDialog(entry);
 }
 
 /** The close function of the topmost dialog, or undefined when none is open. */
 export function innermostOpenDialog(): (() => void) | undefined {
-  return openDialogs[openDialogs.length - 1]?.close;
+  for (let i = openDialogs.length - 1; i >= 0; i--) {
+    const close = openDialogs[i]!.close;
+    if (close) return close;
+  }
+  return undefined;
 }
 
 /** The panels of the dialogs on display, in opening order (innermost last). */
@@ -610,20 +597,22 @@ export function openDialogPanels(): Element[] {
 }
 
 /** Close the topmost dialog. */
-export function closeCurrentDialog(): void {
+function closeDialog(entry: OpenDialog): void {
   // Advance immediately: two synchronous closes happen before the dialogs'
   // unmount cleanups, and must close two different entries.
-  const top = openDialogs.pop();
-  if (top) top.close();
-  else dialogHostCallbacks?.close();
+  removeDialog(entry);
+  entry.close?.();
+}
+
+export function closeCurrentDialog(): void {
+  const top = openDialogs[openDialogs.length - 1];
+  if (top) closeDialog(top);
 }
 
 export function closeAllOpenDialogs(): void {
-  clearDialogQueue();
-  for (const { close } of [...openDialogs].reverse()) close();
-  dialogHostCallbacks?.closeAll();
+  for (const dialog of [...openDialogs].reverse()) closeDialog(dialog);
 }
 
 export function isDialogShowing(): boolean {
-  return openDialogs.length > 0 || (dialogHostCallbacks?.isOpen() ?? false);
+  return innermostOpenDialog() !== undefined;
 }

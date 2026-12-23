@@ -32,8 +32,26 @@ const formResets = new WeakMap<
   {
     readers: Set<ResetReader>;
     reset: (event: Event) => void;
+    view: Window | null;
   }
 >();
+
+const pendingResets: (() => void)[] = [];
+
+/** Apply native resets in dispatch order, in one binding transaction. */
+function queueFormReset(restore: () => void): void {
+  if (pendingResets.length === 0) {
+    // Trusted reset events can run microtasks before their default action.
+    // A task sees the native values and the final cancellation state.
+    setTimeout(() => {
+      const resets = pendingResets.splice(0);
+      batchControlValues(() => {
+        for (const reset of resets) reset();
+      });
+    }, 0);
+  }
+  pendingResets.push(restore);
+}
 
 /** Read every reset value before any binding write can trigger a rerender. */
 function subscribeFormReset(
@@ -43,14 +61,22 @@ function subscribeFormReset(
   let subscription = formResets.get(form);
   if (!subscription) {
     const readers = new Set<ResetReader>();
+    const view = form.ownerDocument.defaultView;
     const reset = (event: Event) => {
+      if (event.target !== form) return;
+      // Start before document and form capture handlers can write bindings.
+      // A detached form has no window in its reset event path.
+      if (
+        event.currentTarget === form &&
+        view &&
+        event.composedPath().includes(view)
+      )
+        return;
       const pending = Array.from(readers, (reader) => ({
         reader,
         ...reader.prepare(),
       }));
-      // Trusted reset events can run microtasks before their default action.
-      // A task sees the native values and the final cancellation state.
-      setTimeout(() => {
+      queueFormReset(() => {
         for (const { off } of pending) off();
         if (event.defaultPrevented) return;
         // An unrelated store write can already have rerendered the live
@@ -66,21 +92,21 @@ function subscribeFormReset(
         });
         restoreDefaults();
         const commits = controls.map(({ read, element }) => read(element));
-        batchControlValues(() => {
-          for (const commit of commits) commit();
-        });
-      }, 0);
+        for (const commit of commits) commit();
+      });
     };
-    subscription = { readers, reset };
+    subscription = { readers, reset, view };
     formResets.set(form, subscription);
-    form.addEventListener('reset', subscription.reset);
+    view?.addEventListener('reset', reset, true);
+    form.addEventListener('reset', reset, true);
   }
-  const { readers, reset } = subscription;
+  const { readers, reset, view } = subscription;
   readers.add(read);
   return () => {
     readers.delete(read);
     if (readers.size === 0) {
-      form.removeEventListener('reset', reset);
+      view?.removeEventListener('reset', reset, true);
+      form.removeEventListener('reset', reset, true);
       formResets.delete(form);
     }
   };
@@ -277,6 +303,7 @@ export function defineInputMacro(
 
       return h(type ? 'input' : 'textarea', {
         type,
+        ...(type === 'number' && { step: 'any' }),
         ...actionAttributes(action, ctx),
         value: shown,
         placeholder,

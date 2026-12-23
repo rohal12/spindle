@@ -134,6 +134,18 @@ const markdownCases = [
 ];
 
 describe('Format keeps what a passage displays', () => {
+  it.each([undefined, prettier])(
+    'preserves a hard break before multiline inline HTML (#974)',
+    async (formatter) => {
+      const source = 'Intro  \n<em>\nTail\n</em>\n';
+      const options = { prettier: formatter };
+      const output = await formatPassage(source, options);
+      expect(canonical(source)).toContain('<br>');
+      expect(canonical(output)).toBe(canonical(source));
+      expect(await formatPassage(output, options)).toBe(output);
+    },
+  );
+
   it.each([
     'First line\u00a0\n\u00a0Second line\n',
     'First line\n\u00a0\nSecond line\n',

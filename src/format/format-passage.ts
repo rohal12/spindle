@@ -257,9 +257,14 @@ async function formatLf(
 
   // Segment into regions. Multiline tokens are joined onto
   // one line first, so their inner lines are never taken for markup.
-  const regions = segmentRegions(protectMultilineTokens(body, sentinel));
+  const protectedBody = protectMultilineTokens(body, sentinel);
+  const regions = segmentRegions(protectedBody);
+  let authoredBreaks: Set<number> | undefined;
+  let originalLineAt: ReturnType<typeof sourceLines> | undefined;
+  let offset = 0;
 
-  for (const region of regions) {
+  for (const [index, region] of regions.entries()) {
+    for (const line of region.lines) offset += line.length + 1;
     if (region.type !== 'spindle') {
       // Their text is verbatim, JS or HTML (protected by placeholders): undo the joining
       region.lines = region.lines.map((l) => replaceAll(l, sentinel, '\n'));
@@ -358,11 +363,27 @@ async function formatLf(
     }
 
     // Spindle/markdown region — apply macro indentation
+    // The next line may be in a separate formatting region while still
+    // belonging to the same Markdown paragraph.
+    let breakAtBoundary = false;
+    if (
+      regions[index + 1] &&
+      region.lines[region.lines.length - 1]?.endsWith('  ')
+    ) {
+      authoredBreaks ??= markdownLines(
+        text,
+        isBlock,
+        new Set(['hardBreakTrailing']),
+      );
+      originalLineAt ??= sourceLines(replaceAll(protectedBody, sentinel, '\n'));
+      breakAtBoundary = authoredBreaks.has(originalLineAt(offset - 1));
+    }
     let indented = indentMacros(
       region.lines,
       isBlock,
       isDedenting,
       literalMarkers,
+      breakAtBoundary,
     );
     if (options.maxLineLength) {
       indented = wrapLines(
@@ -540,6 +561,7 @@ function indentMacros(
   isBlock: (name: string) => boolean,
   isDedenting: (name: string) => boolean,
   literalMarkers: ReadonlySet<string>,
+  breakAtBoundary: boolean,
 ): string[] {
   const macrosOnLine = macroTokensByLine(lines);
   // Pass 1: assign each line to the body (Markdown document) it belongs to.
@@ -649,7 +671,11 @@ function indentMacros(
           (body.keepRelative ? line.col - (isRoot ? 0 : body.minCol) : 0);
     }
     outCol.push(col);
-    const hardBreak = lines[i]!.endsWith('  ') && info[i + 1] ? '  ' : '';
+    const hardBreak =
+      lines[i]!.endsWith('  ') &&
+      (i + 1 === info.length ? breakAtBoundary : info[i + 1])
+        ? '  '
+        : '';
     result.push(' '.repeat(col) + line.text + hardBreak);
   }
 

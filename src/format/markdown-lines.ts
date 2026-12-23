@@ -1,6 +1,5 @@
-import { parse, postprocess, preprocess } from 'micromark';
 import { analyzeMarkup } from '../markup/parse';
-import { boundedMarkdownOptions } from '../markup/markdown';
+import { markdownEvents } from '../markup/markdown';
 import type { PairedNode } from '../markup/pair';
 import { sourceLines } from './source-lines';
 
@@ -37,12 +36,7 @@ export function markdownLines(
         for (const branch of node.body.branches) visit(branch.children);
       }
     }
-    const events = postprocess(
-      parse(boundedMarkdownOptions(markdown))
-        .document()
-        .write(preprocess()(markdown, undefined, true)),
-    );
-    for (const [event, token] of events) {
+    for (const [event, token] of markdownEvents(markdown)) {
       if (event !== 'enter' || !types.has(token.type)) continue;
       // Spans are ordered and disjoint. Locate only those this token overlaps.
       let low = 0;

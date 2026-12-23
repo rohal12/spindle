@@ -2,6 +2,8 @@
 
 Spindle recognizes several passage names with special behavior. `StoryVariables` is required in every story: without it the story does not start and shows a validation error. A story with no variables still needs it, as an empty passage. The others are optional — your story works without them — but they provide important customization points.
 
+Choose an ordinary passage as the story start. Selecting a special passage produces a startup validation error.
+
 ## `StoryInit`
 
 Runs once when the story first loads and again on every restart. Use it to set up initial variable values and configure settings.

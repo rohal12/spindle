@@ -8,16 +8,15 @@ import {
   checkTriggers,
   connectTriggersToStore,
   resetTriggers,
-  shiftDialogQueue,
-  dialogQueueLength,
+  getDialogRequests,
   subscribeTriggerDialogs,
   pushDialog,
-  clearDialogQueue,
-  registerDialogHost,
+  registerOpenDialog,
+  closeAllOpenDialogs,
   closeCurrentDialog,
   isDialogShowing,
 } from '../../src/triggers';
-import type { QueuedDialog, WatchOptions } from '../../src/triggers';
+import type { WatchOptions } from '../../src/triggers';
 import { useStoryStore } from '../../src/store';
 import { on as emitterOn, resetEmitter } from '../../src/event-emitter';
 import { loadSession } from '../../src/saves/save-manager';
@@ -51,101 +50,54 @@ describe('triggers dialog queue', () => {
     useStoryStore.getState().init(storyData);
   });
 
-  describe('pushDialog', () => {
-    it('pushes a QueuedDialog to the queue', () => {
-      pushDialog({ passageName: 'Help' });
-      expect(dialogQueueLength()).toBe(1);
-    });
-
-    it('notifies subscriber when dialog is pushed', () => {
-      const cb = vi.fn();
-      subscribeTriggerDialogs(cb);
-      cb.mockClear(); // clear the flush call
-      pushDialog({ passageName: 'Help' });
-      expect(cb).toHaveBeenCalledTimes(1);
-    });
-
-    it('supports panelClass option', () => {
-      pushDialog({ passageName: 'Settings', panelClass: 'wide' });
-      const item = shiftDialogQueue();
-      expect(item).toEqual({ passageName: 'Settings', panelClass: 'wide' });
-    });
-  });
-
-  describe('shiftDialogQueue', () => {
-    it('returns QueuedDialog objects', () => {
+  it('publishes dialog requests in opening order', () => {
+    const listener = vi.fn();
+    const unsubscribe = subscribeTriggerDialogs(listener);
+    try {
       pushDialog({ passageName: 'A' });
       pushDialog({ passageName: 'B', panelClass: 'custom' });
-      expect(shiftDialogQueue()).toEqual({ passageName: 'A' });
-      expect(shiftDialogQueue()).toEqual({
-        passageName: 'B',
-        panelClass: 'custom',
-      });
-      expect(shiftDialogQueue()).toBeUndefined();
-    });
+      expect(getDialogRequests().map(({ options }) => options)).toEqual([
+        { passageName: 'A' },
+        { passageName: 'B', panelClass: 'custom' },
+      ]);
+      expect(listener).toHaveBeenCalledTimes(2);
+    } finally {
+      unsubscribe();
+    }
   });
 
-  describe('clearDialogQueue', () => {
-    it('empties the queue', () => {
-      pushDialog({ passageName: 'A' });
-      pushDialog({ passageName: 'B' });
-      clearDialogQueue();
-      expect(dialogQueueLength()).toBe(0);
-    });
+  it('closes pending requests and mounted dialogs in opening order', () => {
+    const close = vi.fn();
+    const unregister = registerOpenDialog(close);
+    pushDialog({ passageName: 'A' });
+    expect(isDialogShowing()).toBe(true);
+    closeCurrentDialog();
+    expect(getDialogRequests()).toHaveLength(0);
+    expect(close).not.toHaveBeenCalled();
+    expect(isDialogShowing()).toBe(true);
+    closeCurrentDialog();
+    expect(close).toHaveBeenCalledTimes(1);
+    unregister();
+    expect(isDialogShowing()).toBe(false);
   });
 
-  describe('registerDialogHost', () => {
-    it('closeCurrentDialog invokes registered close callback', () => {
-      const closeFn = vi.fn();
-      const cleanup = registerDialogHost({
-        close: closeFn,
-        closeAll: vi.fn(),
-        push: vi.fn(),
-        isOpen: () => true,
-      });
-      closeCurrentDialog();
-      expect(closeFn).toHaveBeenCalledTimes(1);
-      cleanup();
-    });
-
-    it('isDialogShowing invokes registered isOpen callback', () => {
-      const cleanup = registerDialogHost({
-        close: vi.fn(),
-        closeAll: vi.fn(),
-        push: vi.fn(),
-        isOpen: () => true,
-      });
-      expect(isDialogShowing()).toBe(true);
-      cleanup();
-    });
-
-    it('returns false when no host is registered', () => {
-      expect(isDialogShowing()).toBe(false);
-    });
-
-    it('cleanup deregisters callbacks', () => {
-      const closeFn = vi.fn();
-      const cleanup = registerDialogHost({
-        close: closeFn,
-        closeAll: vi.fn(),
-        push: vi.fn(),
-        isOpen: () => true,
-      });
-      cleanup();
-      closeCurrentDialog(); // should be a no-op
-      expect(closeFn).not.toHaveBeenCalled();
-      expect(isDialogShowing()).toBe(false);
-    });
+  it('clears pending requests and closes mounted dialogs together', () => {
+    const close = vi.fn();
+    registerOpenDialog(close);
+    pushDialog({ passageName: 'A' });
+    closeAllOpenDialogs();
+    expect(getDialogRequests()).toHaveLength(0);
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(isDialogShowing()).toBe(false);
   });
 
-  describe('fireTrigger pushes QueuedDialog', () => {
-    it('watch with dialog option queues a QueuedDialog object', () => {
-      useStoryStore.getState().setVariable('flag', false);
-      addTrigger('$flag', { dialog: 'MyDialog' });
-      useStoryStore.getState().setVariable('flag', true);
-      checkTriggers();
-      const item = shiftDialogQueue();
-      expect(item).toEqual({ passageName: 'MyDialog' });
+  it('opens a dialog when the watch condition becomes true', () => {
+    useStoryStore.getState().setVariable('flag', false);
+    addTrigger('$flag', { dialog: 'MyDialog' });
+    useStoryStore.getState().setVariable('flag', true);
+    checkTriggers();
+    expect(getDialogRequests()[0]?.options).toEqual({
+      passageName: 'MyDialog',
     });
   });
 
@@ -198,7 +150,7 @@ describe('triggers dialog queue', () => {
       fire('$x > 0', { run: '$y = 1', dialog: 'Help', goto: 'Next' });
       const state = useStoryStore.getState();
       expect(state.variables.y).toBe(1);
-      expect(shiftDialogQueue()).toEqual({ passageName: 'Help' });
+      expect(getDialogRequests()[0]?.options).toEqual({ passageName: 'Help' });
       expect(state.currentPassage).toBe('Next');
     });
 
@@ -206,7 +158,7 @@ describe('triggers dialog queue', () => {
       const err = vi.spyOn(console, 'error').mockImplementation(() => {});
       fire('$x > 0', { run: 'undefinedFn()', dialog: 'Help' });
       expect(err).toHaveBeenCalled();
-      expect(shiftDialogQueue()).toEqual({ passageName: 'Help' });
+      expect(getDialogRequests()[0]?.options).toEqual({ passageName: 'Help' });
       err.mockRestore();
     });
 
@@ -436,20 +388,14 @@ describe('triggers dialog queue', () => {
     it('clears dialog queue', () => {
       pushDialog({ passageName: 'A' });
       resetTriggers();
-      expect(dialogQueueLength()).toBe(0);
+      expect(getDialogRequests()).toHaveLength(0);
     });
 
-    it('invokes closeAll callback on reset', () => {
-      const closeAllFn = vi.fn();
-      const cleanup = registerDialogHost({
-        close: vi.fn(),
-        closeAll: closeAllFn,
-        push: vi.fn(),
-        isOpen: () => true,
-      });
+    it('closes mounted dialogs on reset', () => {
+      const close = vi.fn();
+      registerOpenDialog(close);
       resetTriggers();
-      expect(closeAllFn).toHaveBeenCalledTimes(1);
-      cleanup();
+      expect(close).toHaveBeenCalledTimes(1);
     });
 
     // Like #233's action IDs: trigger ids restart after a reset, so an

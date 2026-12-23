@@ -37,6 +37,16 @@ describe('parseAutomationYaml', () => {
     ).toThrow(/step 1/i);
   });
 
+  it('accepts the largest timer delay and rejects longer waits (#969)', () => {
+    const yaml = (wait: number) => `name: test\nsteps:\n  - wait: ${wait}\n`;
+    expect(parseAutomationYaml(yaml(2_147_483_647)).steps).toEqual([
+      { wait: 2_147_483_647 },
+    ]);
+    expect(() => parseAutomationYaml(yaml(2_147_483_648))).toThrow(
+      /Invalid automation step 1: "wait".*2147483647/,
+    );
+  });
+
   it('rejects step where set is not an object', () => {
     expect(() =>
       parseAutomationYaml('name: test\nsteps:\n  - set: 42\n'),

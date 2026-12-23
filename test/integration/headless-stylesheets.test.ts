@@ -50,6 +50,10 @@ const server = createServer((req, res) => {
       .bad { color: red;`);
     return;
   }
+  if (req.url === '/assets/trigger.css') {
+    res.writeHead(200, { 'Content-Type': 'text/css' }).end('');
+    return;
+  }
   if (req.url !== '/assets/theme.css') {
     res.writeHead(404).end('Missing stylesheet');
     return;
@@ -80,6 +84,32 @@ function html(head: string): string {
     </head><body>`,
   );
 }
+
+it('applies matching supports rules in cascade order and excludes false groups (#1000)', async () => {
+  const session = await openPlaySession({
+    trusted: true,
+    html: html(`<style>
+      :root { --initial-score: 1; }
+      @supports (spindle-unknown-property: 1) { .secret { display: none; } }
+      @supports (display: block) {
+        :root { --initial-score: 4; }
+        @media screen {
+          @supports (not (spindle-unknown-property: 1)) and selector(.secret) {
+            :root { --initial-score: 10; }
+          }
+        }
+      }
+      @supports (display: grid) {
+        @supports (spindle-unknown-property: 1) { :root { --initial-score: 20; } }
+      }
+    </style>`),
+  });
+  try {
+    expect((await session.observe()).text).toBe('Score: 10 / 10SECRET');
+  } finally {
+    await session.close();
+  }
+});
 
 it.each(['theme.css', () => `${base}/assets/theme.css`])(
   'awaits an external stylesheet before head scripts, defaults and observation: %s (#819)',
@@ -208,6 +238,178 @@ it('resolves a link against the base while preserving its authored href (#955)',
   }
 });
 
+it.each(['StyleSheet', '  preload StyleSheet  '])(
+  'keeps authored rel %j and applies the sheet in document order (#968)',
+  async (rel) => {
+    const selector = `link[rel="${rel}" s]`;
+    const session = await openPlaySession({
+      trusted: true,
+      html: html(`
+        <style>:root { --initial-score: 3; }</style>
+        <link rel="${rel}" href="theme.css">
+        <script>
+          const link = document.querySelector(${JSON.stringify(selector)});
+          if (link?.rel !== ${JSON.stringify(rel)}) throw Error('Link rel changed');
+          if (document.styleSheets[1] !== link.sheet) throw Error('Sheet missing from document');
+          if (getComputedStyle(document.documentElement).getPropertyValue('--initial-score') !== '7') {
+            throw Error('Sheet missing from cascade');
+          }
+        </script>
+        <style>:root { --initial-score: 9; }</style>`),
+    });
+    try {
+      expect((await session.observe()).text).toBe('Score: 9 / 9');
+    } finally {
+      await session.close();
+    }
+  },
+);
+
+it.each([
+  ['media="print"', "theme.media = 'all'"],
+  ['disabled', 'theme.disabled = false'],
+])(
+  'applies a stylesheet activated by window load before the first observation (#966): %s',
+  async (attribute, activate) => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: html(`<link id="theme" rel="stylesheet" href="theme.css" ${attribute}>
+      <script>
+        window.addEventListener('load', () => {
+          const theme = document.querySelector('#theme');
+          ${activate};
+        });
+      </script>`),
+    });
+    try {
+      expect((await session.observe()).text).toBe('Score: 0 / 0');
+    } finally {
+      await session.close();
+    }
+  },
+);
+
+it('awaits a chain of stylesheet activations started by window load (#966)', async () => {
+  const session = await openPlaySession({
+    trusted: true,
+    html: html(`
+      <link id="trigger" rel="stylesheet" href="trigger.css" media="print">
+      <link id="theme" rel="stylesheet" href="theme.css" media="print">
+      <script>
+        const trigger = document.querySelector('#trigger');
+        window.addEventListener('load', () => { trigger.media = 'all'; });
+        trigger.addEventListener('load', () => {
+          document.querySelector('#theme').media = 'all';
+        });
+      </script>`),
+  });
+  try {
+    expect((await session.observe()).text).toBe('Score: 0 / 0');
+  } finally {
+    await session.close();
+  }
+});
+
+it('disables and re-enables the built-in stylesheet synchronously (#967)', async () => {
+  const session = await openPlaySession({
+    trusted: true,
+    html: storyHtml({
+      StoryVariables: '$colors = []',
+      StoryInit: `{do}
+        const color = () => getComputedStyle(document.body).backgroundColor;
+        const enabled = color();
+        Story.setCSS(false);
+        const disabled = color();
+        Story.setCSS(true);
+        $colors = [enabled, disabled, color()];
+      {/do}`,
+      Start: 'Ready',
+    }),
+  });
+  try {
+    const { colors } = await session.get();
+    const [before, disabled, restored] = colors as string[];
+    expect(before).toBeTruthy();
+    expect(disabled).not.toBe(before);
+    expect(restored).toBe(before);
+  } finally {
+    await session.close();
+  }
+});
+
+it.each([
+  ['print', 'screen'],
+  ['(max-width: 1em)', '(min-width: 1em)'],
+  ['print, (max-width: 1em)', 'print, (min-width: 1em)'],
+])(
+  'filters dynamic head styles from %s to %s and back (#977)',
+  async (inactive, active) => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$display = ""',
+        Start: `<span class="target">Visible</span>
+        <svg><defs><text id="label" class="target">Icon label</text></defs><use href="#label"/></svg>
+        {button "Add CSS"}{do}
+          const style = document.createElement("style");
+          style.id = "dynamic-css";
+          style.media = ${JSON.stringify(inactive)};
+          style.textContent = ".target { display: none; }";
+          document.head.append(style);
+        {/do}{/button}
+        {button "Change media"}{do}
+          const style = document.getElementById("dynamic-css");
+          style.media = style.media === ${JSON.stringify(inactive)} ? ${JSON.stringify(active)} : ${JSON.stringify(inactive)};
+          $display = getComputedStyle(document.querySelector(".target")).display;
+        {/do}{/button}
+        Display: {$display}`,
+      }),
+    });
+    try {
+      const initial = await session.observe();
+      const add = initial.actions.find(({ label }) => label === 'Add CSS')!;
+      const change = initial.actions.find(
+        ({ label }) => label === 'Change media',
+      )!;
+      for (const [id, visible] of [
+        [add.id, true],
+        [change.id, false],
+        [change.id, true],
+      ] as const) {
+        const { text } = await session.step(id);
+        expect(text.includes('Visible')).toBe(visible);
+        expect(text.includes('Icon label')).toBe(visible);
+        if (id === change.id) {
+          expect(text.includes('Display: none')).toBe(!visible);
+        }
+      }
+    } finally {
+      await session.close();
+    }
+  },
+);
+
+it('exposes inactive inline sheets to head scripts without applying them (#979)', async () => {
+  const session = await openPlaySession({
+    trusted: true,
+    html: html(`<style id="print" media="print">:root { --initial-score: 20; }</style>
+      <style id="other-type" type="text/plain">:root { --initial-score: 9; }</style>
+      <script>
+        const sheet = document.getElementById('print').sheet;
+        if (sheet.cssRules.length !== 1 || document.styleSheets[0] !== sheet)
+          throw Error('Missing print rules');
+        if (document.getElementById('other-type').sheet !== null)
+          throw Error('Non-CSS style exposed as a stylesheet');
+        sheet.insertRule('.secret { display: none; }', 1);
+      </script>`),
+  });
+  try {
+    expect((await session.observe()).text).toBe('Score: 0 / 0SECRET');
+  } finally {
+    await session.close();
+  }
+});
+
 it('awaits Story Stylesheet imports before Story JavaScript and defaults (#918)', async () => {
   const start = requests.length;
   const session = await openPlaySession({
@@ -258,14 +460,223 @@ it('ignores missing inactive imports and keeps available media rules for viewpor
   }
 });
 
-it('still rejects missing imports under active media (#934)', async () => {
-  await expect(
-    openPlaySession({
-      trusted: true,
-      html: html('<style>@import "missing.css" screen;</style>'),
-    }),
-  ).rejects.toThrow(/stylesheet.*missing\.css/i);
+it.each(['screen', 'print, screen'])(
+  'rejects missing imports when a media alternative matches: %s (#934, #989)',
+  async (media) => {
+    await expect(
+      openPlaySession({
+        trusted: true,
+        html: html(`<style>@import "missing.css" ${media};</style>`),
+      }),
+    ).rejects.toThrow(/stylesheet.*missing\.css/i);
+  },
+);
+
+it('applies matching media alternatives in CSS rules and imports (#989)', async () => {
+  const session = await openPlaySession({
+    trusted: true,
+    html: html(`<style>
+      @import "theme.css" print, screen;
+      @media screen {
+        @media print, (min-width: 1px) {
+          :root { --initial-score: 12; }
+        }
+      }
+      @media print, (min-width: 10000px) {
+        :root { --initial-score: 99; }
+      }
+    </style>`),
+  });
+  try {
+    expect((await session.observe()).text).toBe('Score: 12 / 12');
+  } finally {
+    await session.close();
+  }
 });
+
+it('applies imports after a head style is appended and after its text is edited (#986)', async () => {
+  const start = requests.length;
+  const session = await openPlaySession({
+    trusted: true,
+    html: storyHtml({
+      StoryVariables: '',
+      Start: `<span class="secret">SECRET</span>
+        {button "Add CSS"}{do}
+          const style = document.createElement('style');
+          style.id = 'dynamic-import';
+          style.textContent = '@import "theme.css";';
+          document.head.append(style);
+        {/do}{/button}
+        {button "Edit CSS"}{do}
+          document.getElementById('dynamic-import').firstChild.data =
+            '@import "data:text/css,.secret%7Bdisplay%3Ainline%7D";';
+        {/do}{/button}`,
+    }).replace('<body>', `<head><base href="${base}/assets/"></head><body>`),
+  });
+  try {
+    const { text, actions } = await session.observe();
+    expect(text).toContain('SECRET');
+    const add = actions.find(({ label }) => label === 'Add CSS')!;
+    const edit = actions.find(({ label }) => label === 'Edit CSS')!;
+    expect((await session.step(add.id)).text).not.toContain('SECRET');
+    expect((await session.step(edit.id)).text).toContain('SECRET');
+    expect(requests.slice(start)).toEqual(['/assets/theme.css']);
+  } finally {
+    await session.close();
+  }
+});
+
+it('expands imports when a head style is enabled through its disabled property (#986)', async () => {
+  const session = await openPlaySession({
+    trusted: true,
+    html: storyHtml({
+      StoryVariables: '',
+      Start: `<span class="secret">SECRET</span>
+        {button "Enable CSS"}{do}
+          document.getElementById('disabled-import').disabled = false;
+        {/do}{/button}`,
+    }).replace(
+      '<body>',
+      `<head><script>
+        const disabledStyle = document.createElement('style');
+        disabledStyle.id = 'disabled-import';
+        disabledStyle.disabled = true;
+        disabledStyle.textContent = '@import "data:text/css,.secret%7Bdisplay%3Anone%7D";';
+        document.head.append(disabledStyle);
+      </script></head><body>`,
+    ),
+  });
+  try {
+    const { text, actions } = await session.observe();
+    expect(text).toContain('SECRET');
+    const enable = actions.find(({ label }) => label === 'Enable CSS')!;
+    expect((await session.step(enable.id)).text).not.toContain('SECRET');
+  } finally {
+    await session.close();
+  }
+});
+
+it('loads imports once for a head link added at startup and reloads it when href changes (#993)', async () => {
+  const start = requests.length;
+  const session = await openPlaySession({
+    trusted: true,
+    html: storyHtml({
+      StoryVariables: '$loads = 0',
+      Start: `Loads: {$loads}<span class="secret">SECRET</span>
+        {button "Change theme"}{do}
+          document.getElementById('theme').href = 'imports.css';
+        {/do}{/button}
+        {button "Add theme"}{do}
+          const link = document.createElement('link');
+          link.rel = 'stylesheet';
+          link.href = 'imports.css';
+          document.getElementById('theme').remove();
+          document.head.append(link);
+        {/do}{/button}`,
+    }).replace(
+      '<body>',
+      `<head><base href="${base}/assets/"><script>
+        window.addEventListener('load', () => {
+          const link = document.createElement('link');
+          link.id = 'theme';
+          link.rel = 'stylesheet';
+          link.href = 'trigger.css';
+          link.addEventListener('load', () => Story.set('loads', Story.get('loads') + 1));
+          document.head.append(link);
+        });
+      </script></head><body>`,
+    ),
+  });
+  try {
+    const { text, actions } = await session.observe();
+    expect(text).toContain('Loads: 1SECRET');
+    const change = actions.find(({ label }) => label === 'Change theme')!;
+    const add = actions.find(({ label }) => label === 'Add theme')!;
+    expect((await session.step(change.id)).text).toContain('Loads: 2');
+    expect((await session.observe()).text).not.toContain('SECRET');
+    expect((await session.step(add.id)).text).not.toContain('SECRET');
+    expect(requests.slice(start)).toEqual([
+      '/assets/trigger.css',
+      '/assets/imports.css',
+      '/theme/main.css',
+      '/theme/palette.css',
+      '/assets/imports.css',
+      '/theme/main.css',
+      '/theme/palette.css',
+    ]);
+  } finally {
+    await session.close();
+  }
+});
+
+it('awaits a replacement stylesheet before the next blocking script (#993)', async () => {
+  const start = requests.length;
+  const session = await openPlaySession({
+    trusted: true,
+    html: html(`<script>
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = 'trigger.css';
+      link.addEventListener('load', () => { link.href = 'imports.css'; }, { once: true });
+      document.head.append(link);
+    </script>`),
+  });
+  try {
+    expect((await session.observe()).text).toBe('Score: 13 / 13');
+    expect(requests.slice(start)).toEqual([
+      '/assets/trigger.css',
+      '/assets/imports.css',
+      '/theme/main.css',
+      '/theme/palette.css',
+    ]);
+  } finally {
+    await session.close();
+  }
+});
+
+it.each([
+  '<style id="theme">.secret { display: none; }</style>',
+  '<link id="theme" rel="stylesheet" href="theme.css">',
+])(
+  'honors CSSOM disabled changes to %s immediately and during play (#995)',
+  async (head) => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '',
+        Start: `<span class="secret">SECRET</span>
+        {button "Enable theme"}{do}
+          themeSheet.disabled = false;
+          if (getComputedStyle(document.querySelector('.secret')).display !== 'none')
+            throw Error('Expected the enabled sheet to hide the target immediately');
+        {/do}{/button}
+        {button "Disable theme"}{do}
+          themeSheet.disabled = true;
+          if (getComputedStyle(document.querySelector('.secret')).display === 'none')
+            throw Error('Expected the disabled sheet to reveal the target immediately');
+        {/do}{/button}`,
+      }).replace(
+        '<body>',
+        `<head><base href="${base}/assets/">${head}<script>
+        const themeSheet = document.getElementById('theme').sheet;
+        themeSheet.disabled = true;
+        if (!Array.from(document.styleSheets).includes(themeSheet))
+          throw Error('Disabled sheet missing from CSSOM');
+      </script></head><body>`,
+      ),
+    });
+    try {
+      const { text, actions } = await session.observe();
+      expect(text).toContain('SECRET');
+      const enable = actions.find(({ label }) => label === 'Enable theme')!;
+      const disable = actions.find(({ label }) => label === 'Disable theme')!;
+      expect((await session.step(enable.id)).text).not.toContain('SECRET');
+      expect((await session.step(disable.id)).text).toContain('SECRET');
+    } finally {
+      await session.close();
+    }
+  },
+);
 
 it('expands leading imports before malformed declarations (#936)', async () => {
   const session = await openPlaySession({

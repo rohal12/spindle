@@ -12,6 +12,10 @@ const playUrl = pathToFileURL(resolve('dist/pkg/play.js')).href;
 const { openPlaySession } = (await import(playUrl)) as typeof Play;
 let base: string;
 const requests: string[] = [];
+let markStoryReady!: () => void;
+const storyReady = new Promise<void>((resolve) => {
+  markStoryReady = resolve;
+});
 const sources: Record<string, string> = {
   '/assets/main.js': `import { value } from './value.js';
     globalThis.headValue = value;
@@ -24,6 +28,7 @@ const sources: Record<string, string> = {
   '/assets/cycle-b.js': `import { a } from './cycle-a.js';
     export const b = 2; export function read() { return a; }`,
   '/assets/throws.js': `throw new Error('author module failed');`,
+  '/assets/suspended.js': `await new Promise(resolve => { window.resumeModule = resolve; });`,
   '/assets/classic.js': `globalThis.headValue = 10;`,
   '/assets/classic-import.js': `globalThis.classicImport = import('./value.js').then(m => m.value);`,
   '/assets/config.json': '{"score":7}',
@@ -35,6 +40,27 @@ const sources: Record<string, string> = {
 const server = createServer((req, res) => {
   const url = req.url!;
   requests.push(url);
+  if (url === '/assets/async.js') {
+    setTimeout(() => {
+      res.writeHead(200, { 'Content-Type': 'text/javascript' });
+      res.end(
+        `window.asyncScore = Number(document.querySelector('#later')?.content || 0);`,
+      );
+    }, 150);
+    return;
+  }
+  if (url === '/assets/async-failure.js') {
+    void storyReady.then(() => {
+      res.writeHead(200, { 'Content-Type': 'text/javascript' });
+      res.end(`throw Error('async classic script failed');`);
+    });
+    return;
+  }
+  if (url === '/assets/story-ready') {
+    markStoryReady();
+    res.writeHead(204).end();
+    return;
+  }
   if (url === '/redirect.js') {
     res.writeHead(302, { location: '/assets/main.js' }).end();
     return;
@@ -69,6 +95,79 @@ function html(head: string): string {
     `<head><base href="${base}/assets/">${head}</head><body>`,
   );
 }
+
+it('fires load on retained external script elements before window load (#1001)', async () => {
+  const session = await openPlaySession({
+    trusted: true,
+    html: html(`
+      <script>
+        const completed = [];
+        document.addEventListener('load', event => {
+          if (event.target.localName !== 'script') return;
+          if (document.currentScript !== null || event.bubbles || event.cancelable) return;
+          if (event.target.id === 'classic' && globalThis.headValue !== 10) return;
+          if (event.target.id === 'module' && globalThis.headValue !== 73) return;
+          if (event.target.id === 'suspended') window.resumeModule();
+          completed.push(event.target.id);
+        }, true);
+        window.addEventListener('load', () => {
+          Story.set('health', completed.sort().join('/'));
+        });
+      </script>
+      <script id="classic" src="classic.js"></script>
+      <script id="defer" defer src="classic.js"></script>
+      <script id="async" async src="async.js"></script>
+      <script id="module" type="module" src="main.js"></script>
+      <script id="suspended" type="module" src="suspended.js"></script>
+    `),
+  });
+  try {
+    expect((await session.observe()).text).toBe(
+      'Health: async/classic/defer/module/suspended',
+    );
+  } finally {
+    await session.close();
+  }
+});
+
+it('continues parsing while an async classic script loads and runs it before window load (#994)', async () => {
+  const session = await openPlaySession({
+    trusted: true,
+    html: html(`
+      <script async src="async.js"></script>
+      <meta id="later" content="8">
+      <script>
+        const pendingDuringParsing = window.asyncScore === undefined;
+        window.addEventListener('load', () => {
+          Story.set('health', pendingDuringParsing ? window.asyncScore : -1);
+        });
+      </script>
+    `),
+  });
+  try {
+    expect((await session.observe()).text).toBe('Health: 8');
+  } finally {
+    await session.close();
+  }
+});
+
+it('rejects boot when a classic async script fails after story readiness (#994)', async () => {
+  await expect(
+    openPlaySession({
+      trusted: true,
+      html: html(`
+        <script async src="async-failure.js"></script>
+        <script>
+          document.addEventListener(':storyready', () => {
+            void fetch(new URL('story-ready', document.baseURI));
+          });
+        </script>
+      `),
+    }).then(async (session) => {
+      await session.close();
+    }),
+  ).rejects.toThrow('async classic script failed');
+});
 
 it.each([
   [

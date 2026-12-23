@@ -322,6 +322,8 @@ it.each([
   ['store write', 'Carol'],
   ['input event', 'Carol'],
   ['reset handler', 'Carol'],
+  ['capture reset handler', 'Carol'],
+  ['same-value capture reset handler', 'Bob'],
   ['same-value store write', 'Bob'],
   ['same-value input event', 'Bob'],
   ['write then restore', 'Bob'],
@@ -330,11 +332,19 @@ it.each([
   async (method, name) => {
     await bootForm();
     await editForm();
-    if (method === 'reset handler') {
-      await page.evaluate(() =>
-        document
-          .querySelector('#controls')!
-          .addEventListener('reset', () => Story.set('name', 'Carol')),
+    if (method.endsWith('reset handler')) {
+      await page.evaluate(
+        ({ method, name }) => {
+          const capture = method.includes('capture');
+          const target = capture
+            ? document
+            : document.querySelector('#controls')!;
+          target.addEventListener('reset', () => Story.set('name', name), {
+            capture,
+            once: true,
+          });
+        },
+        { method, name },
       );
       await page.locator('#reset-button').click();
     } else {
@@ -360,6 +370,38 @@ it.each([
     expect((await page.evaluate(() => Story.observe())).text).toContain(
       `[textbox $name: "${name}"]`,
     );
+  },
+);
+
+it.each([undefined, 'Author'])(
+  'applies same-task form resets in order with a handler value of %s (#1002)',
+  async (override) => {
+    await boot({
+      StoryVariables: '$value = "First"\n$show = false',
+      Start: `<form id="first">{textbox $value}</form>
+      {if $show}<form id="second">{textbox $value}</form>{/if}`,
+    });
+    await page.evaluate(() => {
+      Story.set('value', 'Second');
+      Story.set('show', true);
+    });
+    await page.waitForSelector('#second input');
+    await page.locator('#first input').fill('Edited');
+    await page.evaluate((value) => {
+      const first = document.querySelector<HTMLFormElement>('#first')!;
+      const second = document.querySelector<HTMLFormElement>('#second')!;
+      if (value)
+        second.addEventListener('reset', () => Story.set('value', value));
+      first.reset();
+      second.reset();
+    }, override);
+    const expected = override ?? 'Second';
+    await page.waitForFunction(
+      (value) => Story.get('value') === value,
+      expected,
+    );
+    expect(await page.locator('#first input').inputValue()).toBe(expected);
+    expect(await page.locator('#second input').inputValue()).toBe(expected);
   },
 );
 

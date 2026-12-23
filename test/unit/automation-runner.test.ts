@@ -108,6 +108,22 @@ function mockStoryAPI(overrides: Partial<StoryAPI> = {}): StoryAPI {
 }
 
 describe('automation runner', () => {
+  it('rejects an overflowing wait before executing the step (#969)', async () => {
+    const set = vi.fn();
+    const result = await runAutomation(mockStoryAPI({ set }), {
+      name: 'Timer limit',
+      steps: [{ wait: 2_147_483_648, set: { changed: true } }],
+    });
+    expect(result).toEqual({
+      success: false,
+      stepsRun: 0,
+      errors: [
+        { step: 0, message: expect.stringMatching(/"wait".*2147483647/) },
+      ],
+    });
+    expect(set).not.toHaveBeenCalled();
+  });
+
   it('runs a simple action step', async () => {
     const api = mockStoryAPI();
     const action = mockAction();

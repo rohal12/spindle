@@ -1,4 +1,5 @@
 import type { BrowserWindow, Window } from 'happy-dom';
+import type HappyDomMediaQueryParser from 'happy-dom/lib/match-media/MediaQueryParser.js';
 import {
   AttributeAction,
   isTraversal,
@@ -18,6 +19,27 @@ import safeParse from 'postcss-safe-parser';
 import valueParser, { type Node } from 'postcss-value-parser';
 import { readHeadAsset } from './headless-assets';
 import { errorMessage } from './utils/error-message';
+
+export const headlessMediaParsers = new WeakMap<
+  Document,
+  typeof HappyDomMediaQueryParser
+>();
+
+export function stylesheetMediaMatches(doc: Document, media: string): boolean {
+  const view = doc.defaultView;
+  if (!media || !view) return true;
+  const parser = headlessMediaParsers.get(doc);
+  if (!parser) return view.matchMedia(media).matches;
+  // Media queries use the initial font size. Asking Happy DOM for the
+  // computed root size would reenter the cascade.
+  return parser
+    .parse({
+      window: view as unknown as BrowserWindow,
+      mediaQuery: media,
+      rootFontSize: 16,
+    })
+    .some((query) => query.matches());
+}
 
 /** Expand imports using the stylesheet or document URL as the base. */
 export async function expandStylesheetImports(
@@ -382,17 +404,23 @@ function matchesDeclaration(probe: HTMLElement, query: string): boolean {
   }
 }
 
-function matchesSupports(condition: Node[]): boolean {
-  const css = document.defaultView?.CSS;
-  const query = valueParser.stringify(condition);
+export function stylesheetSupportsMatches(
+  doc: Document,
+  query: string,
+  allowBareDeclaration = false,
+): boolean {
+  const css = doc.defaultView?.CSS;
   if (css?.supports && !css.supports('(spindle-unknown-property: value)')) {
     // @import also allows a bare declaration inside supports().
-    return css.supports(query) || css.supports(`(${query})`);
+    return (
+      css.supports(query) ||
+      (allowBareDeclaration && css.supports(`(${query})`))
+    );
   }
 
   // Happy DOM's CSS.supports() always returns true. Its declaration parser
   // does validate property names and values, so use that for feature tests.
-  const probe = document.createElement('div');
+  const probe = doc.createElement('div');
   function evaluate(nodes: Node[]): boolean {
     const terms = cssTokens(nodes);
     const [first, second] = terms;
@@ -431,6 +459,14 @@ function matchesSupports(condition: Node[]): boolean {
       ? operands.every((term) => evaluate([term]))
       : operands.some((term) => evaluate([term]));
   }
+  const condition = valueParser(query).nodes;
+  if (
+    !allowBareDeclaration &&
+    cssTokens(condition).some(
+      (term) => term.type === 'div' && term.value === ':',
+    )
+  )
+    return false;
   return evaluate(condition);
 }
 
@@ -526,15 +562,20 @@ async function expand(
       condition.value.toLowerCase() === 'supports'
     ) {
       parts.shift();
-      if (condition.unclosed || !matchesSupports(condition.nodes)) {
+      if (
+        condition.unclosed ||
+        !stylesheetSupportsMatches(
+          document,
+          valueParser.stringify(condition.nodes),
+          true,
+        )
+      ) {
         node.remove();
         continue;
       }
     }
     const media = parts.length ? node.params.slice(parts[0]!.sourceIndex) : '';
-    const matchesMedia =
-      active &&
-      (!media || document.defaultView?.matchMedia(media).matches !== false);
+    const matchesMedia = active && stylesheetMediaMatches(document, media);
     // Keep available imports wrapped in their query for later viewport changes.
     const asset = await readHeadAsset(target, 'stylesheet').catch(
       (error: unknown) => {
