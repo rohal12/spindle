@@ -404,17 +404,23 @@ function matchesDeclaration(probe: HTMLElement, query: string): boolean {
   }
 }
 
-function matchesSupports(condition: Node[]): boolean {
-  const css = document.defaultView?.CSS;
-  const query = valueParser.stringify(condition);
+export function stylesheetSupportsMatches(
+  doc: Document,
+  query: string,
+  allowBareDeclaration = false,
+): boolean {
+  const css = doc.defaultView?.CSS;
   if (css?.supports && !css.supports('(spindle-unknown-property: value)')) {
     // @import also allows a bare declaration inside supports().
-    return css.supports(query) || css.supports(`(${query})`);
+    return (
+      css.supports(query) ||
+      (allowBareDeclaration && css.supports(`(${query})`))
+    );
   }
 
   // Happy DOM's CSS.supports() always returns true. Its declaration parser
   // does validate property names and values, so use that for feature tests.
-  const probe = document.createElement('div');
+  const probe = doc.createElement('div');
   function evaluate(nodes: Node[]): boolean {
     const terms = cssTokens(nodes);
     const [first, second] = terms;
@@ -453,6 +459,14 @@ function matchesSupports(condition: Node[]): boolean {
       ? operands.every((term) => evaluate([term]))
       : operands.some((term) => evaluate([term]));
   }
+  const condition = valueParser(query).nodes;
+  if (
+    !allowBareDeclaration &&
+    cssTokens(condition).some(
+      (term) => term.type === 'div' && term.value === ':',
+    )
+  )
+    return false;
   return evaluate(condition);
 }
 
@@ -548,7 +562,14 @@ async function expand(
       condition.value.toLowerCase() === 'supports'
     ) {
       parts.shift();
-      if (condition.unclosed || !matchesSupports(condition.nodes)) {
+      if (
+        condition.unclosed ||
+        !stylesheetSupportsMatches(
+          document,
+          valueParser.stringify(condition.nodes),
+          true,
+        )
+      ) {
         node.remove();
         continue;
       }

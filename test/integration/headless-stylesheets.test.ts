@@ -85,6 +85,32 @@ function html(head: string): string {
   );
 }
 
+it('applies matching supports rules in cascade order and excludes false groups (#1000)', async () => {
+  const session = await openPlaySession({
+    trusted: true,
+    html: html(`<style>
+      :root { --initial-score: 1; }
+      @supports (spindle-unknown-property: 1) { .secret { display: none; } }
+      @supports (display: block) {
+        :root { --initial-score: 4; }
+        @media screen {
+          @supports (not (spindle-unknown-property: 1)) and selector(.secret) {
+            :root { --initial-score: 10; }
+          }
+        }
+      }
+      @supports (display: grid) {
+        @supports (spindle-unknown-property: 1) { :root { --initial-score: 20; } }
+      }
+    </style>`),
+  });
+  try {
+    expect((await session.observe()).text).toBe('Score: 10 / 10SECRET');
+  } finally {
+    await session.close();
+  }
+});
+
 it.each(['theme.css', () => `${base}/assets/theme.css`])(
   'awaits an external stylesheet before head scripts, defaults and observation: %s (#819)',
   async (href) => {

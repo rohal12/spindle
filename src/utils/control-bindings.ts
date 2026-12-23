@@ -32,10 +32,12 @@ export function setControlValue(
   segments: readonly string[],
   value: unknown,
 ): void {
-  notifyVariableWrite(segments);
   const write = { segments, value };
   if (pending) pending.push(write);
-  else commit([write]);
+  else {
+    notifyVariableWrite(segments);
+    commit([write]);
+  }
 }
 
 /** Subscribers see the complete reset, never a partially reset form. */

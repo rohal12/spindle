@@ -373,6 +373,38 @@ it.each([
   },
 );
 
+it.each([undefined, 'Author'])(
+  'applies same-task form resets in order with a handler value of %s (#1002)',
+  async (override) => {
+    await boot({
+      StoryVariables: '$value = "First"\n$show = false',
+      Start: `<form id="first">{textbox $value}</form>
+      {if $show}<form id="second">{textbox $value}</form>{/if}`,
+    });
+    await page.evaluate(() => {
+      Story.set('value', 'Second');
+      Story.set('show', true);
+    });
+    await page.waitForSelector('#second input');
+    await page.locator('#first input').fill('Edited');
+    await page.evaluate((value) => {
+      const first = document.querySelector<HTMLFormElement>('#first')!;
+      const second = document.querySelector<HTMLFormElement>('#second')!;
+      if (value)
+        second.addEventListener('reset', () => Story.set('value', value));
+      first.reset();
+      second.reset();
+    }, override);
+    const expected = override ?? 'Second';
+    await page.waitForFunction(
+      (value) => Story.get('value') === value,
+      expected,
+    );
+    expect(await page.locator('#first input').inputValue()).toBe(expected);
+    expect(await page.locator('#second input').inputValue()).toBe(expected);
+  },
+);
+
 it('observes long interior preformatted whitespace without a quadratic stall (#792)', async () => {
   const line = '  a' + ' '.repeat(120_000) + 'z';
   await boot({ Start: '<pre>' + line + '</pre>' });

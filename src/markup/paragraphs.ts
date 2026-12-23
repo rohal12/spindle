@@ -167,6 +167,36 @@ function includesInline(node: MacroNode): boolean {
   }
 }
 
+/** The target an include will evaluate in its render scope. */
+function isComputedInclude(node: MacroNode): boolean {
+  if (
+    node.name.toLowerCase() !== 'include' ||
+    !isBuiltin(node) ||
+    node.className ||
+    node.id
+  )
+    return false;
+  try {
+    const { inline, passage } = splitIncludeFlag(node.rawArgs);
+    return !inline && !!passage && passageTarget(passage).kind === 'expression';
+  } catch {
+    // The include reports its own argument error.
+  }
+  return false;
+}
+
+export function hasDynamicParagraphRole(node: ParagraphPart): boolean {
+  return (
+    !!node &&
+    typeof node !== 'string' &&
+    node.type === 'macro' &&
+    (isComputedInclude(node) ||
+      (!getWidget(node.name) &&
+        getMacroParameters.source(node.name) === 'user' &&
+        macroBodies(node).some(hasMarkdownBlocks)))
+  );
+}
+
 type Slot = WidgetChildren | null | undefined;
 
 /**
@@ -181,6 +211,7 @@ function someShown(
   test: (node: ASTNode, nobr: boolean) => boolean,
   nobr = false,
   seen = new Set<ASTNode[]>(),
+  testSlot?: (nodes: ASTNode[]) => boolean,
 ): boolean {
   if (seen.has(nodes)) return false;
   seen.add(nodes);
@@ -190,7 +221,11 @@ function someShown(
     if (role === 'silent' || role === 'phrasing' || role === 'block')
       return false;
     if (node.type !== 'macro') {
-      return !!slot && someShown(slot.nodes, slot.outer, test, nobr, seen);
+      return (
+        !!slot &&
+        ((!nobr && testSlot?.(slot.nodes)) ||
+          someShown(slot.nodes, slot.outer, test, nobr, seen, testSlot))
+      );
     }
     const inner = getWidget(node.name)
       ? widgetChildrenOf(node.children, slot)
@@ -203,7 +238,7 @@ function someShown(
         (includesInline(node) ||
           includedPassage(node)?.tags.includes('nobr') === true));
     return macroBodies(node).some((body) =>
-      someShown(body, inner, test, plain, seen),
+      someShown(body, inner, test, plain, seen, testSlot),
     );
   });
 }
@@ -267,6 +302,8 @@ export function showsBlocks(
             !node.comment &&
             BLANK_LINE_RE.test(node.value)))),
     nobr,
+    undefined,
+    hasMarkdownBlocks,
   );
 }
 

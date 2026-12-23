@@ -8,7 +8,7 @@ import { findDOMNode } from 'preact/compat';
 import { useLayoutEffect, useMemo } from 'preact/hooks';
 
 /** An empty text node that keeps a paragraph's place among its siblings. */
-class Anchor extends Component {
+export class ParagraphAnchor extends Component {
   override render() {
     return '';
   }
@@ -57,7 +57,7 @@ export function OptionalParagraph({
     };
     // Refs are set before layout effects run, so the effects of the content
     // (measuring, focusing) find it in the document
-    const setAnchor: RefCallback<Anchor> = (instance) => {
+    const setAnchor: RefCallback<ParagraphAnchor> = (instance) => {
       anchor = instance && (findDOMNode(instance) as ChildNode | null);
       place();
     };
@@ -83,7 +83,7 @@ export function OptionalParagraph({
   return (
     <>
       {createPortal(children, paragraph)}
-      <Anchor ref={setAnchor} />
+      <ParagraphAnchor ref={setAnchor} />
     </>
   );
 }
