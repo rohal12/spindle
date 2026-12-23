@@ -31,12 +31,15 @@ $late = false
 $never = false
 $runs = 0
 $dose = 1
+$section = "InlineSection"
 
 :: Widgets [widget]
 {widget "say" @who}<span class="say">{@children}</span>{/widget}
+{widget "pass-through"}{@children}{/widget}
 
 :: Code [script]
 Story.defineMacro({ name: 'record', render: () => null });
+Story.defineMacro({ name: 'forward-body', block: true, render: ({ children }, ctx) => ctx.renderNodes(children) });
 Story.defineMacro({
   name: 'focus-input',
   render(_props, ctx) {
@@ -96,6 +99,32 @@ Before. {if $on}
 Before the loop. {for @n of [1, 2]}
 ## Heading {@n}
 {/for} After the loop.
+
+:: ComputedBlocks
+Before. {if $on}{include $section}{/if} After.
+
+Widget. {pass-through}{include $section}{/pass-through} End.
+
+Macro. {forward-body}{include $section}{/forward-body} End.
+
+:: InlineSection
+Some prose.
+
+:: ListSection
+## Checklist
+
+- First
+- Second
+
+:: Accessibility
+Stamina {meter 3 10 "none"}
+
+:: Popup
+{if $late}
+# Confirm restart
+{else}
+Preparing
+{/if}
 `,
   );
   const output = resolve(directory, 'story.html');
@@ -164,6 +193,60 @@ it('focuses a newly revealed input from its mount layout effect (#985)', async (
   expect(await page.evaluate(() => document.activeElement?.id)).toBe(
     'focus-input',
   );
+});
+
+it('reflows computed includes forwarded by built-in macros, widgets and custom macros (#1004)', async () => {
+  const page = await browser.newPage();
+  await page.goto(baseUrl);
+  await page.evaluate(async () => {
+    await Story.waitForActions();
+    Story.goto('ComputedBlocks');
+    await Story.waitForActions();
+  });
+  const paragraphs = page.locator('.passage > p');
+  expect(
+    (await paragraphs.allTextContents()).map((text) => text.trim()),
+  ).toEqual([
+    'Before. Some prose. After.',
+    'Widget. Some prose. End.',
+    'Macro. Some prose. End.',
+  ]);
+  await page.evaluate(() => Story.set('section', 'ListSection'));
+  await page.locator('.passage > ul').nth(2).waitFor();
+  expect(await page.locator('.passage > h2').allTextContents()).toEqual(
+    Array(3).fill('Checklist'),
+  );
+  expect(
+    (await paragraphs.allTextContents()).map((text) => text.trim()),
+  ).toEqual(['Before.', 'After.', 'Widget.', 'End.', 'Macro.', 'End.']);
+  await page.evaluate(() => Story.set('section', 'InlineSection'));
+  await page.waitForFunction(
+    () => document.querySelectorAll('.passage > p').length === 3,
+  );
+  expect(await page.locator('.passage > ul').count()).toBe(0);
+  await page.close();
+});
+
+it('exposes a visually unlabeled meter and updates a dialog name as its heading appears (#1009, #1013)', async () => {
+  const page = await browser.newPage();
+  await page.goto(baseUrl);
+  await page.evaluate(async () => {
+    await Story.waitForActions();
+    Story.goto('Accessibility');
+    await Story.waitForActions();
+  });
+  const meter = page.getByRole('meter');
+  expect(await meter.getAttribute('aria-valuemin')).toBe('0');
+  expect(await meter.getAttribute('aria-valuemax')).toBe('10');
+  expect(await meter.getAttribute('aria-valuenow')).toBe('3');
+  expect(await meter.textContent()).toBe('');
+  await page.evaluate(() => void Story.openDialog('Popup'));
+  await page.getByRole('dialog', { name: 'Popup' }).waitFor();
+  await page.evaluate(() => Story.set('late', true));
+  await page.getByRole('dialog', { name: 'Confirm restart' }).waitFor();
+  await page.evaluate(() => Story.set('late', false));
+  await page.getByRole('dialog', { name: 'Popup' }).waitFor();
+  await page.close();
 });
 
 it('submits a native form with a fractional numberbox value (#990)', async () => {

@@ -23,6 +23,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Computed includes forwarded through built-in macros, widgets, and custom macros keep their Markdown blocks as the target changes (#1004).
+- Headless play schedules async modules independently of DOM readiness, resolves authored import maps, runs external script event handlers, and validates `CSS.supports()` in story JavaScript (#1005, #1006, #1007, #1012).
+- Form reset bindings use the defaults in effect during each reset (#1008).
+- Dialogs update their accessible name when their heading changes, and meters expose their value with the visual label hidden (#1009, #1013).
+- Typewriter clipping follows passage container resizes, and observations include placeholders displayed by empty native text fields (#1010, #1011).
+
 - Computed includes, widget slots, and custom block macros preserve Markdown blocks beside prose (#997, #998, #999).
 - Headless play honors CSS `@supports` groups and dispatches external script load events on their elements (#1000, #1001).
 - Same-task form resets apply in order when forms share a bound variable (#1002).

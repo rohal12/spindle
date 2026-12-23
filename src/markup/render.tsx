@@ -31,7 +31,7 @@ import { authorElement, isHtmlEncoding } from './html-integration';
 import { svgTagName, svgAttributeName, mathAttributeName } from './svg-names';
 import { parseMarkup } from './parse';
 import { OptionalParagraph } from './optional-paragraph';
-import { DynamicParagraph } from './dynamic-paragraph';
+import { DynamicParagraph, ParagraphLayoutContext } from './dynamic-paragraph';
 import {
   BLANK_LINE_RE,
   hasMarkdownBlocks,
@@ -161,6 +161,7 @@ interface Placeholders {
   nonce: string;
   components: preact.ComponentChildren[];
   blocks: Set<preact.ComponentChildren>;
+  widgetChildren?: WidgetChildren | null;
   /**
    * The node of each component, and the component as it renders when it
    * stands alone and its body makes the paragraphs. Unset where macros leave
@@ -550,7 +551,9 @@ function paragraphVnodes(
     );
     const owner = paragraphOwner(parts);
     if (owner === 'paragraph') {
-      const dynamic = parts.map(hasDynamicParagraphRole);
+      const dynamic = parts.map((part) =>
+        hasDynamicParagraphRole(part, ph.widgetChildren),
+      );
       if (dynamic.includes(true)) {
         result.push(
           <DynamicParagraph
@@ -987,6 +990,7 @@ function leadingPartEnd(tag: string, nodes: ASTNode[]): number {
 }
 
 function HtmlNodeRenderer({ node }: { node: HtmlNode }) {
+  const paragraphLayout = useContext(ParagraphLayoutContext);
   const scope = useTextScope();
   const {
     nobr,
@@ -1108,6 +1112,13 @@ function HtmlNodeRenderer({ node }: { node: HtmlNode }) {
       <ForeignContext.Provider value={childNamespace}>
         {children}
       </ForeignContext.Provider>
+    );
+  }
+  if (paragraphLayout && children) {
+    children = (
+      <ParagraphLayoutContext.Provider value={null}>
+        {children}
+      </ParagraphLayoutContext.Provider>
     );
   }
   const element = authorElement(
@@ -1432,6 +1443,7 @@ export function renderNodes(
     nonce: Math.random().toString(36).slice(2, 10) || '0',
     components,
     blocks: new Set(),
+    widgetChildren: options.widgetChildren,
     placed: placesMacros ? new Map() : undefined,
     nodes: [],
   };

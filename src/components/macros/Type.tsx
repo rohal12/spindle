@@ -82,7 +82,8 @@ defineMacro({
   interpolate: true,
   parameters: [DELAY_PARAMETER],
   render({ children = [] }, ctx) {
-    const { useState, useEffect, useLayoutEffect, useRef } = ctx.hooks;
+    const { useState, useEffect, useLayoutEffect, useRef, useCallback } =
+      ctx.hooks;
     const speed = ctx.args.delay ?? 0;
     const containerRef = useRef<HTMLSpanElement>(null);
     const innerRef = useRef<HTMLSpanElement>(null);
@@ -191,20 +192,43 @@ defineMacro({
       if (inner) updateInert(inner, heldControls, revealRef.current);
     }, [done, visibleOffset, heldControls]);
 
-    // Clip to the characters revealed so far, as laid out: remeasured when
-    // the count changes and when the width the text wraps in does.
-    useLayoutEffect(() => {
+    const measureClip = useCallback(() => {
       const root = containerRef.current;
       const inner = innerRef.current;
-      if (!root || !inner || totalChars === 0 || done) {
-        setClip(undefined);
-        return;
+      const offset = revealRef.current;
+      setClip(
+        root && inner && offset !== undefined
+          ? revealedPath(root, inner, offset)
+          : undefined,
+      );
+    }, []);
+    useLayoutEffect(measureClip, [visibleOffset, boundaries, done]);
+
+    useLayoutEffect(() => {
+      const root = containerRef.current;
+      if (!root || done) return;
+      const observer =
+        typeof ResizeObserver === 'function'
+          ? new ResizeObserver(measureClip)
+          : undefined;
+      observer?.observe(root);
+      // An inline span has no observable size. Watch the box that wraps it.
+      for (
+        let parent = composedParent(root);
+        observer && parent;
+        parent = composedParent(parent)
+      ) {
+        if (['inline', 'contents'].includes(getComputedStyle(parent).display))
+          continue;
+        observer.observe(parent);
+        break;
       }
-      const measure = () => setClip(revealedPath(root, inner, visibleOffset));
-      measure();
-      window.addEventListener('resize', measure);
-      return () => window.removeEventListener('resize', measure);
-    }, [visibleOffset, boundaries, done]);
+      window.addEventListener('resize', measureClip);
+      return () => {
+        observer?.disconnect();
+        window.removeEventListener('resize', measureClip);
+      };
+    }, [done, measureClip]);
 
     const cls = [
       'macro-type',

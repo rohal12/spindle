@@ -363,6 +363,20 @@ describe('observableText', () => {
       );
     });
 
+    it('describes placeholders only while native text fields are empty (#1011)', () => {
+      const el = fixture(
+        '<input placeholder="Access code"> <textarea placeholder="Notes"></textarea> <input type="date" placeholder="Today">',
+      );
+      expect(observableText(el)).toBe(
+        '[input: "", placeholder: "Access code"] [textarea: "", placeholder: "Notes"] [date: ""]',
+      );
+      el.querySelector('input')!.value = '1234';
+      el.querySelector('textarea')!.value = 'Saved';
+      expect(observableText(el)).toBe(
+        '[input: "1234"] [textarea: "Saved"] [date: ""]',
+      );
+    });
+
     it('describes native selected labels rather than unselected options (#743)', () => {
       const el = fixture(
         '<select><option value="r">Red</option><option value="b">Blue</option></select> <select multiple><option value="a" selected>Alpha</option><option>Beta</option><option value="g" selected>Gamma</option></select>',

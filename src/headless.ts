@@ -10,6 +10,7 @@
 import { constants, runInThisContext } from 'node:vm';
 import { register } from 'node:module';
 import { randomUUID } from 'node:crypto';
+import { MessageChannel } from 'node:worker_threads';
 import { boot } from './index';
 import { parseStoryData } from './parser';
 import { readOnlyValue } from './execute-mutation';
@@ -25,6 +26,7 @@ import type {
 } from 'happy-dom';
 import type HappyDomMediaQueryParser from 'happy-dom/lib/match-media/MediaQueryParser.js';
 import { isJavaScriptType } from './utils/script-type';
+import { errorMessage } from './utils/error-message';
 import {
   cascadeStylesheets,
   setHeadlessStylesheetCollector,
@@ -33,6 +35,7 @@ import {
   expandStylesheetImports,
   headlessMediaParsers,
   interceptStylesheetImports,
+  installHeadlessCSSSupports,
   stylesheetMediaMatches,
   stylesheetSupportsMatches,
 } from './headless-css';
@@ -62,6 +65,7 @@ async function startHeadModule(
   url: string,
   onError: (error: unknown) => void,
   external?: HTMLScriptElement,
+  prepare?: () => Promise<void>,
 ): Promise<void> {
   const key = `spindle-module-${randomUUID()}`;
   const globals = globalThis as unknown as Record<string, unknown>;
@@ -78,9 +82,10 @@ async function startHeadModule(
   // suspended in a dependency's top-level await. A wrapper leaves authored
   // module identity, cycles, relative imports and import.meta.url intact.
   const wrapper = `data:text/javascript,${encodeURIComponent(`import ${JSON.stringify(marker)}; import ${JSON.stringify(url)};`)}`;
-  const evaluation = import(/* @vite-ignore */ wrapper);
-  void evaluation.catch(onError);
   try {
+    if (prepare) await prepare();
+    const evaluation = import(/* @vite-ignore */ wrapper);
+    void evaluation.catch(onError);
     await Promise.race([started, evaluation]);
     // Drain synchronous evaluation and its microtasks before the next script.
     // Completion of a top-level await is not a prerequisite for story boot.
@@ -102,16 +107,70 @@ function headScriptUrl(script: HTMLScriptElement): string | undefined {
   return src === null ? undefined : new URL(src, document.baseURI).href;
 }
 
-function registerHeadModuleHooks(
-  inline: [string, { source: string; base: string; url: string }][],
-  fetchHttp: boolean,
-): void {
+type ModuleUpdate =
+  | { url: string; inline?: { source: string; base: string } }
+  | { importMap: string; base: string }
+  | { prepare: string };
+
+function registerHeadModuleHooks(): (update: ModuleUpdate) => Promise<void> {
   // The package build copies the Node hook beside this entry point.
   const hooksFile = './headless-module-hooks.js';
   const url = new URL(hooksFile, import.meta.url);
   // Each registration needs its own module state in the loader thread.
   url.searchParams.set('instance', randomUUID());
-  register(url, { data: { inline, fetchHttp } });
+  const { port1, port2 } = new MessageChannel();
+  register(url, { data: port2, transferList: [port2] });
+  return (update) =>
+    new Promise((resolve, reject) => {
+      const reply = new MessageChannel();
+      reply.port1.once('message', (error: unknown) => {
+        reply.port1.close();
+        if (error) reject(error);
+        else resolve();
+      });
+      port1.postMessage({ update, reply: reply.port2 }, [reply.port2]);
+    });
+}
+
+/** Compile content attributes in the same realm as the authored head code. */
+function installScriptHandlers(script: HTMLScriptElement): void {
+  if (happyDomSettings()?.enableJavaScriptEvaluation !== false) return;
+  for (const name of ['onload', 'onerror'] as const) {
+    let source: string | null | undefined;
+    let handler: unknown = null;
+    Object.defineProperty(script, name, {
+      configurable: true,
+      get() {
+        const attribute = script.getAttribute(name);
+        if (source !== attribute) {
+          source = attribute;
+          handler = null;
+          if (source !== null) {
+            try {
+              handler = runInThisContext(
+                `(function ${name}(event) {\n${source}\n})`,
+                {
+                  filename: script.baseURI,
+                },
+              ).bind(script);
+            } catch (error) {
+              window.dispatchEvent(
+                new ErrorEvent('error', {
+                  error,
+                  message: errorMessage(error),
+                }),
+              );
+            }
+          }
+        }
+        return handler;
+      },
+      set(value: unknown) {
+        source = script.getAttribute(name);
+        handler = typeof value === 'function' ? value : null;
+      },
+    });
+  }
 }
 
 function happyDomSettings() {
@@ -637,9 +696,9 @@ async function initializeHead(
   document.head.replaceChildren();
   const stylesheets = new WeakMap<Element, string>();
 
-  const moduleUrls = new Map<HTMLScriptElement, string>();
-  const inline: [string, { source: string; base: string; url: string }][] = [];
-  let httpHookRegistered = false;
+  let updateModules: ReturnType<typeof registerHeadModuleHooks> | undefined;
+  const update = (entry: ModuleUpdate) =>
+    (updateModules ??= registerHeadModuleHooks())(entry);
   const deferred: (() => Promise<void>)[] = [];
   const asynchronous: Promise<void>[] = [];
   const pending = [...head.childNodes];
@@ -660,36 +719,49 @@ async function initializeHead(
     // metadata and selectors intact without relying on DOM shim evaluation.
     if (types[i] === null) script.removeAttribute('type');
     else script.type = type;
-    const module = type.trim().toLowerCase() === 'module';
+    const kind = type.trim().toLowerCase();
+    const external = script.hasAttribute('src');
+    if (kind === 'importmap') {
+      if (!external)
+        await update({
+          importMap: script.textContent ?? '',
+          base: document.baseURI,
+        });
+      continue;
+    }
+    const module = kind === 'module';
     if (!module && script.noModule) continue;
     if (!isJavaScriptType(type)) continue;
-    const external = script.hasAttribute('src');
-    const asyncClassic = !module && external && script.async;
+    if (external) installScriptHandlers(script);
+    const async = (module || external) && script.async;
     // Blocking scripts wait for earlier sheets. Later sheets resolve their
     // URLs after preceding classic scripts have had a chance to change <base>.
-    if (!asyncClassic) await initializeStylesheets(stylesheets, script);
+    if (!async) await initializeStylesheets(stylesheets, script);
+    const base = document.baseURI;
+    const sourceUrl = headScriptUrl(script);
+    let moduleUrl: string | undefined;
     if (module) {
       // Capture the base in script order: preceding classic scripts may
       // change it, while later scripts must not change this module's base.
-      let url = headScriptUrl(script);
-      if (url === undefined) {
+      if (sourceUrl === undefined) {
         const source = script.textContent ?? '';
-        const base = document.baseURI;
-        url = `data:text/javascript;charset=utf-8,${encodeURIComponent(source)}#spindle-head-${randomUUID()}-${i}`;
-        inline.push([url, { source, base, url: base }]);
+        moduleUrl = `data:text/javascript;charset=utf-8,${encodeURIComponent(source)}#spindle-head-${randomUUID()}-${i}`;
+        await update({ url: moduleUrl, inline: { source, base } });
+      } else {
+        moduleUrl = sourceUrl;
+        await update({ url: moduleUrl });
       }
-      moduleUrls.set(script, url);
     }
     // Resolve classic URLs in encounter order too, before later scripts
     // can change <base> or mutate this deferred script's src.
-    const sourceUrl = module ? undefined : headScriptUrl(script);
-    const base = document.baseURI;
     const run = async () => {
-      if (module) {
+      if (moduleUrl !== undefined) {
+        const url = moduleUrl;
         await startHeadModule(
-          moduleUrls.get(script)!,
+          url,
           onError,
           external ? script : undefined,
+          async ? () => update({ prepare: url }) : undefined,
         );
       } else {
         const asset =
@@ -701,10 +773,7 @@ async function initializeHead(
                   throw error;
                 },
               );
-        if (!httpHookRegistered) {
-          registerHeadModuleHooks([], true);
-          httpHookRegistered = true;
-        }
+        await update({ url: String(asset.url) });
         // Classic scripts share global lexical bindings too (let/const),
         // which separate eval or Function calls would discard.
         const current = Object.getOwnPropertyDescriptor(
@@ -730,7 +799,7 @@ async function initializeHead(
         }
       }
     };
-    if (asyncClassic) {
+    if (async) {
       const completion = run();
       // Parsing can continue before boot reaches the window load barrier.
       void completion.catch(() => {});
@@ -740,11 +809,6 @@ async function initializeHead(
   }
   await installThrough();
   await initializeStylesheets(stylesheets);
-  if (moduleUrls.size && (inline.length || !httpHookRegistered)) {
-    // Classic and module scripts share the same HTTP cache and identities.
-    registerHeadModuleHooks(inline, !httpHookRegistered);
-    httpHookRegistered = true;
-  }
   Object.defineProperty(document, 'readyState', {
     configurable: true,
     value: 'interactive',
@@ -776,7 +840,7 @@ async function initializeHead(
  * author modules yield to later scripts and story boot. Failures after
  * readiness emit `error` on the window, as in a browser.
  * Parser-blocking scripts see a loading document. Deferred scripts see an
- * interactive document. External classic async scripts load alongside parsing
+ * interactive document. Async modules and external async classic scripts load alongside parsing
  * and finish before window load. Author DOMContentLoaded and window load
  * callbacks run after the runtime boots. A fresh host's native load settles
  * before author assets install, so author listeners receive the lifecycle once.
@@ -869,6 +933,7 @@ export async function bootStory(options: BootStoryOptions): Promise<StoryAPI> {
       invalidate = () => doc[PropertySymbol.clearComputedStyleCache]();
       await honorStylesheetCascade(document);
       honorStylesheetProperties(PropertySymbol);
+      installHeadlessCSSSupports(document);
     }
     const { refreshStylesheets, asyncScripts } = await Promise.race([
       initializeHead(parsed, onError, invalidate),

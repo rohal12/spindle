@@ -16,6 +16,10 @@ let markStoryReady!: () => void;
 const storyReady = new Promise<void>((resolve) => {
   markStoryReady = resolve;
 });
+let markDomReady!: () => void;
+const domReady = new Promise<void>((resolve) => {
+  markDomReady = resolve;
+});
 const sources: Record<string, string> = {
   '/assets/main.js': `import { value } from './value.js';
     globalThis.headValue = value;
@@ -36,10 +40,29 @@ const sources: Record<string, string> = {
     globalThis.headValue = config.score;`,
   '/selected/main.js': `import { value } from './value.js'; globalThis.headValue = value;`,
   '/selected/value.js': `export const value = 91;`,
+  '/mapped/entry.js': `export { value } from 'feature';`,
+  '/assets/async-entry.js': `import './async-module.js';`,
 };
 const server = createServer((req, res) => {
   const url = req.url!;
   requests.push(url);
+  if (url === '/assets/dom-ready') {
+    markDomReady();
+    res.writeHead(204).end();
+    return;
+  }
+  if (url === '/assets/async-module.js') {
+    const finish = () =>
+      res
+        .writeHead(200, { 'Content-Type': 'text/javascript' })
+        .end('window.asyncScore = 8;');
+    const fallback = setTimeout(finish, 3000);
+    void domReady.then(() => {
+      clearTimeout(fallback);
+      if (!res.writableEnded) finish();
+    });
+    return;
+  }
   if (url === '/assets/async.js') {
     setTimeout(() => {
       res.writeHead(200, { 'Content-Type': 'text/javascript' });
@@ -124,6 +147,104 @@ it('fires load on retained external script elements before window load (#1001)',
   try {
     expect((await session.observe()).text).toBe(
       'Health: async/classic/defer/module/suspended',
+    );
+  } finally {
+    await session.close();
+  }
+});
+
+it('runs authored script load handlers with their element and lexical scope (#1007)', async () => {
+  const session = await openPlaySession({
+    trusted: true,
+    html: html(`
+      <script>
+        const loaded = [];
+        window.addEventListener('load', () => Story.set('health', loaded.join('/')));
+      </script>
+      <script id="classic" src="classic.js" onload="loaded.push(this.id + ':' + event.type)"></script>
+      <script id="module" type="module" src="main.js" onload="loaded.push(this.id + ':' + globalThis.headValue)"></script>
+    `),
+  });
+  try {
+    expect((await session.observe()).text).toBe(
+      'Health: classic:load/module:73',
+    );
+  } finally {
+    await session.close();
+  }
+});
+
+it('starts async modules during parsing and waits for them only at window load (#1005)', async () => {
+  const session = await openPlaySession({
+    trusted: true,
+    html: html(`
+      <script>
+        let readyScore;
+        document.addEventListener('DOMContentLoaded', () => {
+          readyScore = window.asyncScore ?? 'pending';
+          void fetch(new URL('dom-ready', document.baseURI));
+        });
+        window.addEventListener('load', () => Story.set('health', readyScore + '/' + window.asyncScore));
+      </script>
+      <script type="module" async src="async-entry.js"></script>
+    `),
+  });
+  try {
+    expect((await session.observe()).text).toBe('Health: pending/8');
+  } finally {
+    await session.close();
+  }
+});
+
+it('resolves static and dynamic imports through head import maps in script order (#1006)', async () => {
+  const session = await openPlaySession({
+    trusted: true,
+    html: html(`
+      <script type="importmap">
+        {"imports":{"feature":"./value.js","pkg/":"/mapped/"},
+         "scopes":{"/mapped/":{"feature":"/selected/value.js"}}}
+      </script>
+      <script>document.querySelector('base').href = '/selected/';</script>
+      <script type="importmap">{"imports":{"feature":"./value.js","another":"./value.js"}}</script>
+      <script type="module">
+        import { value as main } from 'feature';
+        import { value as scoped } from 'pkg/entry.js';
+        globalThis.headValue = main + '/' + scoped;
+        const later = import('another');
+        document.addEventListener(':storyready', async () => {
+          Story.set('health', globalThis.headValue + '/' + (await later).value);
+        });
+      </script>
+    `),
+    documentUrl: `${base}/story.html`,
+  });
+  try {
+    expect((await session.observe()).text).toBe('Health: 73/91/91');
+  } finally {
+    await session.close();
+  }
+});
+
+it('uses the same CSS feature checks for authored scripts and stylesheet conditions (#1012)', async () => {
+  const session = await openPlaySession({
+    trusted: true,
+    html: html(`
+      <style>@supports (display: grid) and (not (display: nonsense)) {
+        :root { --supported: yes; }
+      }</style>
+      <script>
+        globalThis.headValue = [
+          CSS.supports('display', 'grid'), CSS.supports('display', 'nonsense'),
+          CSS.supports('(display: grid) and (not (display: nonsense))'), CSS.supports('display: grid'),
+          CSS.supports('selector(:spindle-unknown)'),
+          getComputedStyle(document.documentElement).getPropertyValue('--supported').trim(),
+        ].join('/');
+      </script>
+    `),
+  });
+  try {
+    expect((await session.observe()).text).toBe(
+      'Health: true/false/true/true/false/yes',
     );
   } finally {
     await session.close();

@@ -76,12 +76,9 @@ function subscribeFormReset(
         reader,
         ...reader.prepare(),
       }));
-      queueFormReset(() => {
-        for (const { off } of pending) off();
-        if (event.defaultPrevented) return;
-        // An unrelated store write can already have rerendered the live
-        // controls. Let a detached form recover their native defaults,
-        // including number sanitization, select fallback and radio groups.
+      const takeSnapshot = () => {
+        // A detached form applies native number sanitization, select
+        // fallback and radio grouping to the defaults from this event.
         const snapshot = form.ownerDocument.createElement('form');
         const restoreDefaults = snapshot.reset.bind(snapshot);
         const controls = pending.map(({ reader, read }) => {
@@ -91,6 +88,23 @@ function subscribeFormReset(
           return { read, element };
         });
         restoreDefaults();
+        return controls;
+      };
+      let controls = takeSnapshot();
+      const path = event.composedPath();
+      const end = path[path.length - 1];
+      const afterHandlers = (current: Event) => {
+        if (current !== event) return;
+        end?.removeEventListener('reset', afterHandlers);
+        if (!event.defaultPrevented) controls = takeSnapshot();
+      };
+      // Include changes to defaults made by reset handlers before the
+      // native action, then keep that snapshot until the binding transaction.
+      end?.addEventListener('reset', afterHandlers);
+      queueFormReset(() => {
+        end?.removeEventListener('reset', afterHandlers);
+        for (const { off } of pending) off();
+        if (event.defaultPrevented) return;
         const commits = controls.map(({ read, element }) => read(element));
         for (const commit of commits) commit();
       });

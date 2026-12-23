@@ -185,13 +185,20 @@ function isComputedInclude(node: MacroNode): boolean {
   return false;
 }
 
-export function hasDynamicParagraphRole(node: ParagraphPart): boolean {
+export function hasDynamicParagraphRole(
+  node: ParagraphPart,
+  slot: Slot,
+): boolean {
   return (
     !!node &&
     typeof node !== 'string' &&
-    node.type === 'macro' &&
-    (isComputedInclude(node) ||
-      (!getWidget(node.name) &&
+    (someShown(
+      [node],
+      slot,
+      (part) => part.type === 'macro' && isComputedInclude(part),
+    ) ||
+      (node.type === 'macro' &&
+        !getWidget(node.name) &&
         getMacroParameters.source(node.name) === 'user' &&
         macroBodies(node).some(hasMarkdownBlocks)))
   );

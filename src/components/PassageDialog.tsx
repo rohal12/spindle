@@ -162,15 +162,38 @@ export function PassageDialog({
   // Name the dialog after its first heading when no label is given
   useLayoutEffect(() => {
     const panel = panelRef.current;
-    if (!panel || label) return;
-    const heading = panel.querySelector<HTMLElement>(
-      '.dialog-body :is(h1, h2, h3, h4, h5, h6)',
-    );
-    if (!heading) return;
-    heading.id ||= `${labelId}-heading`;
-    panel.setAttribute('aria-labelledby', heading.id);
-    return () => panel.removeAttribute('aria-labelledby');
-  }, [label, markup]);
+    const body = panel?.querySelector('.dialog-body');
+    if (!panel || !body || label !== undefined) return;
+    const generatedId = `${labelId}-heading`;
+    let namedHeading: HTMLElement | undefined;
+    const clearGeneratedId = () => {
+      if (namedHeading?.id === generatedId) namedHeading.removeAttribute('id');
+      namedHeading = undefined;
+    };
+    const sync = () => {
+      const heading = body.querySelector<HTMLElement>('h1, h2, h3, h4, h5, h6');
+      if (heading !== namedHeading) clearGeneratedId();
+      if (heading) {
+        if (!heading.id) {
+          heading.id = generatedId;
+          namedHeading = heading;
+        }
+        panel.setAttribute('aria-labelledby', heading.id);
+      } else panel.removeAttribute('aria-labelledby');
+    };
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(body, {
+      subtree: true,
+      childList: true,
+      attributeFilter: ['id'],
+    });
+    return () => {
+      observer.disconnect();
+      clearGeneratedId();
+      panel.removeAttribute('aria-labelledby');
+    };
+  }, [label, labelId]);
 
   // Signal that the dialog's DOM is committed (once per open), and that the
   // dialog has closed (once for each dialogrender, with the same passage).

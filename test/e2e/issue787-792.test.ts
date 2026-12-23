@@ -405,6 +405,34 @@ it.each([undefined, 'Author'])(
   },
 );
 
+it('commits the defaults in effect during the reset event (#1008)', async () => {
+  await boot({
+    StoryVariables: '$name = "Alice"',
+    Start: '<form>{textbox $name}<input id="native" value="Alice"></form>',
+  });
+  await page.evaluate(() => {
+    const form = document.querySelector('form')!;
+    const inputs = form.querySelectorAll('input');
+    form.addEventListener(
+      'reset',
+      () => {
+        for (const input of inputs) input.defaultValue = 'Betty';
+      },
+      { once: true },
+    );
+    form.reset();
+    for (const input of inputs) {
+      input.value = input.value;
+      input.defaultValue = 'Carol';
+    }
+  });
+  await page.waitForFunction(() => Story.get('name') === 'Betty');
+  expect(await page.locator('form input').first().inputValue()).toBe('Betty');
+  expect(await page.locator('#native').inputValue()).toBe('Betty');
+  await page.evaluate(() => document.querySelector('form')!.reset());
+  await page.waitForFunction(() => Story.get('name') === 'Carol');
+});
+
 it('observes long interior preformatted whitespace without a quadratic stall (#792)', async () => {
   const line = '  a' + ' '.repeat(120_000) + 'z';
   await boot({ Start: '<pre>' + line + '</pre>' });

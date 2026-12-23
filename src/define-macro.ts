@@ -189,6 +189,14 @@ export function defineMacro<const P extends readonly ParameterDef[] = []>(
     const inIteration = useContext(ItemEditContext);
     const renderOptions = useRenderOptions();
     const layout = useContext(ParagraphLayoutContext);
+    const renderRaw = (nodes: ASTNode[]) =>
+      layout
+        ? h(
+            ParagraphLayoutContext.Provider,
+            { value: null },
+            renderInlineNodes(nodes),
+          )
+        : renderInlineNodes(nodes);
     const renderNodes = (
       nodes: ASTNode[],
       options?: {
@@ -214,7 +222,7 @@ export function defineMacro<const P extends readonly ParameterDef[] = []>(
           layout,
           children: h(
             ParagraphLayoutContext.Provider,
-            { value: null },
+            { value: block || options?.inline || settings.raw ? null : layout },
             h(
               InlineContext.Provider,
               { value: settings.inline },
@@ -251,7 +259,7 @@ export function defineMacro<const P extends readonly ParameterDef[] = []>(
       extractOptions,
       h,
       renderNodes,
-      renderInlineNodes,
+      renderInlineNodes: renderRaw,
       hooks: sharedHooks,
       useAction,
       className,
