@@ -53,6 +53,15 @@ const BLOCK_DISPLAYS = new Set([
 ]);
 
 const PRESERVE_LINES = new Set(['pre', 'pre-wrap', 'break-spaces', 'pre-line']);
+const PLACEHOLDER_INPUT_TYPES = new Set([
+  'text',
+  'search',
+  'tel',
+  'url',
+  'email',
+  'password',
+  'number',
+]);
 
 /** DOM hosts without computed inheritance still need native PRE defaults. */
 function effectiveWhiteSpace(el: Element, inherited?: string): string {
@@ -117,7 +126,18 @@ function controlMarker(el: Element): string {
       String(number) === value
         ? value
         : formatValue(value);
-    return `[${label}: ${shown}]`;
+    const placeholder =
+      !action &&
+      value === '' &&
+      !own.validity?.badInput &&
+      (el.localName === 'textarea' ||
+        PLACEHOLDER_INPUT_TYPES.has(own.type ?? ''))
+        ? own.placeholder
+        : '';
+    const hint = placeholder
+      ? `, placeholder: ${formatValue(placeholder)}`
+      : '';
+    return `[${label}: ${shown}${hint}]`;
   }
   const actionValue = action?.value;
   return `[${label}: ${formatValue(actionValue === undefined ? value : actionValue)}]`;

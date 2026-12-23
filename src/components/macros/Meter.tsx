@@ -54,6 +54,10 @@ defineMacro({
       const pct =
         max === 0 ? 0 : Math.max(0, Math.min(100, (current / max) * 100));
       const label = formatLabel(current, max, labelMode);
+      const range = Number.isFinite(max) && max > 0 ? max : 1;
+      const value = Number.isNaN(current)
+        ? 0
+        : Math.max(0, Math.min(range, current));
 
       const classes = ctx.cls;
 
@@ -61,6 +65,14 @@ defineMacro({
         <div
           class={classes}
           id={ctx.id}
+          role="meter"
+          aria-label="Meter"
+          aria-valuemin={0}
+          aria-valuemax={range}
+          aria-valuenow={max > 0 ? value : 0}
+          aria-valuetext={
+            label ?? (range !== max ? `${current} / ${max}` : undefined)
+          }
         >
           <div
             class="macro-meter-fill"

@@ -374,7 +374,11 @@ function matchesSelectorSupport(nodes: Node[]): boolean {
   }
 }
 
-function matchesDeclaration(probe: HTMLElement, query: string): boolean {
+function matchesDeclaration(
+  probe: HTMLElement,
+  query: string,
+  expected?: string,
+): boolean {
   try {
     const sheet = parse(`a{${query}}`);
     const rule = sheet.first;
@@ -388,6 +392,11 @@ function matchesDeclaration(probe: HTMLElement, query: string): boolean {
     const declaration = declarations[0];
     if (declarations.length !== 1 || declaration?.type !== 'decl') return false;
     const property = cssUnescape(declaration.prop);
+    if (
+      expected !== undefined &&
+      (declaration.prop !== expected || declaration.important)
+    )
+      return false;
     if (
       property.startsWith('--') &&
       property.length > 2 &&
@@ -404,20 +413,33 @@ function matchesDeclaration(probe: HTMLElement, query: string): boolean {
   }
 }
 
+const emulatedCSS = new WeakSet<object>();
+
 export function stylesheetSupportsMatches(
   doc: Document,
   query: string,
   allowBareDeclaration = false,
 ): boolean {
   const css = doc.defaultView?.CSS;
-  if (css?.supports && !css.supports('(spindle-unknown-property: value)')) {
+  if (
+    css?.supports &&
+    !emulatedCSS.has(css) &&
+    !css.supports('(spindle-unknown-property: value)')
+  ) {
     // @import also allows a bare declaration inside supports().
     return (
       css.supports(query) ||
       (allowBareDeclaration && css.supports(`(${query})`))
     );
   }
+  return supportsCondition(doc, query, allowBareDeclaration);
+}
 
+function supportsCondition(
+  doc: Document,
+  query: string,
+  allowBareDeclaration = false,
+): boolean {
   // Happy DOM's CSS.supports() always returns true. Its declaration parser
   // does validate property names and values, so use that for feature tests.
   const probe = doc.createElement('div');
@@ -468,6 +490,32 @@ export function stylesheetSupportsMatches(
   )
     return false;
   return evaluate(condition);
+}
+
+export function installHeadlessCSSSupports(doc: Document): void {
+  const view = doc.defaultView;
+  const css = view?.CSS;
+  if (!css?.supports?.('(spindle-unknown-property: value)')) return;
+  css.supports = function (condition: string, value?: string): boolean {
+    if (arguments.length === 0)
+      throw new TypeError('CSS.supports requires an argument');
+    const source = String(condition);
+    if (arguments.length === 1) return supportsCondition(doc, source, true);
+    const declarationValue = String(value);
+    if (!declarationValue) return false;
+    return matchesDeclaration(
+      doc.createElement('div'),
+      `${source}: ${declarationValue}`,
+      source,
+    );
+  };
+  // Happy DOM's getter creates a new CSS object on every access. Packaged
+  // play also exposes that getter on the realm running the author scripts.
+  emulatedCSS.add(css);
+  const descriptor = { configurable: true, value: css };
+  Object.defineProperty(view, 'CSS', descriptor);
+  if (globalThis.document === doc && globalThis.CSS !== css)
+    Object.defineProperty(globalThis, 'CSS', descriptor);
 }
 
 async function expand(

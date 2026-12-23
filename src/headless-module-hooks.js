@@ -1,18 +1,149 @@
 // Node's asynchronous module hooks run in a separate thread. This file stays
 // JavaScript so source checkouts and the published package can both load it
 // directly, without a transpiler or experimental VM-module flags.
+import { readFile } from 'node:fs/promises';
+import { parse } from 'acorn';
 
-/** @type {Map<string, { source: string, base: string, url: string }>} */
-let inline = new Map();
-let fetchHttp = false;
+/** @type {Map<string, { source: string, base: string }>} */
+const inline = new Map();
+/** @type {Set<string>} */
+const authored = new Set();
+/** @typedef {Map<string, string | null>} SpecifierMap */
+/** @type {{ imports: SpecifierMap, scopes: Map<string, SpecifierMap>, resolved: Map<string, Set<string>> }} */
+const { imports, scopes, resolved } = {
+  imports: new Map(),
+  scopes: new Map(),
+  resolved: new Map(),
+};
+
+/** @param {import('node:worker_threads').MessagePort} port */
+export function initialize(port) {
+  port.on('message', async ({ update, reply }) => {
+    try {
+      if ('prepare' in update) await prepareGraph(update.prepare, new Set());
+      else if ('importMap' in update)
+        mergeImportMap(update.importMap, update.base);
+      else {
+        authored.add(update.url);
+        if (update.inline) inline.set(update.url, update.inline);
+      }
+      reply.postMessage(null);
+    } catch (error) {
+      reply.postMessage(error);
+    } finally {
+      reply.close();
+    }
+  });
+  port.unref();
+}
+
+/** @param {string} specifier @param {string} base */
+function urlLike(specifier, base) {
+  return /^(?:\.{1,2}\/|\/)/.test(specifier)
+    ? URL.parse(specifier, base)
+    : URL.parse(specifier);
+}
+
+/** @param {string} scope @param {string} base */
+function inScope(scope, base) {
+  return scope === base || (scope.endsWith('/') && base.startsWith(scope));
+}
+
+/** @param {unknown} value @returns {value is Record<string, unknown>} */
+function isRecord(value) {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+/** @param {string} source @param {string} base */
+function mergeImportMap(source, base) {
+  let map;
+  try {
+    map = JSON.parse(source);
+  } catch {
+    return;
+  }
+  if (
+    !isRecord(map) ||
+    ('imports' in map && !isRecord(map.imports)) ||
+    ('scopes' in map && !isRecord(map.scopes))
+  )
+    return;
+  if (map.imports) mergeSpecifiers(imports, map.imports, base);
+  for (const [key, entries] of Object.entries(map.scopes ?? {})) {
+    const scope = URL.parse(key, base)?.href;
+    if (scope === undefined || !isRecord(entries)) continue;
+    const rules = scopes.get(scope) ?? new Map();
+    scopes.set(scope, rules);
+    mergeSpecifiers(rules, entries, base, scope);
+  }
+}
+
+/** @param {SpecifierMap} map @param {Record<string, unknown>} entries @param {string} base @param {string} [scope] */
+function mergeSpecifiers(map, entries, base, scope) {
+  const normalized = new Map();
+  for (const [key, value] of Object.entries(entries)) {
+    if (!key) continue;
+    const name = urlLike(key, base)?.href ?? key;
+    const address = typeof value === 'string' && urlLike(value, base)?.href;
+    normalized.set(
+      name,
+      address && (!name.endsWith('/') || address.endsWith('/'))
+        ? address
+        : null,
+    );
+  }
+  for (const [name, address] of normalized) {
+    if (map.has(name)) continue;
+    const alreadyResolved = Array.from(resolved).some(
+      ([referrer, names]) =>
+        (!scope || inScope(scope, referrer)) &&
+        (names.has(name) ||
+          (name.endsWith('/') &&
+            Array.from(names).some((existing) => existing.startsWith(name)))),
+    );
+    if (!alreadyResolved) map.set(name, address);
+  }
+}
+
+/** @param {SpecifierMap} map @param {string} name @param {boolean} allowPrefix */
+function remap(map, name, allowPrefix) {
+  let match = map.has(name) ? name : undefined;
+  if (match === undefined && allowPrefix) {
+    for (const key of map.keys()) {
+      if (
+        key.endsWith('/') &&
+        name.startsWith(key) &&
+        (!match || key.length > match.length)
+      )
+        match = key;
+    }
+  }
+  if (match === undefined) return undefined;
+  const address = map.get(match);
+  const url =
+    match === name || !address
+      ? address
+      : URL.parse(name.slice(match.length), address)?.href;
+  if (!url || !url.startsWith(address))
+    throw new TypeError(`spindle: Import map blocks ${name}`);
+  return url;
+}
+
+/** @param {string} name @param {string} base @param {boolean} allowPrefix */
+function mappedSpecifier(name, base, allowPrefix) {
+  const applicable = Array.from(scopes.keys()).filter((scope) =>
+    inScope(scope, base),
+  );
+  applicable.sort((a, b) => b.length - a.length);
+  for (const scope of applicable) {
+    const url = remap(scopes.get(scope), name, allowPrefix);
+    if (url !== undefined) return url;
+  }
+  return remap(imports, name, allowPrefix);
+}
+
 /** @type {Map<string, Promise<{ url: string, source: string }>>} */
 const fetched = new Map();
-
-/** @param {{ inline: [string, { source: string, base: string, url: string }][], fetchHttp: boolean }} data */
-export function initialize(data) {
-  inline = new Map(data.inline);
-  fetchHttp = data.fetchHttp;
-}
 
 /** @param {string} url */
 function fetchModule(url) {
@@ -36,24 +167,79 @@ function fetchModule(url) {
   return pending;
 }
 
+/** @param {string} specifier @param {string} parent */
+function storySpecifier(specifier, parent) {
+  const base = inline.get(parent)?.base ?? parent;
+  const absolute = urlLike(specifier, base);
+  const name = absolute?.href ?? specifier;
+  const allowPrefix =
+    !absolute || /^(?:https?|file|ftp|wss?):$/.test(absolute.protocol);
+  const mapped = mappedSpecifier(name, base, allowPrefix);
+  const names = resolved.get(base) ?? new Set();
+  names.add(name);
+  resolved.set(base, names);
+  return {
+    url: mapped ?? name,
+    browserDependency: mapped !== undefined || absolute !== null,
+  };
+}
+
+/** Prime the HTTP cache off-thread. Recent Node versions link ESM synchronously. */
+async function prepareGraph(url, seen) {
+  if (seen.has(url)) return;
+  seen.add(url);
+  let source = inline.get(url)?.source;
+  if (source === undefined) {
+    if (/^https?:/i.test(url)) {
+      const module = await fetchModule(url);
+      source = module.source;
+      url = module.url;
+    } else if (url.startsWith('file:'))
+      source = await readFile(new URL(url), 'utf8');
+    else if (url.startsWith('data:')) source = await (await fetch(url)).text();
+    else return;
+  }
+  let body;
+  try {
+    body = parse(source, { ecmaVersion: 'latest', sourceType: 'module' }).body;
+  } catch {
+    // The native loader validates syntax and reports errors in the correct realm.
+    return;
+  }
+  await Promise.all(
+    body.map((node) => {
+      if (
+        (node.type === 'ImportDeclaration' ||
+          node.type === 'ExportNamedDeclaration' ||
+          node.type === 'ExportAllDeclaration') &&
+        node.source
+      ) {
+        const entry = storySpecifier(node.source.value, url);
+        if (entry.browserDependency) return prepareGraph(entry.url, seen);
+      }
+    }),
+  );
+}
+
 /**
  * @param {string} specifier
  * @param {import('node:module').ResolveHookContext} context
  * @param {Parameters<import('node:module').ResolveHook>[2]} nextResolve
  */
 export async function resolve(specifier, context, nextResolve) {
-  const base =
-    (context.parentURL && inline.get(context.parentURL)?.base) ||
-    context.parentURL;
-  const relative = /^(?:\.{1,2}\/|\/)/.test(specifier);
-  const url = relative && base ? new URL(specifier, base).href : specifier;
-  if (fetchHttp && /^https?:/i.test(url)) {
+  const parent = context.parentURL;
+  const fromStory = parent !== undefined && authored.has(parent);
+  const { url, browserDependency } = fromStory
+    ? storySpecifier(specifier, parent)
+    : { url: specifier, browserDependency: false };
+  if ((fromStory || authored.has(url)) && /^https?:/i.test(url)) {
     const module = await fetchModule(new URL(url).href);
+    authored.add(module.url);
     return { url: module.url, shortCircuit: true };
   }
-  // In particular, leave file:, data:, node: and package imports with Node.
-  // Inline modules have data URLs, but resolve dependencies against `base`.
-  return nextResolve(url, context);
+  const result = await nextResolve(url, context);
+  if (browserDependency || authored.has(url)) authored.add(result.url);
+  return result;
 }
 
 /**
@@ -68,7 +254,7 @@ export async function load(url, context, nextLoad) {
       /^#![^\r\n\u2028\u2029]*(?:\r\n|[\r\n\u2028\u2029]|$)/.exec(
         entry.source,
       )?.[0];
-    const assignment = `import.meta.url = ${JSON.stringify(entry.url)};\n`;
+    const assignment = `import.meta.url = ${JSON.stringify(entry.base)};\n`;
     return {
       format: 'module',
       source: hashbang
@@ -77,7 +263,7 @@ export async function load(url, context, nextLoad) {
       shortCircuit: true,
     };
   }
-  if (fetchHttp && /^https?:/i.test(url)) {
+  if (authored.has(url) && /^https?:/i.test(url)) {
     const module = await fetchModule(url);
     const mime =
       context.importAttributes.type === 'json'

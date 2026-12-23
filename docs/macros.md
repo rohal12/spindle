@@ -167,7 +167,7 @@ The label is markup, resolved before it is read as a mode or unit: `{meter $hp 1
 
 Arguments are separated by whitespace, but whitespace inside strings, template and regex literals and brackets doesn't split them, so `{meter $stats["max hp"] 100}` works. A `/` directly after an argument reads as division, as in JavaScript, so wrap an argument that starts with a regex literal in parentheses: `{meter (/hp/.test($s) ? 1 : 0) 1}`. A quoted string after an operator belongs to the max expression (`{meter $hp $max ?? "100"}`); only a standalone string at the end is the label. In the label, write `\"` (or `\'`) for a literal quote and `\\` for a literal backslash.
 
-The bar clamps between 0% and 100%.
+The bar clamps between 0% and 100%. Assistive technology can read the meter's value in every label mode, including `"none"`.
 
 **Styling examples:**
 

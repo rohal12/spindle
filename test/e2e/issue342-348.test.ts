@@ -183,6 +183,39 @@ const clipRects = () =>
   );
 
 describe('{type} with wrapped text (#348)', () => {
+  it('reflows the clip when its container narrows between characters (#1010)', async () => {
+    const view = await browser.newPage({
+      viewport: { width: 650, height: 500 },
+    });
+    await view.clock.install();
+    served = 'type';
+    await view.goto(baseUrl);
+    const text = view.locator('.macro-type-inner');
+    await text.waitFor();
+    await text.evaluate((element) => {
+      const passage = element.closest<HTMLElement>('.passage')!;
+      passage.style.width = '450px';
+      passage.style.fontFamily = 'monospace';
+    });
+    await view.clock.pauseAt((await view.evaluate(() => Date.now())) + 200);
+    await view.clock.runFor(3600);
+    const clip = () =>
+      text.evaluate(
+        (element) =>
+          ((element as HTMLElement).style.clipPath.match(/M/gi) ?? []).length,
+      );
+    expect(await clip()).toBe(1);
+    const count = await text.getAttribute('data-type-revealed');
+    await text.evaluate(
+      (element) =>
+        (element.closest<HTMLElement>('.passage')!.style.width = '130px'),
+    );
+    await expect.poll(clip).toBeGreaterThan(1);
+    expect(await text.getAttribute('data-type-revealed')).toBe(count);
+    expect(view.viewportSize()?.width).toBe(650);
+    await view.close();
+  });
+
   it('reveals whole lines in reading order, then everything', async () => {
     served = 'type';
     await page.goto(baseUrl);
