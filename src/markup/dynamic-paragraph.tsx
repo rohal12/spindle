@@ -3,10 +3,30 @@ import { findDOMNode } from 'preact/compat';
 import { useLayoutEffect, useMemo } from 'preact/hooks';
 import { ParagraphAnchor } from './optional-paragraph';
 
-export const ParagraphLayoutContext = createContext<{
-  setBlock(block: boolean): void;
-  place(): void;
-} | null>(null);
+interface ParagraphLayout {
+  setBlock(part: object, block: boolean): void;
+}
+
+export const ParagraphLayoutContext = createContext<ParagraphLayout | null>(
+  null,
+);
+
+/** Report block content when the macro actually renders this fragment. */
+export function ParagraphContent({
+  block,
+  layout,
+  children,
+}: {
+  block: boolean;
+  layout: ParagraphLayout;
+  children: ComponentChildren;
+}) {
+  const part = useMemo(() => ({}), []);
+  // Set the role before Preact inserts the fragment's DOM and runs its effects.
+  layout.setBlock(part, block);
+  useLayoutEffect(() => () => layout.setBlock(part, false), [layout, part]);
+  return children;
+}
 
 /** A stable portal target whose content can move between paragraph runs. */
 function paragraphPart(place: () => void) {
@@ -17,7 +37,7 @@ function paragraphPart(place: () => void) {
   target.append(start, end);
   const insertDetached = target.insertBefore.bind(target);
 
-  let block = false;
+  const blocks = new Set<object>();
   function* nodes() {
     for (let node = start.nextSibling; node && node !== end;) {
       const next = node.nextSibling;
@@ -62,7 +82,7 @@ function paragraphPart(place: () => void) {
       end.remove();
     },
     get block() {
-      return block;
+      return blocks.size > 0;
     },
     get hasContent() {
       for (const node of nodes()) {
@@ -75,10 +95,14 @@ function paragraphPart(place: () => void) {
       return false;
     },
     layout: {
-      setBlock(value: boolean) {
-        block = value;
+      setBlock(part: object, block: boolean) {
+        const wasBlock = blocks.size > 0;
+        if (block) blocks.add(part);
+        else blocks.delete(part);
+        // A role change can leave the same DOM in place. Reconcile after
+        // Preact finishes the update even if there is no insertion to hook.
+        if (wasBlock !== blocks.size > 0) queueMicrotask(place);
       },
-      place,
     },
   };
 }

@@ -22,7 +22,10 @@ import {
   renderNodes as _renderNodes,
   renderInlineNodes,
 } from './markup/render';
-import { ParagraphLayoutContext } from './markup/dynamic-paragraph';
+import {
+  ParagraphContent,
+  ParagraphLayoutContext,
+} from './markup/dynamic-paragraph';
 import { hasMarkdownBlocks, showsBlocks } from './markup/paragraphs';
 import type { ASTNode } from './markup/ast';
 import { executeMutation, readState } from './execute-mutation';
@@ -186,8 +189,6 @@ export function defineMacro<const P extends readonly ParameterDef[] = []>(
     const inIteration = useContext(ItemEditContext);
     const renderOptions = useRenderOptions();
     const layout = useContext(ParagraphLayoutContext);
-    layout?.setBlock(false);
-    useLayoutEffect(() => layout?.place(), [layout]);
     const renderNodes = (
       nodes: ASTNode[],
       options?: {
@@ -205,23 +206,26 @@ export function defineMacro<const P extends readonly ParameterDef[] = []>(
           (hasMarkdownBlocks(nodes) ||
             showsBlocks(nodes, settings.widgetChildren, settings.nobr));
         if (block) {
-          layout.setBlock(true);
           settings.inline = false;
           settings.flow = true;
         }
-        return h(
-          ParagraphLayoutContext.Provider,
-          { value: null },
-          h(
-            InlineContext.Provider,
-            { value: settings.inline },
+        return h(ParagraphContent, {
+          block,
+          layout,
+          children: h(
+            ParagraphLayoutContext.Provider,
+            { value: null },
             h(
-              FlowContext.Provider,
-              { value: settings.flow },
-              _renderNodes(nodes, settings),
+              InlineContext.Provider,
+              { value: settings.inline },
+              h(
+                FlowContext.Provider,
+                { value: settings.flow },
+                _renderNodes(nodes, settings),
+              ),
             ),
           ),
-        );
+        });
       }
       const content = _renderNodes(nodes, settings);
       // The macros in inline content render inline too (#982)

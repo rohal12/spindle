@@ -441,6 +441,30 @@ describe('paragraphs around block macros (#982)', () => {
     );
   });
 
+  it('reflows only when a custom macro renders its block body (#999)', async () => {
+    window.Story.defineMacro({
+      name: 'optionalbody',
+      block: true,
+      merged: true,
+      render: ({ children = [] }, ctx) => {
+        const body = ctx.renderNodes(children);
+        return ctx.evaluate!('$on') ? body : null;
+      },
+    });
+    const el = mount(
+      'Before {optionalbody}\n# Heading\n{/optionalbody} after.',
+    );
+    expect(fold(el.innerHTML)).toBe(
+      '<p>Before</p><h1>Heading</h1><p>after.</p>',
+    );
+    await act(async () => useStoryStore.getState().setVariable('on', false));
+    expect(fold(el.innerHTML)).toBe('<p>Before after.</p>');
+    await act(async () => useStoryStore.getState().setVariable('on', true));
+    expect(fold(el.innerHTML)).toBe(
+      '<p>Before</p><h1>Heading</h1><p>after.</p>',
+    );
+  });
+
   it.each([
     ['meter 1 2', 'macro-meter'],
     ['settings-controls', 'settings-controls'],
