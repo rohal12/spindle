@@ -35,6 +35,86 @@ const html = storyHtml({
 });
 
 describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
+  it('installs the body between parser-blocking and deferred head scripts (#1021)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$phases = window.phases',
+        Start: 'Ready',
+      }).replace(
+        '<body>',
+        `<head>
+        <script>
+          window.phases = [];
+          window.recordPhase = () => window.phases.push([
+            document.readyState, document.body?.id ?? null,
+            !!document.querySelector('tw-storydata')
+          ]);
+          window.recordPhase();
+        </script>
+        <script defer src="data:text/javascript,window.recordPhase()"></script>
+        <script type="module">window.recordPhase();</script>
+      </head><body id="story-body">`,
+      ),
+    });
+    try {
+      expect(await session.get(['phases'])).toEqual({
+        phases: [
+          ['loading', null, false],
+          ['interactive', 'story-body', true],
+          ['interactive', 'story-body', true],
+        ],
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('honors cancelled and uncancelled native form resets in packaged play (#1022)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$name = "Alice"\n$beforeReset = []',
+        Start: `<form id="controls">{textbox $name}<input value="Alice"></form>
+          {button "Cancel reset"}{do}
+            const form = document.querySelector('#controls');
+            const native = form.querySelector('input:last-child');
+            native.value = 'Bob';
+            form.addEventListener('reset', (event) => {
+              Story.set('beforeReset', Array.from(form.elements, el => el.value));
+              event.preventDefault();
+            }, { once: true });
+            form.reset();
+          {/do}{/button}
+          {button "Reset"}{do}document.querySelector('#controls').reset();{/do}{/button}`,
+      }),
+    });
+    try {
+      const { actions } = await session.observe();
+      await session.step(
+        actions.find(({ type }) => type === 'textbox')!.id,
+        'Bob',
+      );
+      const cancelled = await session.step(
+        actions.find(({ label }) => label === 'Cancel reset')!.id,
+      );
+      expect(await session.get(['name', 'beforeReset'])).toEqual({
+        name: 'Bob',
+        beforeReset: ['Bob', 'Bob'],
+      });
+      expect(cancelled.text).toContain('[textbox $name: "Bob"]');
+      expect(cancelled.text).toContain('[input: "Bob"]');
+      const reset = await session.step(
+        actions.find(({ label }) => label === 'Reset')!.id,
+      );
+      expect(await session.get(['name'])).toEqual({ name: 'Alice' });
+      expect(reset.text).toContain('[textbox $name: "Alice"]');
+      expect(reset.text).toContain('[input: "Alice"]');
+    } finally {
+      await session.close();
+    }
+  });
+
   it('only exposes earlier head assets to classic scripts (#941)', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'spindle-head-order-'));
     try {

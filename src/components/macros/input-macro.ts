@@ -4,6 +4,7 @@ import { defineMacro, type MacroContext } from '../../define-macro';
 import { useStoryStore } from '../../store';
 import { subscribeVariableWrites } from '../../utils/variable-writes';
 import { batchControlValues } from '../../utils/control-bindings';
+import { headlessResetEvents } from '../../utils/form-reset-events';
 import {
   actionAttributes,
   useControlAction,
@@ -21,9 +22,8 @@ export const VARIABLE_PARAMETER = {
 type FormControl = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
 
 interface ResetReader {
-  element: FormControl;
   prepare: () => {
-    read: (snapshot: FormControl) => () => void;
+    capture: () => () => void;
     off: () => void;
   };
 }
@@ -32,11 +32,24 @@ const formResets = new WeakMap<
   {
     readers: Set<ResetReader>;
     reset: (event: Event) => void;
+    capture: () => void;
     view: Window | null;
   }
 >();
 
 const pendingResets: (() => void)[] = [];
+const observedResetPrototypes = new WeakSet<HTMLFormElement>();
+
+/** Capture script-driven resets before a render can replace the native values. */
+function observeResetMethod(prototype: HTMLFormElement): void {
+  if (observedResetPrototypes.has(prototype)) return;
+  observedResetPrototypes.add(prototype);
+  const reset = prototype.reset;
+  prototype.reset = function () {
+    reset.call(this);
+    formResets.get(this)?.capture();
+  };
+}
 
 /** Apply native resets in dispatch order, in one binding transaction. */
 function queueFormReset(restore: () => void): void {
@@ -62,8 +75,13 @@ function subscribeFormReset(
   if (!subscription) {
     const readers = new Set<ResetReader>();
     const view = form.ownerDocument.defaultView;
+    let previous: (() => void) | undefined;
     const reset = (event: Event) => {
-      if (event.target !== form) return;
+      if (
+        event.target !== form ||
+        !(event.isTrusted || headlessResetEvents.has(event))
+      )
+        return;
       // Start before document and form capture handlers can write bindings.
       // A detached form has no window in its reset event path.
       if (
@@ -72,50 +90,27 @@ function subscribeFormReset(
         event.composedPath().includes(view)
       )
         return;
-      const pending = Array.from(readers, (reader) => ({
-        reader,
-        ...reader.prepare(),
-      }));
-      const takeSnapshot = () => {
-        // A detached form applies native number sanitization, select
-        // fallback and radio grouping to the defaults from this event.
-        const snapshot = form.ownerDocument.createElement('form');
-        const restoreDefaults = snapshot.reset.bind(snapshot);
-        const controls = pending.map(({ reader, read }) => {
-          const element = reader.element.cloneNode(true) as FormControl;
-          element.removeAttribute('form');
-          snapshot.appendChild(element);
-          return { read, element };
-        });
-        restoreDefaults();
-        return controls;
+      // Finish reading the previous default action before another reset of
+      // this form can replace its values in the same task.
+      previous?.();
+      const pending = Array.from(readers, (reader) => reader.prepare());
+      let commits: (() => void)[] = [];
+      const capture = () => {
+        if (previous !== capture || event.eventPhase !== 0) return;
+        previous = undefined;
+        if (!event.defaultPrevented)
+          commits = pending.map((reader) => reader.capture());
       };
-      let controls = takeSnapshot();
-      const path = event.composedPath();
-      const end = path[path.length - 1];
-      const afterHandlers = (current: Event) => {
-        if (
-          current === event &&
-          (current.currentTarget === end || current.cancelBubble) &&
-          !event.defaultPrevented
-        )
-          controls = takeSnapshot();
-      };
-      // Include changes to defaults made by reset handlers before the
-      // native action, including when bubbling stops short of the window.
-      for (const target of path)
-        target.addEventListener('reset', afterHandlers);
+      previous = capture;
       queueFormReset(() => {
-        for (const target of path)
-          target.removeEventListener('reset', afterHandlers);
+        capture();
         for (const { off } of pending) off();
-        if (event.defaultPrevented) return;
-        const commits = controls.map(({ read, element }) => read(element));
         for (const commit of commits) commit();
       });
     };
-    subscription = { readers, reset, view };
+    subscription = { readers, reset, capture: () => previous?.(), view };
     formResets.set(form, subscription);
+    observeResetMethod((view?.HTMLFormElement ?? HTMLFormElement).prototype);
     view?.addEventListener('reset', reset, true);
     form.addEventListener('reset', reset, true);
   }
@@ -226,7 +221,6 @@ export function useVariableAction(
       element,
       form,
       off: subscribeFormReset(form, {
-        element,
         prepare: () => {
           const before = resetValue.current.get!();
           let changed = false;
@@ -242,14 +236,12 @@ export function useVariableAction(
               offWrite();
               offStore();
             },
-            read: (snapshot) => {
-              // Decide before any reset commits, including other controls of
-              // this binding. No-op writes and changes away and back count too.
+            capture: () => {
               const value = changed
                 ? undefined
                 : unselected
                   ? unselected.value
-                  : resetValue.current.read!(snapshot);
+                  : resetValue.current.read!(element);
               return () => {
                 if (control.current !== element || element.form !== form)
                   return;

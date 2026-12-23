@@ -405,21 +405,21 @@ it.each([undefined, 'Author'])(
   },
 );
 
-it.each([false, true])(
-  'commits reset defaults with stopPropagation=%s (#1008)',
-  async (stopPropagation) => {
+it.each(['continue', 'stopPropagation', 'stopImmediatePropagation'] as const)(
+  'commits reset defaults with %s (#1008, #1015)',
+  async (propagation) => {
     await boot({
       StoryVariables: '$name = "Alice"',
       Start: '<form>{textbox $name}<input id="native" value="Alice"></form>',
     });
-    await page.evaluate((stopPropagation) => {
+    await page.evaluate((propagation) => {
       const form = document.querySelector('form')!;
       const inputs = form.querySelectorAll('input');
       form.addEventListener(
         'reset',
         (event) => {
           for (const input of inputs) input.defaultValue = 'Betty';
-          if (stopPropagation) event.stopPropagation();
+          if (propagation !== 'continue') event[propagation]();
         },
         { once: true },
       );
@@ -428,7 +428,7 @@ it.each([false, true])(
         input.value = input.value;
         input.defaultValue = 'Carol';
       }
-    }, stopPropagation);
+    }, propagation);
     await page.waitForFunction(() => Story.get('name') === 'Betty');
     expect(await page.locator('form input').first().inputValue()).toBe('Betty');
     expect(await page.locator('#native').inputValue()).toBe('Betty');
@@ -436,6 +436,39 @@ it.each([false, true])(
     await page.waitForFunction(() => Story.get('name') === 'Carol');
   },
 );
+
+it('ignores synthetic reset notifications while honoring a reset button (#1016)', async () => {
+  await boot({
+    StoryVariables: '$name = "Alice"',
+    Start: '<form>{textbox $name}<button type="reset">Reset</button></form>',
+  });
+  const input = page.locator('form input');
+  await input.fill('Bob');
+  await page.evaluate(async () => {
+    document
+      .querySelector('form')!
+      .dispatchEvent(new Event('reset', { bubbles: true, cancelable: true }));
+    await Story.waitForActions();
+  });
+  expect(await input.inputValue()).toBe('Bob');
+  expect(await page.evaluate(() => Story.get('name'))).toBe('Bob');
+  await page.getByRole('button', { name: 'Reset' }).click();
+  await page.waitForFunction(() => Story.get('name') === 'Alice');
+});
+
+it('masks password values and reports the empty placeholder in observations (#1020)', async () => {
+  await boot({ Start: '<input type="password" placeholder="Enter password">' });
+  const input = page.locator('input[type=password]');
+  const observe = () => page.evaluate(() => Story.observe().text);
+  expect(await observe()).toContain(
+    '[password: "", placeholder: "Enter password"]',
+  );
+  await input.fill('sample-secret');
+  const text = await observe();
+  expect(text).toContain('[password: "••••••"]');
+  expect(text).not.toContain('sample-secret');
+  expect(text).not.toContain('Enter password');
+});
 
 it('observes long interior preformatted whitespace without a quadratic stall (#792)', async () => {
   const line = '  a' + ' '.repeat(120_000) + 'z';

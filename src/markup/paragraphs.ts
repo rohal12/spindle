@@ -169,13 +169,7 @@ function includesInline(node: MacroNode): boolean {
 
 /** The target an include will evaluate in its render scope. */
 function isComputedInclude(node: MacroNode): boolean {
-  if (
-    node.name.toLowerCase() !== 'include' ||
-    !isBuiltin(node) ||
-    node.className ||
-    node.id
-  )
-    return false;
+  if (node.name.toLowerCase() !== 'include' || !isBuiltin(node)) return false;
   try {
     const { inline, passage } = splitIncludeFlag(node.rawArgs);
     return !inline && !!passage && passageTarget(passage).kind === 'expression';

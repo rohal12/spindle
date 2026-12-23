@@ -21,6 +21,7 @@ import {
   LocalsUpdateContext,
   renderNodes as _renderNodes,
   renderInlineNodes,
+  type RenderOptions,
 } from './markup/render';
 import {
   ParagraphContent,
@@ -100,7 +101,10 @@ export interface MacroContext<A = MacroArgs> {
   wrap: (content: ComponentChildren) => VNode<any>;
   useAction: (opts: UseActionOptions) => string;
   h: typeof h;
-  renderNodes: typeof _renderNodes;
+  renderNodes: (
+    nodes: ASTNode[],
+    options?: RenderOptions & { wrap?: boolean },
+  ) => ComponentChildren;
   renderInlineNodes: typeof renderInlineNodes;
   hooks: {
     useState: typeof useState;
@@ -197,26 +201,23 @@ export function defineMacro<const P extends readonly ParameterDef[] = []>(
             renderInlineNodes(nodes),
           )
         : renderInlineNodes(nodes);
-    const renderNodes = (
-      nodes: ASTNode[],
-      options?: {
-        nobr?: boolean;
-        locals?: Record<string, unknown>;
-        inline?: boolean;
-        raw?: boolean;
-      },
-    ) => {
-      const settings = { ...renderOptions, ...options };
+    const renderNodes: MacroContext['renderNodes'] = (nodes, options) => {
+      const { wrap, ...settings } = { ...renderOptions, ...options };
+      const block =
+        !options?.inline &&
+        !settings.raw &&
+        (layout !== null || (!!wrap && !settings.inline)) &&
+        (hasMarkdownBlocks(nodes) ||
+          showsBlocks(nodes, settings.widgetChildren, settings.nobr));
+      if (block) {
+        settings.inline = false;
+        settings.flow = true;
+      }
+      const rendered = _renderNodes(nodes, settings);
+      const content = wrap
+        ? wrapContent(className, id, rendered, block)
+        : rendered;
       if (layout) {
-        const block =
-          !options?.inline &&
-          !settings.raw &&
-          (hasMarkdownBlocks(nodes) ||
-            showsBlocks(nodes, settings.widgetChildren, settings.nobr));
-        if (block) {
-          settings.inline = false;
-          settings.flow = true;
-        }
         return h(ParagraphContent, {
           block,
           layout,
@@ -226,16 +227,11 @@ export function defineMacro<const P extends readonly ParameterDef[] = []>(
             h(
               InlineContext.Provider,
               { value: settings.inline },
-              h(
-                FlowContext.Provider,
-                { value: settings.flow },
-                _renderNodes(nodes, settings),
-              ),
+              h(FlowContext.Provider, { value: settings.flow }, content),
             ),
           ),
         });
       }
-      const content = _renderNodes(nodes, settings);
       // The macros in inline content render inline too (#982)
       return options?.inline && !renderOptions.inline
         ? h(InlineContext.Provider, { value: true }, content)

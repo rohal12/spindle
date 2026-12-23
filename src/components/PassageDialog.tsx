@@ -171,7 +171,9 @@ export function PassageDialog({
       namedHeading = undefined;
     };
     const sync = () => {
-      const heading = body.querySelector<HTMLElement>('h1, h2, h3, h4, h5, h6');
+      const heading = Array.from(
+        body.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6'),
+      ).find((candidate) => candidate.closest('.dialog-panel') === panel);
       if (heading !== namedHeading) clearGeneratedId();
       if (heading) {
         if (!heading.id) {

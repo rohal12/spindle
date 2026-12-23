@@ -6,14 +6,16 @@ export function display(value: unknown): string {
 }
 
 /**
- * `content` in a `<span>` carrying `className` and `id`, or in a fragment if
+ * `content` in an element carrying `className` and `id`, or in a fragment if
  * it has neither.
  */
 export function wrapContent(
   className: string | undefined,
   id: string | undefined,
   content: ComponentChildren,
+  block = false,
 ): VNode<any> {
-  if (className || id) return h('span', { id, class: className }, content);
+  if (className || id)
+    return h(block ? 'div' : 'span', { id, class: className }, content);
   return h(Fragment, null, content);
 }

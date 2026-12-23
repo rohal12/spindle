@@ -111,6 +111,8 @@ function controlMarker(el: Element): string {
     variable && !variable.startsWith('$') ? `$${variable}` : variable;
   const label = `${type}${name ? ` ${name}` : ''}`;
   const value = own.value ?? '';
+  if (el.localName === 'input' && own.type === 'password' && value !== '')
+    return `[${label}: ${formatValue('••••••')}]`;
   if ((type === 'radiobutton' || type === 'radio') && own.value !== undefined) {
     return `[${label} = ${formatValue(value)}: ${own.checked ? 'selected' : 'unselected'}]`;
   }

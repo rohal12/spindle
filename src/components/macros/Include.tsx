@@ -79,17 +79,20 @@ defineMacro({
 
     const nobr = passage.tags.includes('nobr');
     const content = inline
-      ? ctx.renderInlineNodes(ast)
-      : ctx.renderNodes(ast, nobr ? { nobr: true } : undefined);
+      ? ctx.wrap(ctx.renderInlineNodes(ast))
+      : ctx.renderNodes(ast, {
+          ...(nobr && { nobr }),
+          wrap: !!(ctx.id || ctx.className),
+        });
 
-    return ctx.wrap(
+    return (
       <IncludeDepth.Provider value={depth + 1}>
         {nobr ? (
           <NobrContext.Provider value={true}>{content}</NobrContext.Provider>
         ) : (
           content
         )}
-      </IncludeDepth.Provider>,
+      </IncludeDepth.Provider>
     );
   },
 });
