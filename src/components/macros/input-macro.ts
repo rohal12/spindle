@@ -94,15 +94,20 @@ function subscribeFormReset(
       const path = event.composedPath();
       const end = path[path.length - 1];
       const afterHandlers = (current: Event) => {
-        if (current !== event) return;
-        end?.removeEventListener('reset', afterHandlers);
-        if (!event.defaultPrevented) controls = takeSnapshot();
+        if (
+          current === event &&
+          (current.currentTarget === end || current.cancelBubble) &&
+          !event.defaultPrevented
+        )
+          controls = takeSnapshot();
       };
       // Include changes to defaults made by reset handlers before the
-      // native action, then keep that snapshot until the binding transaction.
-      end?.addEventListener('reset', afterHandlers);
+      // native action, including when bubbling stops short of the window.
+      for (const target of path)
+        target.addEventListener('reset', afterHandlers);
       queueFormReset(() => {
-        end?.removeEventListener('reset', afterHandlers);
+        for (const target of path)
+          target.removeEventListener('reset', afterHandlers);
         for (const { off } of pending) off();
         if (event.defaultPrevented) return;
         const commits = controls.map(({ read, element }) => read(element));

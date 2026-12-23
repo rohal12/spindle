@@ -133,8 +133,11 @@ function registerHeadModuleHooks(): (update: ModuleUpdate) => Promise<void> {
 }
 
 /** Compile content attributes in the same realm as the authored head code. */
-function installScriptHandlers(script: HTMLScriptElement): void {
-  if (happyDomSettings()?.enableJavaScriptEvaluation !== false) return;
+function installScriptHandlers(
+  script: HTMLScriptElement,
+  base: string,
+): boolean {
+  if (happyDomSettings()?.enableJavaScriptEvaluation !== false) return false;
   for (const name of ['onload', 'onerror'] as const) {
     let source: string | null | undefined;
     let handler: unknown = null;
@@ -150,7 +153,9 @@ function installScriptHandlers(script: HTMLScriptElement): void {
               handler = runInThisContext(
                 `(function ${name}(event) {\n${source}\n})`,
                 {
-                  filename: script.baseURI,
+                  filename: base,
+                  importModuleDynamically:
+                    constants.USE_MAIN_CONTEXT_DEFAULT_LOADER,
                 },
               ).bind(script);
             } catch (error) {
@@ -171,6 +176,7 @@ function installScriptHandlers(script: HTMLScriptElement): void {
       },
     });
   }
+  return true;
 }
 
 function happyDomSettings() {
@@ -732,7 +738,11 @@ async function initializeHead(
     const module = kind === 'module';
     if (!module && script.noModule) continue;
     if (!isJavaScriptType(type)) continue;
-    if (external) installScriptHandlers(script);
+    if (external) {
+      const handlerBase = document.baseURI;
+      if (installScriptHandlers(script, handlerBase))
+        await update({ url: handlerBase });
+    }
     const async = (module || external) && script.async;
     // Blocking scripts wait for earlier sheets. Later sheets resolve their
     // URLs after preceding classic scripts have had a chance to change <base>.

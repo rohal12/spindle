@@ -196,6 +196,31 @@ it('starts async modules during parsing and waits for them only at window load (
   }
 });
 
+it('resolves dynamic imports from script resource handlers against the document base (#1007)', async () => {
+  const session = await openPlaySession({
+    trusted: true,
+    html: html(`
+      <script type="importmap">{"imports":{"feature":"./value.js"}}</script>
+      <script type="module" src="../selected/main.js"
+              onload="globalThis.handlerImport = import('feature')"></script>
+    `).replace(
+      '</tw-storydata>',
+      `<script type="text/twine-javascript" role="script">
+        Story.deferRender();
+        globalThis.handlerImport.then(
+          ({ value }) => Story.set('health', value),
+          (error) => Story.set('health', error.code || error.message),
+        ).finally(() => Story.ready());
+      </script></tw-storydata>`,
+    ),
+  });
+  try {
+    expect((await session.observe()).text).toBe('Health: 73');
+  } finally {
+    await session.close();
+  }
+});
+
 it('resolves static and dynamic imports through head import maps in script order (#1006)', async () => {
   const session = await openPlaySession({
     trusted: true,
