@@ -92,6 +92,10 @@ beforeEach(() => {
   clearWidgets();
   registerWidgetDefinitions(parseMarkup(WIDGETS), 'Widgets');
   registerWidgetDefinitions(parseMarkup(WIDGETS), 'Widgets');
+  registerWidgetDefinitions(
+    parseMarkup('{widget "relay"}{aside}{@children}{/aside}{/widget}'),
+    'Relay',
+  );
   window.Story.defineMacro({
     name: 'quote',
     block: true,
@@ -396,6 +400,44 @@ describe('paragraphs around block macros (#982)', () => {
   it('keeps an explicit inline include inside a sentence (#987)', () => {
     expect(html('Before.\n{include "Checklist" inline}\nAfter.')).toBe(
       '<p>Before. - First - Second After.</p>',
+    );
+  });
+
+  it('reflows a computed include when its target changes (#997)', async () => {
+    const el = mount(
+      '{set $target = "Heading"}\nBefore {include $target} after{act}.',
+    );
+    const content = () => fold(el.innerHTML);
+    expect(content()).toBe('<p>Before</p><h2>Heading Ann</h2><p>after.</p>');
+    expect(acted).toBe(1);
+    await act(async () =>
+      useStoryStore.getState().setVariable('target', 'Single'),
+    );
+    expect(content()).toBe('<p>Before Included. after.</p>');
+    await act(async () =>
+      useStoryStore.getState().setVariable('target', 'Checklist'),
+    );
+    expect(content()).toBe(
+      '<p>Before</p><ul> <li>First</li> <li>Second</li> </ul><p>after.</p>',
+    );
+    expect(acted).toBe(1);
+  });
+
+  it.each(['aside', 'relay', 'plain'])(
+    'renders blocks passed through %s beside prose (#998, #999)',
+    (macro) => {
+      expect(html(`Before {${macro}}\n# Heading\n{/${macro}} after.`)).toBe(
+        '<p>Before</p><h1>Heading</h1><p>after.</p>',
+      );
+      expect(html(`Before {${macro}}words{/${macro}} after.`)).toBe(
+        '<p>Before words after.</p>',
+      );
+    },
+  );
+
+  it('honors inline rendering requested by a custom block macro (#999)', () => {
+    expect(html('Before {inlined}\n# Heading\n{/inlined} after.')).toBe(
+      '<p>Before <i> # Heading </i> after.</p>',
     );
   });
 

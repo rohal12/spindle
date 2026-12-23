@@ -16,11 +16,14 @@ import { ItemEditContext, runAsItemEdit } from './utils/control-edits';
 import { useMergedLocals } from './hooks/use-merged-locals';
 import { useRenderOptions } from './hooks/use-render-options';
 import {
+  FlowContext,
   InlineContext,
   LocalsUpdateContext,
   renderNodes as _renderNodes,
   renderInlineNodes,
 } from './markup/render';
+import { ParagraphLayoutContext } from './markup/dynamic-paragraph';
+import { hasMarkdownBlocks, showsBlocks } from './markup/paragraphs';
 import type { ASTNode } from './markup/ast';
 import { executeMutation, readState } from './execute-mutation';
 import { evaluateDisplay } from './expression';
@@ -182,6 +185,9 @@ export function defineMacro<const P extends readonly ParameterDef[] = []>(
     const { update, getValues } = useContext(LocalsUpdateContext);
     const inIteration = useContext(ItemEditContext);
     const renderOptions = useRenderOptions();
+    const layout = useContext(ParagraphLayoutContext);
+    layout?.setBlock(false);
+    useLayoutEffect(() => layout?.place(), [layout]);
     const renderNodes = (
       nodes: ASTNode[],
       options?: {
@@ -191,7 +197,33 @@ export function defineMacro<const P extends readonly ParameterDef[] = []>(
         raw?: boolean;
       },
     ) => {
-      const content = _renderNodes(nodes, { ...renderOptions, ...options });
+      const settings = { ...renderOptions, ...options };
+      if (layout) {
+        const block =
+          !options?.inline &&
+          !settings.raw &&
+          (hasMarkdownBlocks(nodes) ||
+            showsBlocks(nodes, settings.widgetChildren, settings.nobr));
+        if (block) {
+          layout.setBlock(true);
+          settings.inline = false;
+          settings.flow = true;
+        }
+        return h(
+          ParagraphLayoutContext.Provider,
+          { value: null },
+          h(
+            InlineContext.Provider,
+            { value: settings.inline },
+            h(
+              FlowContext.Provider,
+              { value: settings.flow },
+              _renderNodes(nodes, settings),
+            ),
+          ),
+        );
+      }
+      const content = _renderNodes(nodes, settings);
       // The macros in inline content render inline too (#982)
       return options?.inline && !renderOptions.inline
         ? h(InlineContext.Provider, { value: true }, content)

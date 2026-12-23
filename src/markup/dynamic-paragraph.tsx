@@ -1,0 +1,177 @@
+import { createContext, createPortal, type ComponentChildren } from 'preact';
+import { findDOMNode } from 'preact/compat';
+import { useLayoutEffect, useMemo } from 'preact/hooks';
+import { ParagraphAnchor } from './optional-paragraph';
+
+export const ParagraphLayoutContext = createContext<{
+  setBlock(block: boolean): void;
+  place(): void;
+} | null>(null);
+
+/** A stable portal target whose content can move between paragraph runs. */
+function paragraphPart(place: () => void) {
+  const target = document.createDocumentFragment();
+  const start = document.createTextNode('');
+  const end = document.createTextNode('');
+  const paragraph = document.createElement('p');
+  target.append(start, end);
+  const insertDetached = target.insertBefore.bind(target);
+
+  let block = false;
+  function* nodes() {
+    for (let node = start.nextSibling; node && node !== end;) {
+      const next = node.nextSibling;
+      yield node;
+      node = next;
+    }
+  }
+  target.insertBefore = (node, reference) => {
+    const before = Array.from(nodes()).includes(reference as ChildNode)
+      ? reference!
+      : end;
+    const parent = before.parentNode!;
+    if (parent === target) insertDetached(node, before);
+    else parent.insertBefore(node, before);
+    place();
+    return node;
+  };
+  const move = (parent: Node, before: ChildNode | null) => {
+    if (end.parentNode !== parent || end.nextSibling !== before) {
+      for (const node of [start, ...nodes(), end]) {
+        // On browsers with state-preserving moves, keep focus and other
+        // state when reflowing already-connected elements.
+        if (
+          parent instanceof Element &&
+          parent.moveBefore &&
+          parent.isConnected &&
+          node.isConnected
+        )
+          parent.moveBefore(node, before);
+        else parent.insertBefore(node, before);
+      }
+    }
+    return start;
+  };
+  return {
+    target,
+    paragraph,
+    move,
+    dispose() {
+      paragraph.remove();
+      start.remove();
+      end.remove();
+    },
+    get block() {
+      return block;
+    },
+    get hasContent() {
+      for (const node of nodes()) {
+        if (
+          node.nodeType === Node.ELEMENT_NODE ||
+          /[^ \t\r\n]/.test(node.nodeValue ?? '')
+        )
+          return true;
+      }
+      return false;
+    },
+    layout: {
+      setBlock(value: boolean) {
+        block = value;
+      },
+      place,
+    },
+  };
+}
+
+/** Split around the macros that currently produce block content. */
+export function DynamicParagraph({
+  parts,
+}: {
+  parts: { children: ComponentChildren; dynamic: boolean }[];
+}) {
+  // Each part stays mounted while its neighbors switch between inline and
+  // block output. Moving the output also preserves input DOM and local state.
+  const { sections, setAnchor, place, dispose } = useMemo(() => {
+    let anchor: ChildNode | null = null;
+    let observer: MutationObserver | undefined;
+    const sections = parts.map(() => paragraphPart(place));
+    function place() {
+      const parent = anchor?.parentNode;
+      if (!anchor || !(parent instanceof Element)) return;
+      const used = new Set<HTMLParagraphElement>();
+      let before = anchor;
+      for (let i = sections.length - 1; i >= 0;) {
+        const section = sections[i]!;
+        if (section.block) {
+          before = section.move(parent, before);
+          i--;
+          continue;
+        }
+        const end = i;
+        let hasContent = false;
+        do {
+          hasContent = sections[i]!.hasContent || hasContent;
+          i--;
+        } while (i >= 0 && !sections[i]!.block);
+        if (!hasContent) {
+          for (let j = end; j > i; j--)
+            before = sections[j]!.move(parent, before);
+          continue;
+        }
+        const { paragraph } = sections[i + 1]!;
+        used.add(paragraph);
+        if (paragraph.parentNode !== parent || paragraph.nextSibling !== before)
+          parent.insertBefore(paragraph, before);
+        let next: ChildNode | null = null;
+        for (let j = end; j > i; j--) next = sections[j]!.move(paragraph, next);
+        before = paragraph;
+      }
+      for (const { paragraph } of sections) {
+        if (!used.has(paragraph)) paragraph.remove();
+      }
+    }
+    return {
+      sections,
+      place,
+      setAnchor(instance: ParagraphAnchor | null) {
+        observer?.disconnect();
+        anchor = instance && (findDOMNode(instance) as ChildNode | null);
+        if (anchor?.parentNode) {
+          place();
+          observer = new MutationObserver(place);
+          observer.observe(anchor.parentNode, {
+            childList: true,
+            characterData: true,
+            subtree: true,
+          });
+        }
+      },
+      dispose() {
+        observer?.disconnect();
+        for (const section of sections) section.dispose();
+      },
+    };
+  }, [parts.length]);
+
+  useLayoutEffect(place);
+  useLayoutEffect(() => dispose, [dispose]);
+
+  return (
+    <>
+      {parts.map(({ children, dynamic }, i) => {
+        const { layout, target } = sections[i]!;
+        return createPortal(
+          dynamic ? (
+            <ParagraphLayoutContext.Provider value={layout}>
+              {children}
+            </ParagraphLayoutContext.Provider>
+          ) : (
+            children
+          ),
+          target,
+        );
+      })}
+      <ParagraphAnchor ref={setAnchor} />
+    </>
+  );
+}

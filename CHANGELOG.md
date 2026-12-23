@@ -23,6 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Computed includes, widget slots, and custom block macros preserve Markdown blocks beside prose (#997, #998, #999).
+- Headless play honors CSS `@supports` groups and dispatches external script load events on their elements (#1000, #1001).
+- Same-task form resets apply in order when forms share a bound variable (#1002).
 - Markdown lists, headings and other blocks inside conditionals and loops keep their formatting beside prose (#992).
 - Headless play expands stylesheet imports when head links are added or changed and fires one load event per source (#993).
 - External classic async scripts in the head allow parsing to continue and finish before window load in headless play (#994).

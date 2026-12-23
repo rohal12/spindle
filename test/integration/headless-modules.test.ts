@@ -28,6 +28,7 @@ const sources: Record<string, string> = {
   '/assets/cycle-b.js': `import { a } from './cycle-a.js';
     export const b = 2; export function read() { return a; }`,
   '/assets/throws.js': `throw new Error('author module failed');`,
+  '/assets/suspended.js': `await new Promise(resolve => { window.resumeModule = resolve; });`,
   '/assets/classic.js': `globalThis.headValue = 10;`,
   '/assets/classic-import.js': `globalThis.classicImport = import('./value.js').then(m => m.value);`,
   '/assets/config.json': '{"score":7}',
@@ -94,6 +95,40 @@ function html(head: string): string {
     `<head><base href="${base}/assets/">${head}</head><body>`,
   );
 }
+
+it('fires load on retained external script elements before window load (#1001)', async () => {
+  const session = await openPlaySession({
+    trusted: true,
+    html: html(`
+      <script>
+        const completed = [];
+        document.addEventListener('load', event => {
+          if (event.target.localName !== 'script') return;
+          if (document.currentScript !== null || event.bubbles || event.cancelable) return;
+          if (event.target.id === 'classic' && globalThis.headValue !== 10) return;
+          if (event.target.id === 'module' && globalThis.headValue !== 73) return;
+          if (event.target.id === 'suspended') window.resumeModule();
+          completed.push(event.target.id);
+        }, true);
+        window.addEventListener('load', () => {
+          Story.set('health', completed.sort().join('/'));
+        });
+      </script>
+      <script id="classic" src="classic.js"></script>
+      <script id="defer" defer src="classic.js"></script>
+      <script id="async" async src="async.js"></script>
+      <script id="module" type="module" src="main.js"></script>
+      <script id="suspended" type="module" src="suspended.js"></script>
+    `),
+  });
+  try {
+    expect((await session.observe()).text).toBe(
+      'Health: async/classic/defer/module/suspended',
+    );
+  } finally {
+    await session.close();
+  }
+});
 
 it('continues parsing while an async classic script loads and runs it before window load (#994)', async () => {
   const session = await openPlaySession({

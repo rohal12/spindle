@@ -31,10 +31,12 @@ import { authorElement, isHtmlEncoding } from './html-integration';
 import { svgTagName, svgAttributeName, mathAttributeName } from './svg-names';
 import { parseMarkup } from './parse';
 import { OptionalParagraph } from './optional-paragraph';
+import { DynamicParagraph } from './dynamic-paragraph';
 import {
   BLANK_LINE_RE,
   hasMarkdownBlocks,
   isBlankText,
+  hasDynamicParagraphRole,
   isSetupMacro,
   macroBodies,
   mayShowNothing,
@@ -547,11 +549,23 @@ function paragraphVnodes(
       typeof child === 'string' ? child : (ph.placed!.get(child)?.node ?? null),
     );
     const owner = paragraphOwner(parts);
-    if (owner === 'paragraph')
-      result.push(
-        h(mayShowNothing(parts) ? OptionalParagraph : 'p', null, run),
-      );
-    else if (owner === 'bodies')
+    if (owner === 'paragraph') {
+      const dynamic = parts.map(hasDynamicParagraphRole);
+      if (dynamic.includes(true)) {
+        result.push(
+          <DynamicParagraph
+            parts={run.map((children, i) => ({
+              children,
+              dynamic: dynamic[i]!,
+            }))}
+          />,
+        );
+      } else {
+        result.push(
+          h(mayShowNothing(parts) ? OptionalParagraph : 'p', null, run),
+        );
+      }
+    } else if (owner === 'bodies')
       result.push(...run.map((child) => ph.placed!.get(child)?.alone ?? child));
     // What shows nothing still has to run
     else result.push(...run.filter((child) => typeof child !== 'string'));

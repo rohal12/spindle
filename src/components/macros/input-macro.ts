@@ -36,6 +36,23 @@ const formResets = new WeakMap<
   }
 >();
 
+const pendingResets: (() => void)[] = [];
+
+/** Apply native resets in dispatch order, in one binding transaction. */
+function queueFormReset(restore: () => void): void {
+  if (pendingResets.length === 0) {
+    // Trusted reset events can run microtasks before their default action.
+    // A task sees the native values and the final cancellation state.
+    setTimeout(() => {
+      const resets = pendingResets.splice(0);
+      batchControlValues(() => {
+        for (const reset of resets) reset();
+      });
+    }, 0);
+  }
+  pendingResets.push(restore);
+}
+
 /** Read every reset value before any binding write can trigger a rerender. */
 function subscribeFormReset(
   form: HTMLFormElement,
@@ -59,9 +76,7 @@ function subscribeFormReset(
         reader,
         ...reader.prepare(),
       }));
-      // Trusted reset events can run microtasks before their default action.
-      // A task sees the native values and the final cancellation state.
-      setTimeout(() => {
+      queueFormReset(() => {
         for (const { off } of pending) off();
         if (event.defaultPrevented) return;
         // An unrelated store write can already have rerendered the live
@@ -77,10 +92,8 @@ function subscribeFormReset(
         });
         restoreDefaults();
         const commits = controls.map(({ read, element }) => read(element));
-        batchControlValues(() => {
-          for (const commit of commits) commit();
-        });
-      }, 0);
+        for (const commit of commits) commit();
+      });
     };
     subscription = { readers, reset, view };
     formResets.set(form, subscription);

@@ -34,6 +34,7 @@ import {
   headlessMediaParsers,
   interceptStylesheetImports,
   stylesheetMediaMatches,
+  stylesheetSupportsMatches,
 } from './headless-css';
 import { readHeadAsset } from './headless-assets';
 import { loadOptional } from './play/optional';
@@ -60,11 +61,16 @@ let booted = false;
 async function startHeadModule(
   url: string,
   onError: (error: unknown) => void,
+  external?: HTMLScriptElement,
 ): Promise<void> {
   const key = `spindle-module-${randomUUID()}`;
   const globals = globalThis as unknown as Record<string, unknown>;
+  let linked = false;
   const started = new Promise<void>((resolve) => {
-    globals[key] = resolve;
+    globals[key] = () => {
+      linked = true;
+      resolve();
+    };
   });
   const marker = `data:text/javascript,${encodeURIComponent(`globalThis[${JSON.stringify(key)}]();`)}`;
   // All static dependencies are loaded and linked before evaluation starts.
@@ -84,6 +90,9 @@ async function startHeadModule(
     ]);
   } finally {
     delete globals[key];
+    // A loaded module can still be evaluating a top-level await, or throw
+    // during evaluation. Load reports that its graph was ready to execute.
+    external?.dispatchEvent(new Event(linked ? 'load' : 'error'));
   }
 }
 
@@ -212,20 +221,25 @@ async function honorStylesheetCascade(doc: Document): Promise<void> {
       return native.call(this, root);
     };
     // Happy DOM's rule evaluator requires every alternative to match.
-    // Expand matching media groups in place, keeping sibling rule order
+    // Expand matching media and supports groups in place, keeping sibling order
     // and leaving the authored rules exposed through the CSSOM.
     const parseRules = computedStyle.prototype.parseCSSRules;
     computedStyle.prototype.parseCSSRules = function (options) {
       const doc = this.element.ownerDocument;
       const MediaRule = doc.defaultView?.CSSMediaRule;
-      if (!stylesheetDocuments.has(doc) || !MediaRule)
-        return parseRules.call(this, options);
+      const SupportsRule = doc.defaultView?.CSSSupportsRule;
+      if (!stylesheetDocuments.has(doc)) return parseRules.call(this, options);
       const matchingRules = (rules: CSSRule[]): CSSRule[] =>
         rules.flatMap((rule) => {
-          if (!(rule instanceof MediaRule)) return [rule];
-          return stylesheetMediaMatches(doc, rule.conditionText)
-            ? matchingRules(Array.from(rule.cssRules))
-            : [];
+          if (MediaRule && rule instanceof MediaRule)
+            return stylesheetMediaMatches(doc, rule.conditionText)
+              ? matchingRules(Array.from(rule.cssRules))
+              : [];
+          if (SupportsRule && rule instanceof SupportsRule)
+            return stylesheetSupportsMatches(doc, rule.conditionText)
+              ? matchingRules(Array.from(rule.cssRules))
+              : [];
+          return [rule];
         });
       parseRules.call(this, {
         ...options,
@@ -649,7 +663,8 @@ async function initializeHead(
     const module = type.trim().toLowerCase() === 'module';
     if (!module && script.noModule) continue;
     if (!isJavaScriptType(type)) continue;
-    const asyncClassic = !module && script.hasAttribute('src') && script.async;
+    const external = script.hasAttribute('src');
+    const asyncClassic = !module && external && script.async;
     // Blocking scripts wait for earlier sheets. Later sheets resolve their
     // URLs after preceding classic scripts have had a chance to change <base>.
     if (!asyncClassic) await initializeStylesheets(stylesheets, script);
@@ -671,12 +686,21 @@ async function initializeHead(
     const base = document.baseURI;
     const run = async () => {
       if (module) {
-        await startHeadModule(moduleUrls.get(script)!, onError);
+        await startHeadModule(
+          moduleUrls.get(script)!,
+          onError,
+          external ? script : undefined,
+        );
       } else {
         const asset =
           sourceUrl === undefined
             ? { source: script.textContent ?? '', url: base }
-            : await readHeadAsset(new URL(sourceUrl), 'script');
+            : await readHeadAsset(new URL(sourceUrl), 'script').catch(
+                (error: unknown) => {
+                  script.dispatchEvent(new Event('error'));
+                  throw error;
+                },
+              );
         if (!httpHookRegistered) {
           registerHeadModuleHooks([], true);
           httpHookRegistered = true;
@@ -702,6 +726,7 @@ async function initializeHead(
           else
             delete (document as unknown as Record<string, unknown>)
               .currentScript;
+          if (sourceUrl !== undefined) script.dispatchEvent(new Event('load'));
         }
       }
     };
@@ -710,8 +735,7 @@ async function initializeHead(
       // Parsing can continue before boot reaches the window load barrier.
       void completion.catch(() => {});
       asynchronous.push(completion);
-    } else if (module || (script.hasAttribute('src') && script.defer))
-      deferred.push(run);
+    } else if (module || (external && script.defer)) deferred.push(run);
     else await run();
   }
   await installThrough();
