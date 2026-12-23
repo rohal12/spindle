@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { h, render } from 'preact';
 import { act } from 'preact/test-utils';
 import { Passage } from '../../src/components/Passage';
@@ -42,6 +42,14 @@ function makeStoryData(passages: PassageData[], startNode = 1): StoryData {
   };
 }
 
+const mounted: HTMLDivElement[] = [];
+
+function createContainer(): HTMLDivElement {
+  const container = document.createElement('div');
+  mounted.push(container);
+  return container;
+}
+
 function renderPassage(content: string, storyData?: StoryData): HTMLElement {
   const passage = makePassage(1, 'Test', content);
   if (storyData) {
@@ -51,13 +59,13 @@ function renderPassage(content: string, storyData?: StoryData): HTMLElement {
       storyData.passagesById.set(1, passage);
     }
   }
-  const container = document.createElement('div');
+  const container = createContainer();
   render(<Passage passage={passage} />, container);
   return container;
 }
 
 describe('extended macro components', () => {
-  beforeEach(async () => {
+  beforeEach(() => {
     clearActions();
     resetIdCounters();
     clearWidgets();
@@ -81,12 +89,15 @@ describe('extended macro components', () => {
       makePassage(12, 'Nested', '{include "Helper"}'),
     ]);
     useStoryStore.getState().init(storyData);
-    // Earlier tests leave mounted components whose effects count renders:
-    // let them run, then start the counts afresh
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+
+  afterEach(() => {
+    act(() => {
+      for (const container of mounted.splice(0)) {
+        render(null, container);
+        container.remove();
+      }
     });
-    useStoryStore.getState().init(storyData);
   });
 
   describe('{switch}/{case}/{default}', () => {
@@ -332,7 +343,7 @@ describe('extended macro components', () => {
       const passage = makePassage(10, 'NoBr', '**bold** text', ['nobr']);
       const storyData = makeStoryData([passage], 10);
       useStoryStore.getState().init(storyData);
-      const container = document.createElement('div');
+      const container = createContainer();
       render(<Passage passage={passage} />, container);
       expect(container.querySelector('p')).toBeNull();
       expect(container.querySelector('strong')).not.toBeNull();
@@ -562,7 +573,7 @@ describe('extended macro components', () => {
     it('renders an enabled button after navigation', () => {
       useStoryStore.getState().navigate('Room');
       const passage = makePassage(2, 'Room', '{back}');
-      const container = document.createElement('div');
+      const container = createContainer();
       render(<Passage passage={passage} />, container);
       const btn = container.querySelector('button');
       expect(btn).not.toBeNull();
@@ -799,7 +810,7 @@ describe('extended macro components', () => {
       useStoryStore.getState().init(storyData);
 
       // Render the widget definition first
-      const setupContainer = document.createElement('div');
+      const setupContainer = createContainer();
       render(<Passage passage={passages[1]!} />, setupContainer);
 
       // Now invoke it
@@ -809,7 +820,7 @@ describe('extended macro components', () => {
     });
 
     it('re-registers a widget when its definition changes', () => {
-      const container = document.createElement('div');
+      const container = createContainer();
       const define = (content: string) =>
         act(() => {
           render(
@@ -831,7 +842,7 @@ describe('extended macro components', () => {
         makePassage(5, 'WidgetSetup', content),
       ];
       useStoryStore.getState().init(makeStoryData(passages));
-      render(<Passage passage={passages[1]!} />, document.createElement('div'));
+      render(<Passage passage={passages[1]!} />, createContainer());
     }
 
     it.each([
@@ -1011,7 +1022,7 @@ describe('extended macro components', () => {
         },
       });
       const onClose = vi.fn();
-      const container = document.createElement('div');
+      const container = createContainer();
       // A new inline onClose each render, as callers typically pass
       for (let i = 0; i < 3; i++) {
         act(() => {
@@ -1034,7 +1045,7 @@ describe('extended macro components', () => {
 
     it('onClose callback is invoked when close button is clicked', () => {
       let closed = false;
-      const container = document.createElement('div');
+      const container = createContainer();
       act(() => {
         render(
           h(PassageDialog, {
@@ -1059,7 +1070,7 @@ describe('extended macro components', () => {
 
     it('closes on backdrop click by default', () => {
       const onClose = vi.fn();
-      const container = document.createElement('div');
+      const container = createContainer();
       act(() => {
         render(
           h(PassageDialog, { fallbackMarkup: 'test', onClose }),
@@ -1075,7 +1086,7 @@ describe('extended macro components', () => {
 
     it('ignores clicks inside the panel', () => {
       const onClose = vi.fn();
-      const container = document.createElement('div');
+      const container = createContainer();
       act(() => {
         render(
           h(PassageDialog, { fallbackMarkup: 'test', onClose }),
@@ -1092,7 +1103,7 @@ describe('extended macro components', () => {
     describe('dismissible: false', () => {
       function renderLocked(props: Record<string, unknown> = {}) {
         const onClose = vi.fn();
-        const container = document.createElement('div');
+        const container = createContainer();
         document.body.appendChild(container);
         act(() => {
           render(
@@ -1152,7 +1163,7 @@ describe('extended macro components', () => {
 
     it('onClose callback reflects latest reference after re-render', () => {
       let callCount = 0;
-      const container = document.createElement('div');
+      const container = createContainer();
 
       // First render with one callback
       act(() => {
