@@ -40,6 +40,7 @@ import {
   stylesheetSupportsMatches,
 } from './headless-css';
 import { readHeadAsset } from './headless-assets';
+import { installHappyDomFormReset } from './headless-form-reset';
 import { loadOptional } from './play/optional';
 
 export interface BootStoryOptions {
@@ -678,6 +679,7 @@ function watchHeadStylesheets(
 async function initializeHead(
   parsed: Document,
   onError: (error: unknown) => void,
+  finishParsing: () => void,
   invalidate?: () => void,
 ) {
   // Older compiled formats have no marker. Recognize their Vite entry by
@@ -819,6 +821,7 @@ async function initializeHead(
   }
   await installThrough();
   await initializeStylesheets(stylesheets);
+  finishParsing();
   Object.defineProperty(document, 'readyState', {
     configurable: true,
     value: 'interactive',
@@ -888,7 +891,14 @@ export async function bootStory(options: BootStoryOptions): Promise<StoryAPI> {
 
   const root = document.createElement('div');
   root.id = 'root';
-  document.body.replaceChildren(document.importNode(storyData, true), root);
+  const body = document.body;
+  let waitingForBody = false;
+  const finishParsing = () => {
+    if (!waitingForBody) return;
+    body.replaceChildren(document.importNode(storyData, true), root);
+    if (!body.isConnected) document.documentElement.append(body);
+    waitingForBody = false;
+  };
   const hostReadyState = Object.getOwnPropertyDescriptor(
     document,
     'readyState',
@@ -931,10 +941,13 @@ export async function bootStory(options: BootStoryOptions): Promise<StoryAPI> {
       for (const { name, value } of parsed[tag].attributes)
         document[tag].setAttribute(name, value);
     }
+    body.remove();
+    waitingForBody = true;
     // A suspended module can fail while later assets are still loading.
     // Stop before boot even if those assets eventually finish.
     let invalidate: (() => void) | undefined;
     if (happyDomSettings()) {
+      installHappyDomFormReset(document.defaultView!);
       const { PropertySymbol } = await loadOptional<typeof import('happy-dom')>(
         'happy-dom',
         'headless stylesheets',
@@ -946,7 +959,7 @@ export async function bootStory(options: BootStoryOptions): Promise<StoryAPI> {
       installHeadlessCSSSupports(document);
     }
     const { refreshStylesheets, asyncScripts } = await Promise.race([
-      initializeHead(parsed, onError, invalidate),
+      initializeHead(parsed, onError, finishParsing, invalidate),
       moduleError,
     ]);
     const data = parseStoryData();
@@ -993,6 +1006,8 @@ export async function bootStory(options: BootStoryOptions): Promise<StoryAPI> {
   } finally {
     reportModuleErrors = true;
     document.removeEventListener(':storyready', onReady);
+    if (waitingForBody && !document.body) document.documentElement.append(body);
+    waitingForBody = false;
     // Failed startup can stop at loading or interactive. Restore native host
     // readiness so an isolated module retry does not wait for a load that
     // already happened.

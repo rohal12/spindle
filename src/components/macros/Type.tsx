@@ -66,12 +66,37 @@ function revealedPath(
   const rects = range.getClientRects();
   if (rects.length === 0) return undefined;
   const origin = inner.getBoundingClientRect();
+  let scaleX = inner.currentCSSZoom ?? 1;
+  let scaleY = scaleX;
+  for (let el: Element | null = inner; el; el = composedParent(el)) {
+    const style = getComputedStyle(el);
+    if (style.display === 'inline' || style.display === 'contents') continue;
+    if (style.scale && style.scale !== 'none') {
+      const [x, y = x] = style.scale.split(' ').map(Number);
+      scaleX *= x!;
+      scaleY *= y!;
+    }
+    if (style.transform && style.transform !== 'none') {
+      const matrix = new DOMMatrixReadOnly(style.transform);
+      if (matrix.is2D && matrix.b === 0 && matrix.c === 0) {
+        scaleX *= matrix.a;
+        scaleY *= matrix.d;
+      }
+    }
+  }
+  if (!scaleX || !scaleY) return undefined;
   let path = '';
   for (const r of Array.from(rects)) {
     if (r.width === 0 && r.height === 0) continue;
-    const x = (r.left - origin.left).toFixed(2);
-    const y = (r.top - origin.top).toFixed(2);
-    path += `M${x} ${y}h${r.width.toFixed(2)}v${r.height.toFixed(2)}h-${r.width.toFixed(2)}z`;
+    const x = (
+      (scaleX > 0 ? r.left - origin.left : r.right - origin.right) / scaleX
+    ).toFixed(2);
+    const y = (
+      (scaleY > 0 ? r.top - origin.top : r.bottom - origin.bottom) / scaleY
+    ).toFixed(2);
+    const width = (r.width / Math.abs(scaleX)).toFixed(2);
+    const height = (r.height / Math.abs(scaleY)).toFixed(2);
+    path += `M${x} ${y}h${width}v${height}h-${width}z`;
   }
   return path ? `path("${path}")` : undefined;
 }

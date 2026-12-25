@@ -23,6 +23,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Native form resets synchronize bindings after stopped event propagation and leave bindings alone for synthetic notifications. Cancelling a reset in headless play preserves the displayed values (#1015, #1016, #1022).
+- Nested dialog headings no longer rename the enclosing dialog (#1017).
+- Typewriter clips use local coordinates when a passage is scaled (#1018).
+- Computed includes with CSS selectors retain Markdown blocks and use an inline wrapper for inline content (#1019).
+- Reader observations mask native password values and retain empty-field placeholders (#1020).
+- Parser-blocking head scripts in headless play run before the body is installed. Deferred scripts and modules see the body (#1021).
+
 - Computed includes forwarded through built-in macros, widgets, and custom macros keep their Markdown blocks as the target changes (#1004).
 - Headless play schedules async modules independently of DOM readiness, resolves authored import maps, runs external script event handlers, and validates `CSS.supports()` in story JavaScript (#1005, #1006, #1007, #1012).
 - Form reset bindings use the defaults in effect during each reset (#1008).

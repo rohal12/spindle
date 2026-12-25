@@ -110,6 +110,9 @@ Macro. {forward-body}{include $section}{/forward-body} End.
 :: InlineSection
 Some prose.
 
+:: SelectedInclude
+Before. {#section.selected include $section} After.
+
 :: ListSection
 ## Checklist
 
@@ -125,6 +128,15 @@ Stamina {meter 3 10 "none"}
 {else}
 Preparing
 {/if}
+
+:: OuterDialog
+Details. {dialog "Open inner"}InnerDialog{/dialog}
+
+:: InnerDialog
+# Inner heading
+
+:: StyledDialog
+<div class="dialog-panel"><h2>Authored heading</h2></div>
 `,
   );
   const output = resolve(directory, 'story.html');
@@ -246,6 +258,64 @@ it('exposes a visually unlabeled meter and updates a dialog name as its heading 
   await page.getByRole('dialog', { name: 'Confirm restart' }).waitFor();
   await page.evaluate(() => Story.set('late', false));
   await page.getByRole('dialog', { name: 'Popup' }).waitFor();
+  await page.close();
+});
+
+it('keeps a selected computed include inline or block according to its passage (#1019)', async () => {
+  const page = await browser.newPage();
+  await page.goto(baseUrl);
+  await page.evaluate(async () => {
+    await Story.waitForActions();
+    Story.goto('SelectedInclude');
+  });
+  const inline = page.locator('.passage > p > span#section.selected');
+  await inline.waitFor();
+  expect(await inline.textContent()).toBe('Some prose.');
+  await page.evaluate(() => Story.set('section', 'ListSection'));
+  const block = page.locator('.passage > div#section.selected');
+  await block.getByRole('heading', { name: 'Checklist' }).waitFor();
+  expect(await block.getByRole('listitem').allTextContents()).toEqual([
+    'First',
+    'Second',
+  ]);
+  const paragraphs = page.locator('.passage > p');
+  expect(
+    (await paragraphs.allTextContents()).map((text) => text.trim()),
+  ).toEqual(['Before.', 'After.']);
+  await page.evaluate(() => Story.set('section', 'InlineSection'));
+  await inline.waitFor();
+  expect(await paragraphs.count()).toBe(1);
+  await page.close();
+});
+
+it('uses the outer passage name when only the nested dialog has a heading (#1017)', async () => {
+  const page = await browser.newPage();
+  await page.goto(baseUrl);
+  await page.evaluate(async () => {
+    await Story.waitForActions();
+    void Story.openDialog('OuterDialog');
+  });
+  const outer = page.getByRole('dialog', { name: 'OuterDialog' });
+  await outer.getByRole('button', { name: 'Open inner' }).click();
+  await page.getByRole('dialog', { name: 'Inner heading' }).waitFor();
+  expect(
+    await page
+      .locator('[data-dialog-passage="OuterDialog"]')
+      .getAttribute('aria-labelledby'),
+  ).toBeNull();
+  await page.close();
+});
+
+it('names the dialog from a heading inside an authored panel class (#1017)', async () => {
+  const page = await browser.newPage();
+  await page.goto(baseUrl);
+  await page.evaluate(async () => {
+    await Story.waitForActions();
+    void Story.openDialog('StyledDialog');
+  });
+  await page.getByRole('dialog', { name: 'Authored heading' }).waitFor({
+    timeout: 4000,
+  });
   await page.close();
 });
 
