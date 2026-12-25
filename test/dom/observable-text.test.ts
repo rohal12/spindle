@@ -214,11 +214,11 @@ describe('observableText', () => {
       expect(observableText(el.querySelector('svg')!)).toBe('D  E');
     });
 
-    it('bounds trimming of interior preformatted whitespace (#792)', () => {
+    it('bounds trimming and preserves trailing preformatted whitespace (#792, #1029)', () => {
       const line = '  a' + ' '.repeat(120_000) + 'z';
       const root = fixture('<pre>\n' + line + '\t \n\n</pre>');
       const start = performance.now();
-      expect(observableText(root)).toBe(line);
+      expect(observableText(root)).toBe(line + '\t \n\n');
       expect(performance.now() - start).toBeLessThan(1000);
     });
 
@@ -698,6 +698,7 @@ describe('observation visibility and value boundaries (#554, #556, #558)', () =>
       '<tr><td><span style="white-space:pre-wrap">A  </span><i> </i></td><td>B</td></tr>',
       'A  \tB',
     ],
+    ['<tr><td>A</td><td><pre>B  \n\n</pre></td></tr>', 'A\tB  \n\n'],
   ])(
     'preserves structural breaks and internal spaces in %s (#953, #954)',
     (rows, expected) => {

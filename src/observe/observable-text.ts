@@ -157,6 +157,8 @@ interface TextRange {
   start: number;
   end: number;
   kind?: 'pre-line' | 'row';
+  /** A normalized table cell keeps padding internally, but trims it at the observation edge. */
+  trailingEnd?: number;
 }
 
 function normalizeText(
@@ -169,7 +171,9 @@ function normalizeText(
   const trimmed = inCell
     ? out.replace(/(?<![ \t\n\f\r])[ \t\n\f\r]+$/, '')
     : out.trimEnd();
-  const preservedEnd = inCell ? (preserved[preserved.length - 1]?.end ?? 0) : 0;
+  const lastRange = preserved[preserved.length - 1];
+  const preservedEnd =
+    (inCell ? lastRange?.end : (lastRange?.trailingEnd ?? lastRange?.end)) ?? 0;
   out = out.slice(
     0,
     Math.max(trimmed.length, preservedEnd, lastTableSeparator),
@@ -415,6 +419,9 @@ export function observableText(
       lastRowBreak = undefined;
       for (const c of children) walk(c, whiteSpace, instanceRoot);
       const cell = normalizeText(out, preserved, lastTableSeparator, true);
+      const trailingEnd = /\s$/.test(cell)
+        ? normalizeText(out, preserved, lastTableSeparator).length
+        : cell.length;
       const endsWithSeparator =
         lastTableSeparator !== 0 &&
         /^[\t\n]*$/.test(out.slice(lastTableSeparator));
@@ -445,6 +452,7 @@ export function observableText(
           start: out.length,
           end: out.length + cell.length,
           kind: cell.startsWith('\n') ? 'row' : undefined,
+          trailingEnd: out.length + trailingEnd,
         });
         out += cell;
         if (endsWithSeparator && /[\t\n]$/.test(cell))

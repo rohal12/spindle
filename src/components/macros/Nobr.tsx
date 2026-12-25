@@ -6,12 +6,13 @@ defineMacro({
   block: true,
   interpolate: true,
   render({ children = [] }, ctx) {
-    return ctx.wrap(
-      ctx.h(
-        NobrContext.Provider,
-        { value: true },
-        ctx.renderNodes(children, { nobr: true }),
-      ),
+    return ctx.h(
+      NobrContext.Provider,
+      { value: true },
+      ctx.renderNodes(children, {
+        nobr: true,
+        wrap: !!(ctx.className || ctx.id),
+      }),
     );
   },
   text: ({ children = [] }, ctx) => ctx.renderText(children),

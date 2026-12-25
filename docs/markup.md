@@ -323,7 +323,7 @@ The hall is empty.
 
 This applies to `{if}`, `{switch}`, `{for}`, `{timed}`, `{repeat}`, `{include}`, widgets and [custom macros](custom-macros.md) that render their content with `ctx.renderNodes()`. An `{include}` whose passage name is computed starts a new paragraph when it is alone on its line. A paragraph whose macros and variables show nothing leaves no empty `<p>`: `{set}` and `{do}`, a false `{if}`, or a custom macro that only acts. If they show something later, the `<p>` appears in its place.
 
-Two macros on the same line are one sentence: `{if $a}One.{/if} {if $b}Two.{/if}` is one paragraph. A macro with [CSS selectors](#macros-with-css-selectors) wraps its body in a `<span>`, so its paragraphs are inside that element.
+Two macros on the same line are one sentence: `{if $a}One.{/if} {if $b}Two.{/if}` is one paragraph. [CSS selectors](#macros-with-css-selectors) on conditional branches, loops, timers and includes use a `<span>` for inline content and a `<div>` for block content.
 
 To leave out paragraphs altogether, use [`{nobr}`](macros.md#nobr).
 

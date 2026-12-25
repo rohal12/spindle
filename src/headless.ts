@@ -210,7 +210,7 @@ function isCSSStylesheet(element: Element): boolean {
 }
 
 const stylesheetDocuments = new WeakSet<Document>();
-const refreshHeadStylesheets = new WeakMap<Document, () => void>();
+const refreshDocumentStylesheets = new WeakMap<Document, () => void>();
 
 function stylesheetApplies(element: Element): boolean {
   const inline = element.localName === 'style';
@@ -355,8 +355,8 @@ function honorStylesheetProperties(
         disabled.set!.call(this, value);
         const doc = this.ownerDocument;
         if (this.isConnected) invalidate(doc);
-        if (wasDisabled && !this.disabled && doc.head?.contains(this))
-          refreshHeadStylesheets.get(doc)?.();
+        if (wasDisabled && !this.disabled && this.isConnected)
+          refreshDocumentStylesheets.get(doc)?.();
       },
     });
   }
@@ -469,8 +469,9 @@ function honorStylesheetProperties(
 async function initializeStylesheets(
   inline: WeakMap<Element, string>,
   before?: HTMLScriptElement,
+  includeBodyStyles = false,
 ): Promise<void> {
-  while (await loadStylesheetPass(inline, before)) {
+  while (await loadStylesheetPass(inline, before, includeBodyStyles)) {
     // A load handler or async script can replace a source or add a sheet
     // while the current pass is loading. Rescan before advancing the parser.
   }
@@ -478,13 +479,16 @@ async function initializeStylesheets(
 
 async function loadStylesheetPass(
   inline: WeakMap<Element, string>,
-  before?: HTMLScriptElement,
+  before: HTMLScriptElement | undefined,
+  includeBodyStyles: boolean,
 ): Promise<boolean> {
   const settings = happyDomSettings();
   if (settings) settings.enableCSSFileLoading = true;
   const sheets = new Map<string, Error | null>();
   const stop = settings && interceptStylesheetImports(settings.fetch, sheets);
-  const candidates = document.head.querySelectorAll('link[href], style');
+  const candidates = includeBodyStyles
+    ? document.querySelectorAll('head link[href], style')
+    : document.head.querySelectorAll('link[href], style');
   let started = false;
   const loading = Promise.allSettled(
     [...candidates].map(async (original) => {
@@ -503,7 +507,9 @@ async function loadStylesheetPass(
         if (inline.get(original) === source) return;
         started = true;
         const stillCurrent = () =>
-          document.head.contains(original) && original.textContent === source;
+          original.isConnected &&
+          original.ownerDocument === document &&
+          original.textContent === source;
         try {
           const expanded = await expandStylesheetImports(
             source,
@@ -610,7 +616,7 @@ async function loadStylesheetPass(
 }
 
 /** Rescan when a stylesheet becomes eligible after the initial head pass. */
-function watchHeadStylesheets(
+function watchDocumentStylesheets(
   inline: WeakMap<Element, string>,
   invalidate: () => void,
 ) {
@@ -618,7 +624,7 @@ function watchHeadStylesheets(
   const refresh = () => {
     invalidate();
     pending = pending
-      .then(() => initializeStylesheets(inline))
+      .then(() => initializeStylesheets(inline, undefined, true))
       .catch((error: unknown) => {
         window.dispatchEvent(
           new ErrorEvent('error', {
@@ -628,19 +634,20 @@ function watchHeadStylesheets(
         );
       });
   };
-  refreshHeadStylesheets.set(document, refresh);
+  refreshDocumentStylesheets.set(document, refresh);
   new MutationObserver((records) => {
     const changedStyle = (element: Element) =>
       element.localName === 'style'
         ? inline.get(element) !== element.textContent
         : element.localName === 'link' &&
+          document.head.contains(element) &&
           !privateStylesheetLinks.has(element) &&
           !headLinkLoads.has(element);
     if (
       records.some(({ type, target, addedNodes }) => {
-        if (type === 'attributes') return true;
         const element =
           target instanceof Element ? target : target.parentElement;
+        if (type === 'attributes') return element?.matches('style, head link');
         return (
           (element && changedStyle(element)) ||
           Array.from(addedNodes).some(
@@ -655,7 +662,7 @@ function watchHeadStylesheets(
       })
     )
       refresh();
-  }).observe(document.head, {
+  }).observe(document.documentElement, {
     subtree: true,
     attributes: true,
     attributeFilter: [...stylesheetAttributes, ...linkSourceAttributes],
@@ -831,7 +838,7 @@ async function initializeHead(
   await initializeStylesheets(stylesheets);
   return {
     refreshStylesheets:
-      invalidate && watchHeadStylesheets(stylesheets, invalidate),
+      invalidate && watchDocumentStylesheets(stylesheets, invalidate),
     asyncScripts: asynchronous,
   };
 }

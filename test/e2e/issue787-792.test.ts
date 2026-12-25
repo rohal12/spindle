@@ -456,24 +456,81 @@ it('ignores synthetic reset notifications while honoring a reset button (#1016)'
   await page.waitForFunction(() => Story.get('name') === 'Alice');
 });
 
-it('keeps the defaults in effect when a reset button is activated by script (#1008)', async () => {
+it.each(['continue', 'stopImmediatePropagation'] as const)(
+  'keeps scripted reset button defaults with %s (#1008, #1024)',
+  async (propagation) => {
+    await boot({
+      StoryVariables: '$name = "Alice"',
+      Start: '<form>{textbox $name}<button type="reset">Reset</button></form>',
+    });
+    await page.locator('form input').fill('Bob');
+    const value = await page.evaluate(async (propagation) => {
+      const input = document.querySelector('form input') as HTMLInputElement;
+      const button = document.querySelector('form button') as HTMLButtonElement;
+      button.form!.addEventListener('reset', (event) => {
+        input.defaultValue = 'Betty';
+        if (propagation !== 'continue') event[propagation]();
+      });
+      button.click();
+      const resetValue = input.value;
+      input.value = 'Later edit';
+      input.defaultValue = 'Carol';
+      await Story.waitForActions();
+      return [resetValue, Story.get('name')];
+    }, propagation);
+    expect(value).toEqual(['Betty', 'Betty']);
+  },
+);
+
+it('honors a default option added after an initially blank listbox mounts (#1025)', async () => {
   await boot({
-    StoryVariables: '$name = "Alice"',
-    Start: '<form>{textbox $name}<button type="reset">Reset</button></form>',
+    StoryVariables: '$choice = null',
+    Start: '<form>{listbox $choice}{option "A"}{option "B"}{/listbox}</form>',
   });
-  await page.locator('form input').fill('Bob');
-  await page.evaluate(async () => {
-    const input = document.querySelector('form input') as HTMLInputElement;
-    const button = document.querySelector('form button') as HTMLButtonElement;
-    button.form!.addEventListener(
-      'reset',
-      () => (input.defaultValue = 'Betty'),
-    );
-    button.click();
-    input.defaultValue = 'Carol';
-    await Story.waitForActions();
+  const listbox = page.getByRole('combobox');
+  expect(await listbox.inputValue()).toBe('');
+  await listbox.evaluate((element: HTMLSelectElement) => {
+    element.options[1]!.defaultSelected = true;
+    element.form!.reset();
   });
-  expect(await page.evaluate(() => Story.get('name'))).toBe('Betty');
+  await page.evaluate(() => Story.waitForActions());
+  expect(await listbox.inputValue()).toBe('B');
+  expect(await page.evaluate(() => Story.get('choice'))).toBe('B');
+});
+
+it('places selectors on block and inline macro wrappers according to their bodies (#1026)', async () => {
+  await boot({
+    Start: [
+      'Before {#conditional if true}\n# Heading\n\n- Entry\n{/if} after.',
+      '{switch 1}{#case case 1}\n# Case\n{/switch}',
+      '{#loop for @n of [1, 2]}\n# Item {@n}\n{/for}',
+      '{#timer timed 0ms}\n# Timed\n{/timed}',
+      '{#repeat repeat 10ms}\n# Repeated\n{/repeat}',
+      'Before {#inline if true}inline{/if} after.',
+    ].join('\n\n'),
+  });
+  const passage = page.locator('.passage');
+  expect(
+    await passage.locator(':scope > div#conditional h1').textContent(),
+  ).toBe('Heading');
+  expect(
+    await passage.locator(':scope > div#conditional li').textContent(),
+  ).toBe('Entry');
+  expect(await passage.locator(':scope > div#case h1').textContent()).toBe(
+    'Case',
+  );
+  expect(
+    await passage.locator(':scope > div#loop h1').allTextContents(),
+  ).toEqual(['Item 1', 'Item 2']);
+  expect(await passage.locator(':scope > div#timer h1').textContent()).toBe(
+    'Timed',
+  );
+  expect(
+    await passage.locator(':scope > div#repeat.macro-repeat h1').textContent(),
+  ).toBe('Repeated');
+  expect(await passage.locator(':scope > p > span#inline').textContent()).toBe(
+    'inline',
+  );
 });
 
 it('masks password values and reports the empty placeholder in observations (#1020)', async () => {
@@ -492,12 +549,13 @@ it('masks password values and reports the empty placeholder in observations (#10
 
 it('observes long interior preformatted whitespace without a quadratic stall (#792)', async () => {
   const line = '  a' + ' '.repeat(120_000) + 'z';
-  await boot({ Start: '<pre>' + line + '</pre>' });
+  const preformatted = line + '  \n\n';
+  await boot({ Start: '<pre>' + preformatted + '</pre>' });
   const result = await page.evaluate(() => {
     const start = performance.now();
     const text = Story.observe().text;
     return { text, elapsed: performance.now() - start };
   });
-  expect(result.text).toBe(line);
+  expect(result.text).toBe(preformatted);
   expect(result.elapsed).toBeLessThan(1000);
 });

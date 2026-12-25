@@ -1,7 +1,6 @@
-import type { ComponentChildren, VNode } from 'preact';
+import type { ComponentChildren } from 'preact';
 import type { Branch } from '../../markup/ast';
 import type { MacroContext } from '../../define-macro';
-import { wrapContent } from './display';
 
 /**
  * The branch a conditional block ({if}, {switch}) shows: the first of
@@ -26,13 +25,11 @@ export function selectBranch(
  */
 export function renderBranch(
   branch: Branch,
-  ctx: Pick<MacroContext, 'resolve'> & {
-    renderNodes: (nodes: Branch['children']) => ComponentChildren;
-  },
-): VNode<any> {
-  return wrapContent(
-    ctx.resolve!(branch.className),
-    ctx.resolve!(branch.id),
-    ctx.renderNodes(branch.children),
-  );
+  ctx: Pick<MacroContext, 'resolve' | 'renderNodes'>,
+): ComponentChildren {
+  const className = ctx.resolve!(branch.className);
+  const id = ctx.resolve!(branch.id);
+  return ctx.renderNodes(branch.children, {
+    wrap: className || id ? { className, id } : false,
+  });
 }

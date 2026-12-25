@@ -572,8 +572,12 @@ export interface MacroContext<A = MacroArgs> {
   parseVarArgs: (rawArgs: string) => { varName: string; placeholder: string };
   /** Collect the labels of `{option}` sub-macros in a macro body. */
   extractOptions: (children: ASTNode[]) => string[];
-  /** Wrap content in a `<span>` carrying the macro's class/id, or a fragment if it has neither. */
-  wrap: (content: ComponentChildren) => VNode<any>;
+  /** Wrap content with the macro's class/id, using a `<div>` for a block body and a `<span>` otherwise. */
+  wrap: (
+    content: ComponentChildren,
+    body?: ASTNode[],
+    wrapperClass?: string,
+  ) => VNode<any>;
   useAction: (opts: UseActionOptions) => string;
   /** Preact's `h` (createElement). */
   h: typeof h;

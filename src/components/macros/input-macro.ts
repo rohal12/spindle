@@ -40,22 +40,40 @@ const formResets = new WeakMap<
 
 const pendingResets: (() => void)[] = [];
 const observedResetPrototypes = new WeakSet<HTMLFormElement>();
-const runningResetMethods = new WeakSet<HTMLFormElement>();
+const scriptedResets = new WeakSet<HTMLFormElement>();
 
-/** Capture script-driven resets before a render can replace the native values. */
-function observeResetMethod(prototype: HTMLFormElement): void {
-  if (observedResetPrototypes.has(prototype)) return;
-  observedResetPrototypes.add(prototype);
-  const reset = prototype.reset;
-  prototype.reset = function () {
-    if (runningResetMethods.has(this)) return reset.call(this);
-    runningResetMethods.add(this);
-    try {
-      reset.call(this);
-      formResets.get(this)?.capture();
-    } finally {
-      runningResetMethods.delete(this);
+/** Capture the native values before the calling script can edit them. */
+function captureScriptedReset(form: HTMLFormElement, activate: () => void) {
+  if (scriptedResets.has(form)) return activate();
+  scriptedResets.add(form);
+  try {
+    activate();
+    formResets.get(form)?.capture();
+  } finally {
+    scriptedResets.delete(form);
+  }
+}
+
+function observeResetActivation(
+  view: (Window & typeof globalThis) | null,
+): void {
+  const form = (view?.HTMLFormElement ?? HTMLFormElement).prototype;
+  if (observedResetPrototypes.has(form)) return;
+  observedResetPrototypes.add(form);
+  const reset = form.reset;
+  form.reset = function () {
+    captureScriptedReset(this, () => reset.call(this));
+  };
+  const element = (view?.HTMLElement ?? HTMLElement).prototype;
+  const click = element.click;
+  element.click = function () {
+    if (this.localName === 'button' || this.localName === 'input') {
+      const { form, type } = this as HTMLButtonElement | HTMLInputElement;
+      if (type === 'reset' && form && formResets.has(form)) {
+        return captureScriptedReset(form, () => click.call(this));
+      }
     }
+    click.call(this);
   };
 }
 
@@ -105,7 +123,7 @@ function subscribeFormReset(
         element,
         ...prepare(),
       }));
-      const path = runningResetMethods.has(form) ? [] : event.composedPath();
+      const path = scriptedResets.has(form) ? [] : event.composedPath();
       const end = path[path.length - 1];
       let defaults: FormControl[] | undefined;
       const snapshotDefaults = (current: Event) => {
@@ -148,7 +166,7 @@ function subscribeFormReset(
     };
     subscription = { readers, reset, capture: () => previous?.(), view };
     formResets.set(form, subscription);
-    observeResetMethod((view?.HTMLFormElement ?? HTMLFormElement).prototype);
+    observeResetActivation(view);
     view?.addEventListener('reset', reset, true);
     form.addEventListener('reset', reset, true);
   }
@@ -276,9 +294,14 @@ export function useVariableAction(
               offStore();
             },
             capture: (snapshot) => {
+              const restoreBlank =
+                unselected &&
+                !Array.from((snapshot as HTMLSelectElement).options).some(
+                  (option) => option.defaultSelected,
+                );
               const value = changed
                 ? undefined
-                : unselected
+                : restoreBlank
                   ? unselected.value
                   : resetValue.current.read!(snapshot);
               return () => {
@@ -287,7 +310,7 @@ export function useVariableAction(
                 // A trusted reset may have undone a handler's earlier render.
                 if (changed) refresh((version) => version + 1);
                 else {
-                  if (unselected)
+                  if (restoreBlank)
                     (element as HTMLSelectElement).selectedIndex = -1;
                   resetValue.current.set!(value);
                 }

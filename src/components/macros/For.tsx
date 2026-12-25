@@ -190,6 +190,7 @@ defineMacro({
           </ItemEditContext.Provider>
         </PendingIterationContext.Provider>
       </FrozenStateContext.Provider>,
+      children,
     );
   },
   text({ rawArgs, children = [] }, ctx) {

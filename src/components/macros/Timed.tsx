@@ -1,6 +1,6 @@
 import { defineMacro } from '../../define-macro';
 import { DELAY_PARAMETER, parseMacroArgs } from './macro-args';
-import { wrapContent } from './display';
+import { renderBranch } from './branches';
 import { OutgoingContext } from '../../hooks/use-story-fields';
 
 /** The parameters of {timed} and of each {next}: the delay before it shows. */
@@ -18,9 +18,7 @@ defineMacro({
     const sections = useMemo(() => {
       return branches.map((branch) => ({
         delay: parseMacroArgs(branch.rawArgs, TIMED_PARAMETERS).delay ?? 0,
-        nodes: branch.children,
-        className: branch.className,
-        id: branch.id,
+        branch,
       }));
     }, [branches]);
 
@@ -41,15 +39,9 @@ defineMacro({
       return () => clearTimeout(timer);
     }, [visibleIndex, sections]);
 
-    if (visibleIndex < 0) return ctx.wrap(null);
+    if (visibleIndex < 0) return null;
 
-    const section = sections[visibleIndex]!;
-    return ctx.wrap(
-      wrapContent(
-        ctx.resolve!(section.className),
-        ctx.resolve!(section.id),
-        ctx.renderNodes(section.nodes),
-      ),
-    );
+    const { branch } = sections[visibleIndex]!;
+    return renderBranch(branch, ctx);
   },
 });
