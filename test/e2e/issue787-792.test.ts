@@ -482,6 +482,27 @@ it.each(['continue', 'stopImmediatePropagation'] as const)(
   },
 );
 
+it('captures a form reset called inside a scripted reset button handler', async () => {
+  await boot({
+    StoryVariables: '$name = "Alice"',
+    Start: '<form>{textbox $name}<button type="reset">Reset</button></form>',
+  });
+  await page.locator('form input').fill('Bob');
+  const result = await page.evaluate(async () => {
+    const input = document.querySelector('form input') as HTMLInputElement;
+    const button = document.querySelector('form button') as HTMLButtonElement;
+    button.addEventListener('click', (event) => {
+      event.preventDefault();
+      input.form!.reset();
+      input.value = 'Later edit';
+    });
+    button.click();
+    await Story.waitForActions();
+    return Story.get('name');
+  });
+  expect(result).toBe('Alice');
+});
+
 it('honors a default option added after an initially blank listbox mounts (#1025)', async () => {
   await boot({
     StoryVariables: '$choice = null',

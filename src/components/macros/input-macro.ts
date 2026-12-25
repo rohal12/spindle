@@ -44,13 +44,14 @@ const scriptedResets = new WeakSet<HTMLFormElement>();
 
 /** Capture the native values before the calling script can edit them. */
 function captureScriptedReset(form: HTMLFormElement, activate: () => void) {
-  if (scriptedResets.has(form)) return activate();
+  const outermost = !scriptedResets.has(form);
   scriptedResets.add(form);
   try {
     activate();
+    // A click handler can finish its own reset before the click returns.
     formResets.get(form)?.capture();
   } finally {
-    scriptedResets.delete(form);
+    if (outermost) scriptedResets.delete(form);
   }
 }
 
