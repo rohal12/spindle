@@ -35,6 +35,35 @@ const html = storyHtml({
 });
 
 describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
+  it('keeps an unmatched listbox blank while preserving its binding (#1027)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$weapon = "retired"',
+        Start: `<form>
+          {listbox $weapon}{option "Sword"}{option "Bow"}{/listbox}
+          {button "Reset"}{do}document.querySelector('form').reset();{/do}{/button}
+        </form>`,
+      }),
+    });
+    try {
+      const { actions, text } = await session.observe();
+      expect(text).toContain('[listbox $weapon: ""]');
+      const listbox = actions.find(({ type }) => type === 'listbox')!;
+      expect(listbox.value).toBe('retired');
+      expect((await session.step(listbox.id, 'Bow')).text).toContain(
+        '[listbox $weapon: "Bow"]',
+      );
+      const reset = actions.find(({ label }) => label === 'Reset')!;
+      expect((await session.step(reset.id)).text).toContain(
+        '[listbox $weapon: ""]',
+      );
+      expect(await session.get(['weapon'])).toEqual({ weapon: 'retired' });
+    } finally {
+      await session.close();
+    }
+  });
+
   it('installs the body between parser-blocking and deferred head scripts (#1021)', async () => {
     const session = await openPlaySession({
       trusted: true,

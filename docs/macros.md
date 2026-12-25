@@ -389,7 +389,7 @@ Arguments: variable, value, label.
 
 ### `{listbox}`
 
-A dropdown select menu.
+A dropdown select menu. If the bound value has no matching option, the menu starts blank and leaves the variable as it is. Resetting its form restores the blank selection unless an option has been given a native default.
 
 ```
 {listbox $weapon}

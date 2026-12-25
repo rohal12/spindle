@@ -5,7 +5,7 @@ defineMacro({
   block: true,
   interpolate: true,
   render({ children = [] }, ctx) {
-    return ctx.wrap(ctx.renderNodes(children));
+    return ctx.renderNodes(children, { wrap: !!(ctx.className || ctx.id) });
   },
   text: ({ children = [] }, ctx) => ctx.renderText(children),
 });

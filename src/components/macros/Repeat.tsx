@@ -43,15 +43,8 @@ defineMacro({
       </RepeatContext.Provider>
     );
 
-    if (ctx.className || ctx.id)
-      return (
-        <span
-          id={ctx.id}
-          class={ctx.cls}
-        >
-          {content}
-        </span>
-      );
-    return content;
+    return ctx.className || ctx.id
+      ? ctx.wrap(content, children, ctx.cls)
+      : content;
   },
 });

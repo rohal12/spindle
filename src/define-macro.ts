@@ -98,12 +98,18 @@ export interface MacroContext<A = MacroArgs> {
   sourceLocation: typeof currentSourceLocation;
   parseVarArgs: typeof parseVarArgs;
   extractOptions: typeof extractOptions;
-  wrap: (content: ComponentChildren) => VNode<any>;
+  wrap: (
+    content: ComponentChildren,
+    body?: ASTNode[],
+    wrapperClass?: string,
+  ) => VNode<any>;
   useAction: (opts: UseActionOptions) => string;
   h: typeof h;
   renderNodes: (
     nodes: ASTNode[],
-    options?: RenderOptions & { wrap?: boolean },
+    options?: RenderOptions & {
+      wrap?: boolean | { className?: string; id?: string };
+    },
   ) => ComponentChildren;
   renderInlineNodes: typeof renderInlineNodes;
   hooks: {
@@ -201,21 +207,24 @@ export function defineMacro<const P extends readonly ParameterDef[] = []>(
             renderInlineNodes(nodes),
           )
         : renderInlineNodes(nodes);
+    const bodyShowsBlocks = (nodes: ASTNode[], settings: RenderOptions) =>
+      hasMarkdownBlocks(nodes) ||
+      showsBlocks(nodes, settings.widgetChildren, settings.nobr);
     const renderNodes: MacroContext['renderNodes'] = (nodes, options) => {
       const { wrap, ...settings } = { ...renderOptions, ...options };
       const block =
         !options?.inline &&
         !settings.raw &&
         (layout !== null || (!!wrap && !settings.inline)) &&
-        (hasMarkdownBlocks(nodes) ||
-          showsBlocks(nodes, settings.widgetChildren, settings.nobr));
+        bodyShowsBlocks(nodes, settings);
       if (block) {
         settings.inline = false;
         settings.flow = true;
       }
       const rendered = _renderNodes(nodes, settings);
-      const content = wrap
-        ? wrapContent(className, id, rendered, block)
+      const selectors = wrap === true ? { className, id } : wrap;
+      const content = selectors
+        ? wrapContent(selectors.className, selectors.id, rendered, block)
         : rendered;
       if (layout) {
         return h(ParagraphContent, {
@@ -271,8 +280,16 @@ export function defineMacro<const P extends readonly ParameterDef[] = []>(
           : (code: string) => executeMutation(code, getValues(), update),
       update: displayOnly ? refuse : update,
       getValues,
-      wrap: (content: ComponentChildren): VNode<any> =>
-        wrapContent(className, id, content),
+      wrap: (content, body, wrapperClass = className) =>
+        wrapContent(
+          wrapperClass,
+          id,
+          content,
+          !!body &&
+            !renderOptions.raw &&
+            !renderOptions.inline &&
+            bodyShowsBlocks(body, renderOptions),
+        ),
     };
 
     if (config.merged) {

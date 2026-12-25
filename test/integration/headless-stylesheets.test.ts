@@ -494,6 +494,32 @@ it('applies matching media alternatives in CSS rules and imports (#989)', async 
   }
 });
 
+it('applies passage-local imports on mount and navigation and removes them on exit (#1028)', async () => {
+  const start = requests.length;
+  const choice = '<span class="secret">[[Next]]</span>';
+  const session = await openPlaySession({
+    trusted: true,
+    html: storyHtml({
+      StoryVariables: '',
+      Start:
+        '<style>@import "data:text/css,.secret%7Bdisplay%3Anone%7D";</style>' +
+        choice,
+      Imported: '<style>@import "theme.css";</style>' + choice,
+      Next: 'Continue ' + choice,
+    }).replace('<body>', `<head><base href="${base}/assets/"></head><body>`),
+  });
+  try {
+    expect((await session.observe()).actions).toEqual([]);
+    expect((await session.goto('Imported')).actions).toEqual([]);
+    const observation = await session.goto('Next');
+    expect(observation.text).toContain('Next');
+    expect(observation.actions.map(({ label }) => label)).toEqual(['Next']);
+    expect(requests.slice(start)).toEqual(['/assets/theme.css']);
+  } finally {
+    await session.close();
+  }
+});
+
 it('applies imports after a head style is appended and after its text is edited (#986)', async () => {
   const start = requests.length;
   const session = await openPlaySession({

@@ -23,6 +23,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Scripted reset buttons preserve native reset values when handlers stop propagation. Initially blank listboxes honor new native defaults, and unmatched values leave listboxes blank in headless play (#1024, #1025, #1027).
+- CSS selectors on block-producing conditionals, loops and timers attach to block wrappers (#1026).
+- Headless play applies passage-local stylesheet imports for the current passage (#1028).
+- Reader observations preserve trailing preformatted spaces and blank lines (#1029).
+- Typewriter clipping uses local coordinates under axis-aligned 3D scaling (#1030).
+
 - Native form resets synchronize bindings after stopped event propagation and leave bindings alone for synthetic notifications. Cancelling a reset in headless play preserves the displayed values (#1015, #1016, #1022).
 - Nested dialog headings no longer rename the enclosing dialog (#1017).
 - Typewriter clips use local coordinates when a passage is scaled (#1018).

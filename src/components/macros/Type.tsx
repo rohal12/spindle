@@ -78,7 +78,20 @@ function revealedPath(
     }
     if (style.transform && style.transform !== 'none') {
       const matrix = new DOMMatrixReadOnly(style.transform);
-      if (matrix.is2D && matrix.b === 0 && matrix.c === 0) {
+      // Z translation and scale do not change the local X/Y axes. Exclude
+      // transforms that mix those axes or project through perspective.
+      if (
+        matrix.m12 === 0 &&
+        matrix.m13 === 0 &&
+        matrix.m14 === 0 &&
+        matrix.m21 === 0 &&
+        matrix.m23 === 0 &&
+        matrix.m24 === 0 &&
+        matrix.m31 === 0 &&
+        matrix.m32 === 0 &&
+        matrix.m34 === 0 &&
+        matrix.m44 === 1
+      ) {
         scaleX *= matrix.a;
         scaleY *= matrix.d;
       }

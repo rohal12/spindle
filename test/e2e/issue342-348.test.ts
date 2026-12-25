@@ -43,6 +43,9 @@ const stories: Record<string, string> = {
   typeScaled: `${header}:: Start
 <div style="transform: scale(2, 1.5)">{type 1000ms}ABCDE{/type}</div>
 `,
+  typeScaled3d: `${header}:: Start
+<div style="transform: translateZ(1px) scale(2, 1.5)">{type 1000ms}ABCDE{/type}</div>
+`,
   locked: `${header}:: Start
 {dialog "Open"}Modal{/dialog}
 
@@ -186,33 +189,38 @@ const clipRects = () =>
   );
 
 describe('{type} with wrapped text (#348)', () => {
-  it('clips the first character in local coordinates under ancestor scaling (#1018)', async () => {
-    const view = await browser.newPage();
-    const now = new Date('2026-01-01T00:00:00Z');
-    await view.clock.install({ time: now });
-    await view.clock.pauseAt(new Date(now.getTime() + 60_000));
-    served = 'typeScaled';
-    await view.goto(baseUrl);
-    const text = view.locator('.macro-type-inner');
-    await text.waitFor({ state: 'attached' });
-    await view.clock.runFor(1200);
-    expect(await text.getAttribute('data-type-revealed')).toBe('1');
-    const { clip, localWidth, localHeight } = await text.evaluate((element) => {
-      const range = document.createRange();
-      range.setStart(element.firstChild!, 0);
-      range.setEnd(element.firstChild!, 1);
-      const rect = range.getBoundingClientRect();
-      return {
-        clip: (element as HTMLElement).style.clipPath,
-        localWidth: rect.width / 2,
-        localHeight: rect.height / 1.5,
-      };
-    });
-    const match = clip.match(/h\s*([\d.]+)\s*v\s*([\d.]+)/);
-    expect(Number(match?.[1])).toBeCloseTo(localWidth, 1);
-    expect(Number(match?.[2])).toBeCloseTo(localHeight, 1);
-    await view.close();
-  });
+  it.each(['typeScaled', 'typeScaled3d'])(
+    'clips in local coordinates under %s (#1018, #1030)',
+    async (story) => {
+      const view = await browser.newPage();
+      const now = new Date('2026-01-01T00:00:00Z');
+      await view.clock.install({ time: now });
+      await view.clock.pauseAt(new Date(now.getTime() + 60_000));
+      served = story;
+      await view.goto(baseUrl);
+      const text = view.locator('.macro-type-inner');
+      await text.waitFor({ state: 'attached' });
+      await view.clock.runFor(1200);
+      expect(await text.getAttribute('data-type-revealed')).toBe('1');
+      const { clip, localWidth, localHeight } = await text.evaluate(
+        (element) => {
+          const range = document.createRange();
+          range.setStart(element.firstChild!, 0);
+          range.setEnd(element.firstChild!, 1);
+          const rect = range.getBoundingClientRect();
+          return {
+            clip: (element as HTMLElement).style.clipPath,
+            localWidth: rect.width / 2,
+            localHeight: rect.height / 1.5,
+          };
+        },
+      );
+      const match = clip.match(/h\s*([\d.]+)\s*v\s*([\d.]+)/);
+      expect(Number(match?.[1])).toBeCloseTo(localWidth, 1);
+      expect(Number(match?.[2])).toBeCloseTo(localHeight, 1);
+      await view.close();
+    },
+  );
 
   it('reflows the clip when its container narrows between characters (#1010)', async () => {
     const view = await browser.newPage({
