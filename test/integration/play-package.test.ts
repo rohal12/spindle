@@ -35,6 +35,37 @@ const html = storyHtml({
 });
 
 describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
+  it('preserves a binding write from a document reset capture handler (#1033)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$name = "Alice"',
+        Start: `<form id="controls">{textbox $name}</form>
+          {button "Reset"}{do}
+            document.addEventListener('reset', () => Story.set('name', 'Carol'), {
+              capture: true,
+              once: true,
+            });
+            document.querySelector('#controls').reset();
+          {/do}{/button}`,
+      }),
+    });
+    try {
+      const { actions } = await session.observe();
+      const textbox = actions.find(({ type }) => type === 'textbox')!;
+      expect((await session.step(textbox.id, 'Bob')).text).toContain(
+        '[textbox $name: "Bob"]',
+      );
+      const reset = actions.find(({ label }) => label === 'Reset')!;
+      expect((await session.step(reset.id)).text).toContain(
+        '[textbox $name: "Carol"]',
+      );
+      expect(await session.get(['name'])).toEqual({ name: 'Carol' });
+    } finally {
+      await session.close();
+    }
+  });
+
   it('keeps an unmatched listbox blank while preserving its binding (#1027)', async () => {
     const session = await openPlaySession({
       trusted: true,

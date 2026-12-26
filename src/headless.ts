@@ -329,7 +329,7 @@ const stylesheetAttributes = ['media', 'disabled', 'type'];
 const linkSourceAttributes = ['href', 'rel', 'crossorigin'];
 const patchedStylesheetPrototypes = new WeakSet<object>();
 const watchedSheets = new WeakSet<CSSStyleSheet>();
-const headLinkLoads = new WeakMap<Element, object>();
+const stylesheetLinkLoads = new WeakMap<Element, object>();
 const privateStylesheetLinks = new WeakSet<Element>();
 
 function honorStylesheetProperties(
@@ -373,18 +373,22 @@ function honorStylesheetProperties(
     });
   }
 
-  const isHeadLink = (link: HappyDomLink) => {
-    const doc = link.ownerDocument as unknown as Document;
-    const element = link as unknown as Element;
+  const isManagedLink = (element: Element) => {
+    const doc = element.ownerDocument;
     return (
       stylesheetDocuments.has(doc) &&
       !privateStylesheetLinks.has(element) &&
-      doc.head?.contains(element)
+      doc.contains(element)
     );
   };
-  // Let Spindle own author head stylesheet requests while retaining Happy
+  // Let Spindle own author stylesheet requests while retaining Happy
   // DOM's native handling of other link relationships (such as preload).
   const withoutNativeLoad = (link: HappyDomLink, update: () => void) => {
+    const element = link as unknown as Element;
+    if (!isManagedLink(element) || !isStylesheetLink(element)) {
+      update();
+      return;
+    }
     const disabled = link[symbols.disableEvaluation];
     link[symbols.disableEvaluation] = true;
     try {
@@ -398,8 +402,7 @@ function honorStylesheetProperties(
       symbols.connectedToDocument
     ];
     (linkPrototype as HappyDomLink)[symbols.connectedToDocument] = function () {
-      if (isHeadLink(this)) withoutNativeLoad(this, () => connected.call(this));
-      else connected.call(this);
+      withoutNativeLoad(this, () => connected.call(this));
     };
   }
 
@@ -408,8 +411,8 @@ function honorStylesheetProperties(
   const attributeChanged = (element: HappyDomElement, name: string) => {
     const link = element as HappyDomLink;
     if (element.localName === 'link' && linkSourceAttributes.includes(name)) {
-      headLinkLoads.delete(element as unknown as Element);
-      if (isHeadLink(link)) {
+      stylesheetLinkLoads.delete(element as unknown as Element);
+      if (isManagedLink(element as unknown as Element)) {
         link[symbols.sheet] = null;
         invalidate(element.ownerDocument as unknown as Document);
       }
@@ -451,7 +454,7 @@ function honorStylesheetProperties(
     const removeAttribute = prototype[symbols.onRemoveAttribute];
     prototype[symbols.onSetAttribute] = function (attribute, replaced) {
       const update = () => setAttribute.call(this, attribute, replaced);
-      if (this.localName === 'link' && isHeadLink(this as HappyDomLink))
+      if (this.localName === 'link')
         withoutNativeLoad(this as HappyDomLink, update);
       else update();
       if (attribute.value !== replaced?.value)
@@ -469,9 +472,9 @@ function honorStylesheetProperties(
 async function initializeStylesheets(
   inline: WeakMap<Element, string>,
   before?: HTMLScriptElement,
-  includeBodyStyles = false,
+  includeBody = false,
 ): Promise<void> {
-  while (await loadStylesheetPass(inline, before, includeBodyStyles)) {
+  while (await loadStylesheetPass(inline, before, includeBody)) {
     // A load handler or async script can replace a source or add a sheet
     // while the current pass is loading. Rescan before advancing the parser.
   }
@@ -480,20 +483,20 @@ async function initializeStylesheets(
 async function loadStylesheetPass(
   inline: WeakMap<Element, string>,
   before: HTMLScriptElement | undefined,
-  includeBodyStyles: boolean,
+  includeBody: boolean,
 ): Promise<boolean> {
   const settings = happyDomSettings();
   if (settings) settings.enableCSSFileLoading = true;
   const sheets = new Map<string, Error | null>();
   const stop = settings && interceptStylesheetImports(settings.fetch, sheets);
-  const candidates = includeBodyStyles
-    ? document.querySelectorAll('head link[href], style')
+  const candidates = includeBody
+    ? document.querySelectorAll('link[href], style')
     : document.head.querySelectorAll('link[href], style');
   let started = false;
   const loading = Promise.allSettled(
     [...candidates].map(async (original) => {
       if (
-        headLinkLoads.has(original) ||
+        stylesheetLinkLoads.has(original) ||
         (before &&
           !(
             original.compareDocumentPosition(before) &
@@ -536,11 +539,11 @@ async function loadStylesheetPass(
       if (!sheets.has(url)) sheets.set(url, null);
       const authored = settings ? original : link;
       const request = {};
-      headLinkLoads.set(authored, request);
+      stylesheetLinkLoads.set(authored, request);
       const stillCurrent = () => {
-        if (headLinkLoads.get(authored) !== request) return false;
-        if (document.head.contains(authored)) return true;
-        headLinkLoads.delete(authored);
+        if (stylesheetLinkLoads.get(authored) !== request) return false;
+        if (document.contains(authored)) return true;
+        stylesheetLinkLoads.delete(authored);
         return false;
       };
       const loading = new Promise<void>((resolve, reject) => {
@@ -557,7 +560,7 @@ async function loadStylesheetPass(
           'error',
           () => {
             listeners.abort();
-            reject(new Error(`spindle: Could not load head stylesheet ${url}`));
+            reject(new Error(`spindle: Could not load stylesheet ${url}`));
           },
           { signal: listeners.signal },
         );
@@ -640,14 +643,13 @@ function watchDocumentStylesheets(
       element.localName === 'style'
         ? inline.get(element) !== element.textContent
         : element.localName === 'link' &&
-          document.head.contains(element) &&
           !privateStylesheetLinks.has(element) &&
-          !headLinkLoads.has(element);
+          !stylesheetLinkLoads.has(element);
     if (
       records.some(({ type, target, addedNodes }) => {
         const element =
           target instanceof Element ? target : target.parentElement;
-        if (type === 'attributes') return element?.matches('style, head link');
+        if (type === 'attributes') return element?.matches('style, link');
         return (
           (element && changedStyle(element)) ||
           Array.from(addedNodes).some(

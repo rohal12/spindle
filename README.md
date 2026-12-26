@@ -34,19 +34,22 @@ The package (the compiler entry point, `@rohal12/spindle/tooling`, `@rohal12/spi
 
 ## Usage with twee-ts
 
+Install `@rohal12/spindle` and `@rohal12/twee-ts` (2.x), then point the compiler at the installed Spindle format.
+
 ```typescript
-import * as spindle from '@rohal12/spindle';
+import { fileURLToPath } from 'node:url';
 import { compile } from '@rohal12/twee-ts';
 
 const result = await compile({
   sources: ['src/'],
-  format: spindle,
+  formatPaths: [
+    fileURLToPath(new URL('../', import.meta.resolve('@rohal12/spindle'))),
+  ],
+  formatId: 'pkg',
 });
 ```
 
-Spindle’s optional compiler/play integration requires twee-ts 2.x.
-
-Or install both and let twee-ts auto-discover the format via the `twine-story-format` keyword.
+The package entry is `dist/pkg/index.js`. The example gives twee-ts `dist` as the search directory and `pkg` as the folder containing `format.js`.
 
 ## Documentation
 
