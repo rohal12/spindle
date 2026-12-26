@@ -119,6 +119,14 @@ Before. {#section.selected include $section} After.
 - First
 - Second
 
+:: ScrolledPassage
+<div style="height: 200px">Start of the first passage</div>
+
+[[ScrolledDestination]]
+
+:: ScrolledDestination
+<div style="height: 240px">Start of the next passage</div>
+
 :: Accessibility
 Stamina {meter 3 10 "none"}
 
@@ -285,6 +293,36 @@ it('keeps a selected computed include inline or block according to its passage (
   await page.evaluate(() => Story.set('section', 'InlineSection'));
   await inline.waitFor();
   expect(await paragraphs.count()).toBe(1);
+  await page.close();
+});
+
+it('reveals the new passage at the top of its scrolling container (#1032)', async () => {
+  const page = await browser.newPage();
+  await page.goto(baseUrl);
+  await page.addStyleTag({
+    content: `.passage-container {
+      margin-top: 80px;
+      height: 200px;
+      overflow-y: auto;
+      border: 3px solid;
+    }`,
+  });
+  await page.evaluate(async () => {
+    await Story.waitForActions();
+    Story.goto('ScrolledPassage');
+    await Story.waitForActions();
+  });
+  const container = page.locator('.passage-container');
+  const offset = await container.evaluate((element) => {
+    element.scrollTop = 44;
+    return element.scrollTop;
+  });
+  expect(offset).toBeGreaterThan(0);
+  await page
+    .getByRole('link', { name: 'ScrolledDestination' })
+    .evaluate((link: HTMLElement) => link.click());
+  await container.getByText('Start of the next passage').waitFor();
+  expect(await container.evaluate((element) => element.scrollTop)).toBe(0);
   await page.close();
 });
 

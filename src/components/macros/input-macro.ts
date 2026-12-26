@@ -102,21 +102,18 @@ function subscribeFormReset(
   if (!subscription) {
     const readers = new Set<ResetReader>();
     const view = form.ownerDocument.defaultView;
+    const started = new WeakSet<Event>();
     let previous: (() => void) | undefined;
     const reset = (event: Event) => {
       if (
         event.target !== form ||
-        !(event.isTrusted || headlessResetEvents.has(event))
+        !(event.isTrusted || headlessResetEvents.has(event)) ||
+        started.has(event)
       )
         return;
-      // Start before document and form capture handlers can write bindings.
-      // A detached form has no window in its reset event path.
-      if (
-        event.currentTarget === form &&
-        view &&
-        event.composedPath().includes(view)
-      )
-        return;
+      // The window captures first for connected forms. The form itself
+      // handles detached forms, whose events never reach the window.
+      started.add(event);
       // Finish reading the previous default action before another reset of
       // this form can replace its values in the same task.
       previous?.();

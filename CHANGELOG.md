@@ -23,6 +23,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- New passages scroll into view when they start above the visible area of a scrolling container (#1032).
+- Packaged play preserves textbox updates from document capture handlers during native form resets (#1033).
+- Headless play loads imports from passage stylesheet links before reporting the passage's text and actions (#1034).
+- Computed includes inside Markdown emphasis keep headings and lists when their target changes (#1035).
+- The compiler examples select the installed story format using twee-ts 2.x options (#1036).
+
 - Scripted reset buttons preserve native reset values when handlers stop propagation. Initially blank listboxes honor new native defaults, and unmatched values leave listboxes blank in headless play (#1024, #1025, #1027).
 - CSS selectors on block-producing conditionals, loops and timers attach to block wrappers (#1026).
 - Headless play applies passage-local stylesheet imports for the current passage (#1028).

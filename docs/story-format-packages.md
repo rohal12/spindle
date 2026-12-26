@@ -42,7 +42,7 @@ my-format/
 }
 ```
 
-The `"twine-story-format"` keyword is required. twee-ts uses it to identify format packages in `node_modules`.
+The `"twine-story-format"` keyword identifies the package as a Twine story format on npm.
 
 #### `format.js`
 
@@ -80,20 +80,25 @@ export const proofing = json.proofing ?? false;
 #### Usage by story authors
 
 ```sh
-npm install @twine-formats/my-format
+npm install @twine-formats/my-format @rohal12/twee-ts
 ```
 
 ```typescript
-import * as myFormat from '@twine-formats/my-format';
-import { compile } from 'twee-ts';
+import { fileURLToPath } from 'node:url';
+import { compile } from '@rohal12/twee-ts';
 
 const result = await compile({
   sources: ['src/'],
-  format: myFormat,
+  formatPaths: [
+    fileURLToPath(
+      new URL('../', import.meta.resolve('@twine-formats/my-format')),
+    ),
+  ],
+  formatId: 'my-format',
 });
 ```
 
-Or with no code at all — twee-ts auto-discovers packages with the `twine-story-format` keyword from `node_modules`.
+twee-ts 2.x searches the parent directory of the installed package for a folder named `my-format` containing `format.js`.
 
 ---
 

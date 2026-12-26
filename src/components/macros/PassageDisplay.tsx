@@ -798,7 +798,15 @@ function cleanupSnapshots(containerEl: Element | null): void {
 /** Scroll the displayed passage's beginning into view if it is above it. */
 function scrollToPassageStart(containerEl: Element | null): void {
   const el = containerEl?.querySelector('.passage');
-  if (el && el.getBoundingClientRect().top < 0) {
+  if (!el) return;
+  for (let parent = el.parentElement; parent; parent = parent.parentElement) {
+    if (parent === el.ownerDocument.scrollingElement) break;
+    if (parent.scrollTop <= 0) continue;
+    const top = parent.getBoundingClientRect().top + parent.clientTop;
+    const offset = el.getBoundingClientRect().top - top;
+    if (offset < 0) parent.scrollTop += offset;
+  }
+  if (el.getBoundingClientRect().top < 0) {
     el.scrollIntoView?.({ block: 'start' });
   }
 }

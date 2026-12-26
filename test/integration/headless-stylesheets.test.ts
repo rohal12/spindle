@@ -520,6 +520,44 @@ it('applies passage-local imports on mount and navigation and removes them on ex
   }
 });
 
+it('loads imports from passage stylesheet links on mount and navigation (#1034)', async () => {
+  const start = requests.length;
+  const link = '<link rel="stylesheet" href="imports.css">';
+  const choice = '<span class="secret">[[Next]]</span>';
+  const session = await openPlaySession({
+    trusted: true,
+    documentUrl: `${base}/assets/story.html`,
+    html: storyHtml({
+      StoryVariables: '',
+      Start: link + choice,
+      Imported: link + choice,
+      Next: 'Continue ' + choice,
+    }),
+  });
+  try {
+    for (const observation of [
+      await session.observe(),
+      await session.goto('Imported'),
+    ]) {
+      expect(observation.text).not.toContain('Next');
+      expect(observation.actions).toEqual([]);
+    }
+    expect(
+      (await session.goto('Next')).actions.map(({ label }) => label),
+    ).toEqual(['Next']);
+    expect(requests.slice(start)).toEqual([
+      '/assets/imports.css',
+      '/theme/main.css',
+      '/theme/palette.css',
+      '/assets/imports.css',
+      '/theme/main.css',
+      '/theme/palette.css',
+    ]);
+  } finally {
+    await session.close();
+  }
+});
+
 it('applies imports after a head style is appended and after its text is edited (#986)', async () => {
   const start = requests.length;
   const session = await openPlaySession({

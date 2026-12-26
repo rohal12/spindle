@@ -423,6 +423,29 @@ describe('paragraphs around block macros (#982)', () => {
     expect(acted).toBe(1);
   });
 
+  it('reflows a computed include inside nested Markdown emphasis (#1035)', async () => {
+    const el = mount(
+      '{set $target = "Single"}\n**Look *{include $target}* here.**',
+    );
+    const emphasized = el.querySelector('strong > em')!;
+    expect(el.querySelector('p > strong > em')).toBe(emphasized);
+    expect(emphasized.textContent).toBe('Included.');
+    await act(async () =>
+      useStoryStore.getState().setVariable('target', 'Checklist'),
+    );
+    expect(el.querySelector(':scope > strong > em')).toBe(emphasized);
+    expect(
+      Array.from(emphasized.querySelectorAll('li'), (li) => li.textContent),
+    ).toEqual(['First', 'Second']);
+    await act(async () =>
+      useStoryStore.getState().setVariable('target', 'Single'),
+    );
+    expect(el.querySelector('p > strong > em')).toBe(emphasized);
+    expect(el.querySelector('p')!.textContent!.trim()).toBe(
+      'Look Included. here.',
+    );
+  });
+
   it.each(['aside', 'relay', 'plain'])(
     'renders blocks passed through %s beside prose (#998, #999)',
     (macro) => {

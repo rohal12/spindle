@@ -161,6 +161,7 @@ interface Placeholders {
   nonce: string;
   components: preact.ComponentChildren[];
   blocks: Set<preact.ComponentChildren>;
+  dynamicWrappers: Set<preact.ComponentChildren>;
   widgetChildren?: WidgetChildren | null;
   /**
    * The node of each component, and the component as it renders when it
@@ -465,6 +466,13 @@ function convertDomNode(
         );
     }
     if (containsBlock) ph.blocks.add(element);
+    if (
+      ph.placed &&
+      tag !== 'code' &&
+      children.some((child) => canReflowParagraph(child, ph))
+    ) {
+      ph.dynamicWrappers.add(element);
+    }
     return element;
   }
   return null;
@@ -522,6 +530,19 @@ const INLINE_ELEMENTS = new Set([
   'wbr',
 ]);
 
+function canReflowParagraph(
+  child: preact.ComponentChildren,
+  ph: Placeholders,
+): boolean {
+  return (
+    ph.dynamicWrappers.has(child) ||
+    hasDynamicParagraphRole(
+      ph.placed?.get(child)?.node ?? null,
+      ph.widgetChildren,
+    )
+  );
+}
+
 /**
  * A generated paragraph, split at the blocks in it. Shared by both render
  * paths.
@@ -551,9 +572,7 @@ function paragraphVnodes(
     );
     const owner = paragraphOwner(parts);
     if (owner === 'paragraph') {
-      const dynamic = parts.map((part) =>
-        hasDynamicParagraphRole(part, ph.widgetChildren),
-      );
+      const dynamic = run.map((child) => canReflowParagraph(child, ph));
       if (dynamic.includes(true)) {
         result.push(
           <DynamicParagraph
@@ -1443,6 +1462,7 @@ export function renderNodes(
     nonce: Math.random().toString(36).slice(2, 10) || '0',
     components,
     blocks: new Set(),
+    dynamicWrappers: new Set(),
     widgetChildren: options.widgetChildren,
     placed: placesMacros ? new Map() : undefined,
     nodes: [],
