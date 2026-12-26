@@ -6,6 +6,7 @@ import { StoryInterface } from './StoryInterface';
 import { TriggerDialogHost } from './TriggerDialogHost';
 import { RuntimeErrors } from './RuntimeErrors';
 import { quickLoad, quickSave } from '../quick-actions';
+import { shadowActiveElement } from '../utils/shadow-attachments';
 
 const nonTextInputs = new Set([
   'button',
@@ -38,7 +39,11 @@ export function App() {
             ? quickLoad
             : null;
       if (!action) return;
-      const target = e.composedPath()[0] ?? e.target;
+      const origin = e.composedPath()[0] ?? e.target;
+      const target =
+        origin instanceof Element
+          ? (shadowActiveElement(origin) ?? origin)
+          : origin;
       if (
         target instanceof HTMLTextAreaElement ||
         (target instanceof HTMLInputElement &&

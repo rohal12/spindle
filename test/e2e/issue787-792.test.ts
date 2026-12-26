@@ -344,6 +344,29 @@ it('types rebound quick-save and quick-load keys in text editors (#1048)', async
   await expect.poll(() => page.evaluate(() => Story.get('name'))).toBe('s');
 });
 
+it('types rebound shortcuts in an editor inside a closed shadow root (#1048)', async () => {
+  await boot({ Start: 'Ready<div id="editor-host"></div>' });
+  await page.evaluate(() => {
+    Story.config.quickSaveKey = 's';
+    Story.config.quickLoadKey = 'l';
+    const root = document
+      .querySelector('#editor-host')!
+      .attachShadow({ mode: 'closed' });
+    const editor = document.createElement('textarea');
+    root.append(editor);
+    editor.addEventListener('input', () => {
+      root.host.setAttribute('data-value', editor.value);
+    });
+    editor.focus();
+  });
+  await page.keyboard.press('s');
+  await page.keyboard.press('l');
+  expect(await page.locator('#editor-host').getAttribute('data-value')).toBe(
+    'sl',
+  );
+  expect(await page.evaluate(() => Story.hasSave())).toBe(false);
+});
+
 it.each(['button', 'programmatic'])(
   'restores an initially unselected listbox on a %s reset (#919)',
   async (method) => {
