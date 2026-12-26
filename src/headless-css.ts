@@ -45,14 +45,27 @@ export function stylesheetMediaMatches(doc: Document, media: string): boolean {
 export async function expandStylesheetImports(
   source: string,
   base: string,
-  { inline = false } = {},
+  {
+    inline = false,
+    onImportError,
+  }: {
+    inline?: boolean;
+    onImportError?: (error: unknown) => void;
+  } = {},
 ): Promise<string> {
   if (!/@import\b/i.test(source)) return source;
   const url = new URL(base);
   url.hash = '';
   const importedFrom = new Set(inline ? [] : [url.href]);
   const rawTails = new WeakMap<AnyNode, string>();
-  const sheet = await expand(source, url, importedFrom, rawTails);
+  const sheet = await expand(
+    source,
+    url,
+    importedFrom,
+    rawTails,
+    true,
+    onImportError,
+  );
   let css = '';
   stringify(sheet, (part, node) => {
     css += (node && rawTails.get(node)) ?? part;
@@ -64,6 +77,7 @@ export async function expandStylesheetImports(
 export function interceptStylesheetImports(
   settings: Window['happyDOM']['settings']['fetch'],
   pending: Map<string, Error | null>,
+  keepFallbackRules: boolean,
 ): () => void {
   const original = settings.interceptor;
   const expandResponse = async (
@@ -73,16 +87,20 @@ export function interceptStylesheetImports(
   ) => {
     if (!pending.has(url) || !response.ok) return response;
     let text: string;
-    try {
-      text = await response.text();
-      text = await expandStylesheetImports(text, response.url || url);
-    } catch (error) {
+    const recordError = (error: unknown) =>
       pending.set(
         url,
         new Error(
           `spindle: Could not load imports for head stylesheet ${url}: ${errorMessage(error)}`,
         ),
       );
+    try {
+      text = await response.text();
+      text = await expandStylesheetImports(text, response.url || url, {
+        onImportError: keepFallbackRules ? recordError : undefined,
+      });
+    } catch (error) {
+      recordError(error);
       text = '';
     }
     return new window.Response(text);
@@ -523,7 +541,8 @@ async function expand(
   url: URL,
   importedFrom: ReadonlySet<string>,
   rawTails: WeakMap<AnyNode, string>,
-  active = true,
+  active: boolean,
+  onImportError?: (error: unknown) => void,
 ): Promise<Root> {
   let sheet: Root;
   let recovered = false;
@@ -627,7 +646,10 @@ async function expand(
     // Keep available imports wrapped in their query for later viewport changes.
     const asset = await readHeadAsset(target, 'stylesheet').catch(
       (error: unknown) => {
-        if (matchesMedia) throw error;
+        if (matchesMedia) {
+          if (!onImportError) throw error;
+          onImportError(error);
+        }
         return undefined;
       },
     );
@@ -641,6 +663,7 @@ async function expand(
       new Set(importedFrom).add(asset.url.href),
       rawTails,
       matchesMedia,
+      onImportError,
     );
     let replacement = imported.nodes.filter(
       (rule) => rule.type !== 'atrule' || rule.name.toLowerCase() !== 'charset',

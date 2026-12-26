@@ -446,6 +446,48 @@ describe('paragraphs around block macros (#982)', () => {
     );
   });
 
+  it('mounts large inline output without walking the preceding siblings (#1043)', async () => {
+    const size = 300;
+    window.Story.defineMacro({
+      name: 'batch',
+      merged: true,
+      render: (_props, ctx) => {
+        const keys = Array.from({ length: size }, (_, i) => i);
+        if (ctx.evaluate!('$name') === 'Reorder') keys.unshift(size);
+        return keys.map((key) => ctx.h('span', { key }, String(key)));
+      },
+    });
+    const descriptor = Object.getOwnPropertyDescriptor(
+      Node.prototype,
+      'nextSibling',
+    )!;
+    let spanReads = 0;
+    Object.defineProperty(Node.prototype, 'nextSibling', {
+      ...descriptor,
+      get(this: Node) {
+        if (this instanceof HTMLSpanElement) spanReads++;
+        return descriptor.get!.call(this);
+      },
+    });
+    try {
+      const passage = mount(
+        'Items: {if $off}{include $target}{else}{batch}{/if}.',
+      );
+      const items = passage.querySelectorAll('p > span');
+      expect(items).toHaveLength(size);
+      expect(spanReads).toBeLessThan(size * 10);
+      await act(async () =>
+        useStoryStore.getState().setVariable('name', 'Reorder'),
+      );
+      const updated = passage.querySelectorAll('p > span');
+      expect(updated).toHaveLength(size + 1);
+      expect(updated[0]!.textContent).toBe(String(size));
+      expect(updated[1]).toBe(items[0]);
+    } finally {
+      Object.defineProperty(Node.prototype, 'nextSibling', descriptor);
+    }
+  });
+
   it.each(['aside', 'relay', 'plain'])(
     'renders blocks passed through %s beside prose (#998, #999)',
     (macro) => {

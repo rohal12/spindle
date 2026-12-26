@@ -795,23 +795,34 @@ function cleanupSnapshots(containerEl: Element | null): void {
   }
 }
 
+/** Untransformed layout position of an element's border edge. */
+function layoutTop(element: HTMLElement): number {
+  let top = element.offsetTop;
+  for (
+    let parent = element.offsetParent;
+    parent instanceof HTMLElement;
+    parent = parent.offsetParent
+  ) {
+    top += parent.offsetTop + parent.clientTop;
+  }
+  return top;
+}
+
 /** Scroll the displayed passage's beginning into view if it is above it. */
 function scrollToPassageStart(containerEl: Element | null): void {
   const el = containerEl?.querySelector<HTMLElement>('.passage');
   if (!el) return;
+  const passageTop = layoutTop(el);
+  let innerScroll = 0;
   for (let parent = el.parentElement; parent; parent = parent.parentElement) {
     if (parent === el.ownerDocument.scrollingElement) break;
-    if (parent.scrollTop <= 0) continue;
-    // The passage's layout offset excludes its entrance animation.
-    const top =
-      el.offsetParent === parent
-        ? el.offsetTop
-        : parent.scrollTop +
-          (el.getBoundingClientRect().top -
-            parent.getBoundingClientRect().top -
-            parent.clientTop);
-    // Apply this correction before measuring the next ancestor.
-    if (top < parent.scrollTop) parent.scrollTo({ top, behavior: 'instant' });
+    if (parent.scrollTop > 0) {
+      const top =
+        passageTop - layoutTop(parent) - parent.clientTop - innerScroll;
+      if (top < parent.scrollTop) parent.scrollTo({ top, behavior: 'instant' });
+    }
+    // Outer scrollers see the passage at its corrected inner scroll offset.
+    innerScroll += parent.scrollTop;
   }
   if (el.getBoundingClientRect().top < 0) {
     el.scrollIntoView?.({ block: 'start' });

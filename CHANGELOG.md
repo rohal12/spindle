@@ -23,6 +23,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Native form resets synchronize bound macro controls after their form ownership changes (#1038).
+- Headless play loads body stylesheets added by deferred scripts before story initialization and expands imports in open shadow roots (#1039, #1040).
+- Headless play keeps a passage stylesheet's local rules and successful imports when another import fails (#1041).
+- Fade transitions reveal the start of a passage inside outer scrolling containers (#1042).
+- Large inline macro outputs in dynamic paragraphs no longer scan the whole paragraph part on each insertion (#1043).
+
 - New passages scroll into view when they start above the visible area of a scrolling container (#1032).
 - Packaged play preserves textbox updates from document capture handlers during native form resets (#1033).
 - Headless play loads imports from passage stylesheet links before reporting the passage's text and actions (#1034).
