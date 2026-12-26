@@ -27,7 +27,10 @@ type PrepareReset = () => {
 };
 
 const resetReaders = new WeakMap<FormControl, PrepareReset>();
-const resetRoots = new WeakMap<EventTarget, number>();
+const resetRoots = new WeakMap<
+  EventTarget,
+  { count: number; off: () => void }
+>();
 const startedResets = new WeakSet<Event>();
 const previousResets = new WeakMap<HTMLFormElement, () => void>();
 
@@ -35,18 +38,34 @@ const pendingResets: (() => void)[] = [];
 const observedResetPrototypes = new WeakSet<HTMLFormElement>();
 const scriptedResets = new WeakSet<HTMLFormElement>();
 
+function addResetListener(
+  target: EventTarget,
+  listener: EventListener,
+  capture = false,
+): () => void {
+  // Form control names can shadow the form's event listener methods.
+  const methods =
+    target instanceof HTMLFormElement ? HTMLFormElement.prototype : target;
+  methods.addEventListener.call(target, 'reset', listener, capture);
+  return () =>
+    methods.removeEventListener.call(target, 'reset', listener, capture);
+}
+
 /** Capture the native values before the calling script can edit them. */
 function captureScriptedReset(form: HTMLFormElement, activate: () => void) {
   const outermost = !scriptedResets.has(form);
   scriptedResets.add(form);
-  if (outermost) form.addEventListener('reset', readFormReset, true);
+  const off =
+    outermost && !resetRoots.has(form)
+      ? addResetListener(form, readFormReset, true)
+      : undefined;
   try {
     activate();
     // A click handler can finish its own reset before the click returns.
     previousResets.get(form)?.();
   } finally {
     if (outermost) {
-      form.removeEventListener('reset', readFormReset, true);
+      off?.();
       scriptedResets.delete(form);
     }
   }
@@ -139,7 +158,9 @@ function readFormReset(event: Event): void {
     });
     snapshot.reset();
   };
-  for (const target of path) target.addEventListener('reset', snapshotDefaults);
+  const offDefaults = path.map((target) =>
+    addResetListener(target, snapshotDefaults),
+  );
   let commits: (() => void)[] = [];
   const capture = () => {
     if (previousResets.get(form) !== capture || event.eventPhase !== 0) return;
@@ -151,8 +172,7 @@ function readFormReset(event: Event): void {
   };
   previousResets.set(form, capture);
   queueFormReset(() => {
-    for (const target of path)
-      target.removeEventListener('reset', snapshotDefaults);
+    for (const off of offDefaults) off();
     capture();
     for (const { off } of pending) off();
     for (const commit of commits) commit();
@@ -160,14 +180,19 @@ function readFormReset(event: Event): void {
 }
 
 function listenForResets(root: EventTarget): () => void {
-  const count = resetRoots.get(root) ?? 0;
-  if (!count) root.addEventListener('reset', readFormReset, true);
-  resetRoots.set(root, count + 1);
+  let subscription = resetRoots.get(root);
+  if (!subscription) {
+    subscription = {
+      count: 0,
+      off: addResetListener(root, readFormReset, true),
+    };
+    resetRoots.set(root, subscription);
+  }
+  const current = subscription;
+  current.count++;
   return () => {
-    const remaining = resetRoots.get(root)! - 1;
-    if (remaining) resetRoots.set(root, remaining);
-    else {
-      root.removeEventListener('reset', readFormReset, true);
+    if (--current.count === 0) {
+      current.off();
       resetRoots.delete(root);
     }
   };
