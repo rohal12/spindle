@@ -42,6 +42,15 @@ const previousResets = new WeakMap<HTMLFormElement, () => void>();
 const pendingResets: (() => void)[] = [];
 const observedResetPrototypes = new WeakSet<HTMLFormElement>();
 const scriptedResets = new WeakSet<HTMLFormElement>();
+let watchingShadowResets = false;
+
+export function watchShadowFormResets(): void {
+  if (watchingShadowResets) return;
+  watchingShadowResets = true;
+  // Start before author scripts can create roots. A script may later move a
+  // bound control and dispatch a reset before mutation observers run.
+  watchShadowAttachments((_host, root) => listenForResets(root), true);
+}
 
 function addResetListener(
   target: EventTarget,
@@ -82,10 +91,6 @@ function observeResetActivation(
   const form = (view?.HTMLFormElement ?? HTMLFormElement).prototype;
   if (observedResetPrototypes.has(form)) return;
   observedResetPrototypes.add(form);
-  // Observe new shadow roots before a script can move a control and click
-  // its reset button in the same task. Track moves for older roots below.
-  if (form === HTMLFormElement.prototype)
-    watchShadowAttachments((_host, root) => listenForResets(root), true);
   const reset = form.reset;
   form.reset = function () {
     captureScriptedReset(this, () => reset.call(this));

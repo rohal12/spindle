@@ -254,6 +254,38 @@ it('follows a textbox moved between native forms and shadow roots (#1045)', asyn
   expect(value).toBe('Alice');
 });
 
+it('captures a reset dispatched immediately after a move into a StoryInit shadow root (#1045)', async () => {
+  await boot({
+    StoryVariables: '$name = "Alice"',
+    StoryInit: `{do}
+      const host = document.createElement('div');
+      host.id = 'reset-host';
+      host.attachShadow({ mode: 'open' }).innerHTML =
+        '<form><button type="reset">Reset</button></form>';
+      document.body.append(host);
+    {/do}`,
+    Start: '<form>{#name textbox $name}</form>',
+  });
+  const field = page.locator('#name');
+  await field.fill('Bob');
+  const values = await field.evaluate(async (input: HTMLInputElement) => {
+    const form = document
+      .querySelector('#reset-host')!
+      .shadowRoot!.querySelector('form')!;
+    form.append(input);
+    form
+      .querySelector('button')!
+      .dispatchEvent(
+        new MouseEvent('click', { bubbles: true, cancelable: true }),
+      );
+    const reset = input.value;
+    input.value = 'Later edit';
+    await Story.waitForActions();
+    return [reset, Story.get('name')];
+  });
+  expect(values).toEqual(['Alice', 'Alice']);
+});
+
 it('captures a dispatched reset click when a bound control is named reset (#1046)', async () => {
   await boot({
     StoryVariables: '$name = "Alice"',
