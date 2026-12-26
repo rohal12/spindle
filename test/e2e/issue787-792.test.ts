@@ -478,6 +478,9 @@ it('updates automatic dialog labels when headings become hidden or visible (#105
       '<h2 id="first" hidden>First heading</h2>' +
       '<div id="second"><h2>Second heading</h2></div>',
   });
+  await page.addStyleTag({
+    content: 'body.alternate #first { display: none; }',
+  });
   await page.evaluate(() => void Story.openDialog('Popup'));
   await page
     .getByRole('dialog', { name: 'Second heading', exact: true })
@@ -487,6 +490,18 @@ it('updates automatic dialog labels when headings become hidden or visible (#105
     .evaluate((heading) => heading.removeAttribute('hidden'));
   await page
     .getByRole('dialog', { name: 'First heading', exact: true })
+    .waitFor();
+  expect(
+    await page.evaluate(async () => {
+      document.body.classList.add('alternate');
+      await Promise.resolve();
+      return document
+        .querySelector('[role="dialog"]')
+        ?.getAttribute('aria-labelledby');
+    }),
+  ).not.toBe('first');
+  await page
+    .getByRole('dialog', { name: 'Second heading', exact: true })
     .waitFor();
   await page.evaluate(() => {
     document.querySelector('#first')!.setAttribute('hidden', '');

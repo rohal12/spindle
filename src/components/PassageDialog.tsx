@@ -26,7 +26,7 @@ import {
   registerOpenDialog,
   type DialogRequest,
 } from '../triggers';
-import { isReaderVisible } from '../utils/element-visibility';
+import { composedParent, isReaderVisible } from '../utils/element-visibility';
 import { errorMessage } from '../utils/error-message';
 import { actionAttributes, useControlAction } from '../hooks/use-action';
 
@@ -210,6 +210,14 @@ export function PassageDialog({
         'open',
       ],
     });
+    // An ancestor's attributes can change which heading the dialog shows.
+    for (
+      let ancestor = composedParent(panel);
+      ancestor;
+      ancestor = composedParent(ancestor)
+    ) {
+      observer.observe(ancestor, { attributes: true });
+    }
     return () => {
       observer.disconnect();
       clearGeneratedId();
