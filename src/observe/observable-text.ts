@@ -156,7 +156,7 @@ export function observationIndexes(): {
 interface TextRange {
   start: number;
   end: number;
-  kind?: 'pre-line' | 'row';
+  kind?: 'pre-line';
   /** A normalized table cell keeps padding internally, but trims it at the observation edge. */
   trailingEnd?: number;
 }
@@ -199,17 +199,17 @@ function normalizeText(
             kept ? (protectedPart ? kept.end : kept.start) : end,
           );
           const part = out.slice(at, next);
-          if (leadingLines) {
-            if (protectedPart && kept.kind === 'row') shown += part;
-          } else if (protectedPart) shown += part;
-          else if (space.startsWith('\n'))
-            shown += part.length > 2 ? '\n\n' : part;
-          else if (
-            next !== end ||
-            out[end] !== '\n' ||
-            (kept && kept.start === end && kept.kind !== 'pre-line')
-          )
-            shown += part;
+          if (protectedPart) shown += part;
+          else if (!leadingLines) {
+            if (space.startsWith('\n'))
+              shown += part.length > 2 ? '\n\n' : part;
+            else if (
+              next !== end ||
+              out[end] !== '\n' ||
+              (kept && kept.start === end && kept.kind !== 'pre-line')
+            )
+              shown += part;
+          }
           at = next;
         }
         return shown;
@@ -276,10 +276,7 @@ export function observableText(
   const walk = (node: Node, whiteSpace: string, instanceRoot?: Element) => {
     if (instanceRoot && --instanceNodes < 0) return;
     if (node.nodeType === 3) {
-      const parent =
-        (node as Text).assignedSlot ??
-        node.parentElement ??
-        (node.getRootNode() as ShadowRoot).host;
+      const parent = composedParent(node as Text);
       if (
         parent &&
         (hidesContents(parent) ||
@@ -442,7 +439,6 @@ export function observableText(
         preserved.push({
           start: out.length - 1,
           end: out.length,
-          kind: 'row',
         });
         lastTableSeparator = out.length;
       }
@@ -451,7 +447,6 @@ export function observableText(
         preserved.push({
           start: out.length,
           end: out.length + cell.length,
-          kind: cell.startsWith('\n') ? 'row' : undefined,
           trailingEnd: out.length + trailingEnd,
         });
         out += cell;

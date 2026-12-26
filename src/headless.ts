@@ -42,6 +42,11 @@ import {
 import { readHeadAsset } from './headless-assets';
 import { installHappyDomFormReset } from './headless-form-reset';
 import { loadOptional } from './play/optional';
+import { watchShadowFormResets } from './components/macros/input-macro';
+import {
+  attachedShadowRoot,
+  watchShadowAttachments,
+} from './utils/shadow-attachments';
 
 export interface BootStoryOptions {
   /**
@@ -340,17 +345,17 @@ const watchedSheets = new WeakSet<CSSStyleSheet>();
 const stylesheetLinkLoads = new WeakMap<Element, object>();
 const privateStylesheetLinks = new WeakSet<Element>();
 
-function* openShadowRoots(tree: ParentNode): Generator<ShadowRoot> {
-  const own = tree instanceof Element ? tree.shadowRoot : null;
+function* shadowRoots(tree: ParentNode): Generator<ShadowRoot> {
+  const own = tree instanceof Element ? attachedShadowRoot(tree) : null;
   if (own) {
     yield own;
-    yield* openShadowRoots(own);
+    yield* shadowRoots(own);
   }
   for (const element of tree.querySelectorAll('*')) {
-    const root = element.shadowRoot;
+    const root = attachedShadowRoot(element);
     if (root) {
       yield root;
-      yield* openShadowRoots(root);
+      yield* shadowRoots(root);
     }
   }
 }
@@ -366,17 +371,6 @@ function honorStylesheetProperties(
   };
   const stylePrototype = Object.getPrototypeOf(document.createElement('style'));
   const linkPrototype = Object.getPrototypeOf(document.createElement('link'));
-  const elementPrototype = document.defaultView!.Element.prototype;
-  if (!patchedStylesheetPrototypes.has(elementPrototype)) {
-    const attachShadow = elementPrototype.attachShadow;
-    elementPrototype.attachShadow = function (init) {
-      const root = attachShadow.call(this, init);
-      if (init.mode === 'open' && this.isConnected)
-        refreshDocumentStylesheets.get(this.ownerDocument)?.();
-      return root;
-    };
-    patchedStylesheetPrototypes.add(elementPrototype);
-  }
   if (!patchedStylesheetPrototypes.has(stylePrototype)) {
     const disabled = Object.getOwnPropertyDescriptor(
       stylePrototype,
@@ -545,7 +539,7 @@ async function loadStylesheetPass(
     ),
   ];
   if (includeBody) {
-    for (const root of openShadowRoots(document)) {
+    for (const root of shadowRoots(document)) {
       observeRoot?.(root);
       candidates.push(...root.querySelectorAll('link[href], style'));
     }
@@ -740,7 +734,7 @@ function watchDocumentStylesheets(
                 Array.from(node.querySelectorAll('style, link')).some(
                   changedStyle,
                 ) ||
-                !openShadowRoots(node).next().done),
+                !shadowRoots(node).next().done),
           )
         );
       })
@@ -768,12 +762,19 @@ function watchDocumentStylesheets(
     options,
   );
   window.addEventListener('resize', refresh);
-  return async (rescan = false) => {
+  const doc = document;
+  watchShadowAttachments((host, root) => {
+    if (host.ownerDocument !== doc || !host.isConnected) return;
+    observeRoot(root);
+    refresh();
+  });
+  return async (rescan = false, waitForRender?: () => Promise<unknown>) => {
     if (rescan) refresh();
     let pass: Promise<void>;
     do {
       pass = pending;
       await pass;
+      await waitForRender?.();
       // A stylesheet load handler can activate another sheet.
       await new Promise<void>((resolve) => setImmediate(resolve));
     } while (pass !== pending);
@@ -801,6 +802,7 @@ async function initializeHead(
       ? legacy
       : null);
   runtime?.remove();
+  parsed.head.querySelector('script[data-spindle-shadow-tracking]')?.remove();
   const scripts = [...parsed.head.querySelectorAll('script')];
   const types = scripts.map((script) => script.getAttribute('type'));
   for (const script of scripts) script.type = 'application/x-spindle-inert';
@@ -1070,6 +1072,7 @@ export async function bootStory(options: BootStoryOptions): Promise<StoryAPI> {
       honorStylesheetProperties(PropertySymbol);
       installHeadlessCSSSupports(document);
     }
+    watchShadowFormResets();
     const { refreshStylesheets, asyncScripts } = await Promise.race([
       initializeHead(parsed, onError, finishParsing, invalidate),
       moduleError,
@@ -1102,8 +1105,7 @@ export async function bootStory(options: BootStoryOptions): Promise<StoryAPI> {
     if (refreshStylesheets) {
       const waitForActions = story.waitForActions;
       story.waitForActions = async (options) => {
-        await waitForActions(options);
-        await refreshStylesheets();
+        await refreshStylesheets(false, () => waitForActions(options));
         return story.getActions();
       };
     }

@@ -1,7 +1,21 @@
+import { attachedShadowRoot } from './shadow-attachments';
+
+/** The platform hides assignedSlot for light DOM distributed to closed roots. */
+function renderedSlot(node: Element | Text): HTMLSlotElement | null {
+  if (node.assignedSlot) return node.assignedSlot;
+  const host = node.parentElement;
+  if (!host || host.shadowRoot) return null;
+  const root = attachedShadowRoot(host);
+  for (const slot of root?.querySelectorAll('slot') ?? []) {
+    if (slot.assignedNodes().includes(node)) return slot;
+  }
+  return null;
+}
+
 /** The parent in the rendered tree, including slots and shadow hosts. */
-export function composedParent(el: Element): Element | null {
+export function composedParent(el: Element | Text): Element | null {
   return (
-    el.assignedSlot ??
+    renderedSlot(el) ??
     el.parentElement ??
     (el.getRootNode() as ShadowRoot).host ??
     null
@@ -15,7 +29,7 @@ export function composedChildNodes(root: ParentNode): Node[] {
     const assigned = (root as HTMLSlotElement).assignedNodes();
     if (assigned.length) return assigned;
   }
-  return Array.from(((root as Element).shadowRoot ?? root).childNodes);
+  return Array.from((attachedShadowRoot(root as Element) ?? root).childNodes);
 }
 
 /** The elements among a container's rendered child nodes. */
@@ -266,20 +280,22 @@ export function isRendered(
   const visibility = styleValue(el, 'visibility');
   if (checkVisibility && (visibility === 'hidden' || visibility === 'collapse'))
     return false;
-  for (let e: Element | null = el; e; e = composedParent(e)) {
+  for (let e: Element | null = el; e;) {
     if (styleValue(e, 'display') === 'none') return false;
     if (e !== el && hidesContents(e)) return false;
     if (e === root) break;
-    const parent = e.parentElement;
+    const parent: Element | null = e.parentElement;
     // Connected light DOM may have no place in its host's rendered tree.
-    if (parent?.shadowRoot && !e.assignedSlot) return false;
+    const next = composedParent(e);
+    if (parent && next === parent && attachedShadowRoot(parent)) return false;
     // Slot fallback disappears whenever any light-DOM nodes are assigned.
     if (
       parent?.localName === 'slot' &&
       (parent as HTMLSlotElement).assignedNodes().length > 0 &&
-      e.assignedSlot !== parent
+      renderedSlot(e) !== parent
     )
       return false;
+    e = next;
   }
   return !inClosedDetails(el, root, summaries);
 }

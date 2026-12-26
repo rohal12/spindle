@@ -23,6 +23,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Packaged play waits for navigation and destination stylesheets triggered by stylesheet load handlers (#1051).
+- Quick-save and quick-load leave keystrokes alone in closed shadow editors created by head scripts (#1052).
+- Headless play applies stylesheet imports in closed shadow roots, and reader observations follow their rendered text and actions (#1053, #1057).
+- Dialogs use a visible heading for their automatic accessible name and update it when headings are hidden or shown (#1054).
+- Native form resets synchronize bound radios when a control is named `elements` (#1055).
+- Reader observations preserve authored leading line breaks in preformatted text (#1056).
+
 - Native form resets synchronize bound macro controls moved into shadow roots and work when a bound control is named `reset` (#1045, #1046).
 - Packaged play runs authored inline stylesheet load and error handlers (#1047).
 - Quick-save and quick-load shortcuts leave keystrokes in text editors alone (#1048).

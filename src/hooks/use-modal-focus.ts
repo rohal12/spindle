@@ -7,6 +7,10 @@ import {
   firstSummary,
   type DetailsSummaries,
 } from '../utils/element-visibility';
+import {
+  attachedShadowRoot,
+  shadowActiveElement,
+} from '../utils/shadow-attachments';
 import { useLayoutEffect } from 'preact/hooks';
 import type { RefObject } from 'preact';
 
@@ -147,7 +151,8 @@ function focusables(
   const collect = (parent: ParentNode) => {
     for (const element of composedChildren(parent)) {
       const el = element as HTMLElement;
-      const nested = el.shadowRoot ?? (el.localName === 'slot' ? el : null);
+      const shadow = attachedShadowRoot(el);
+      const nested = shadow ?? (el.localName === 'slot' ? el : null);
       const stop =
         el.matches(FOCUSABLE_SELECTOR) &&
         isAvailable(el, summaries) &&
@@ -159,7 +164,7 @@ function focusables(
         scopes.push({
           el,
           stops: [
-            ...(stop && !el.shadowRoot?.delegatesFocus ? [el] : []),
+            ...(stop && !shadow?.delegatesFocus ? [el] : []),
             ...focusables(nested, radioStops, summaries),
           ],
         });
@@ -259,7 +264,7 @@ function enter(el: HTMLElement, backwards: boolean): void {
 /** document.activeElement exposes a shadow host; follow it to the control. */
 function activeElement(root: Document | ShadowRoot): Element | null {
   const el = root.activeElement;
-  return el?.shadowRoot?.activeElement ? activeElement(el.shadowRoot) : el;
+  return el ? (shadowActiveElement(el) ?? el) : null;
 }
 
 /** The iframe element that holds `doc`, null for the top document. */
@@ -312,8 +317,9 @@ function activeChain(): OpenerChain {
     if (!el || (chain.length > 0 && el === (root as Document).body)) break;
     if (typeof (el as HTMLElement).focus !== 'function') break;
     chain.push(el as Focusable);
-    root = el.shadowRoot?.activeElement
-      ? el.shadowRoot
+    const shadow = attachedShadowRoot(el);
+    root = shadow?.activeElement
+      ? shadow
       : isFrame(el)
         ? frameDocument(el)
         : null;
@@ -548,7 +554,8 @@ export function useModalFocus(
       watched.add(root);
       const attachAll = () => {
         for (const el of composedElements(root)) {
-          if (el.shadowRoot) watchFrames(el.shadowRoot);
+          const shadow = attachedShadowRoot(el);
+          if (shadow) watchFrames(shadow);
           if (isFrame(el)) attachFrame(el);
         }
       };

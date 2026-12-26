@@ -1,41 +1,57 @@
 type ShadowListener = (host: Element, root: ShadowRoot) => void;
 
-const listeners = new Map<ShadowListener, boolean>();
-const closedRoots = new WeakMap<Element, ShadowRoot>();
-let restore: (() => void) | undefined;
+interface ShadowTracking {
+  closedRoots: WeakMap<Element, ShadowRoot>;
+  listeners: Set<ShadowListener>;
+}
+
+export const shadowTrackingKey = 'spindle.shadow-attachments';
+const trackingSymbol = Symbol.for(shadowTrackingKey);
+
+/** Also emitted as a classic script in the format head. Keep it self-contained. */
+export function installShadowTracking(
+  prototype: Element,
+  key: string,
+): ShadowTracking {
+  const symbol = Symbol.for(key);
+  const installed = Reflect.get(prototype, symbol) as
+    ShadowTracking | undefined;
+  if (installed) return installed;
+  const closedRoots = new WeakMap<Element, ShadowRoot>();
+  const listeners = new Set<ShadowListener>();
+  const attach = prototype.attachShadow;
+  prototype.attachShadow = function (options) {
+    const root = attach.call(this, options);
+    if (root.mode === 'closed') closedRoots.set(this, root);
+    for (const notify of listeners) notify(this, root);
+    return root;
+  };
+  const tracking = { closedRoots, listeners };
+  Object.defineProperty(prototype, symbol, { value: tracking });
+  return tracking;
+}
+
+export function attachedShadowRoot(host: Element): ShadowRoot | null {
+  if (host.shadowRoot) return host.shadowRoot;
+  const tracking = Reflect.get(host, trackingSymbol) as
+    ShadowTracking | undefined;
+  return tracking?.closedRoots.get(host) ?? null;
+}
 
 /** Find the focused descendant when a browser retargets an event to its host. */
 export function shadowActiveElement(host: Element): Element | null {
-  const active = (host.shadowRoot ?? closedRoots.get(host))?.activeElement;
+  const active = attachedShadowRoot(host)?.activeElement;
   return active ? (shadowActiveElement(active) ?? active) : null;
 }
 
 /** Attaching a shadow root does not notify a MutationObserver on its host. */
-export function watchShadowAttachments(
-  listener: ShadowListener,
-  includeClosed = false,
-): () => void {
-  if (!listeners.size) {
-    const prototype = Element.prototype;
-    const attach = prototype.attachShadow;
-    const watched = function (this: Element, options: ShadowRootInit) {
-      const root = attach.call(this, options);
-      if (root.mode === 'closed') closedRoots.set(this, root);
-      for (const [notify, closed] of listeners)
-        if (closed || root.mode === 'open') notify(this, root);
-      return root;
-    };
-    prototype.attachShadow = watched;
-    restore = () => {
-      if (prototype.attachShadow === watched) prototype.attachShadow = attach;
-    };
-  }
-  listeners.set(listener, includeClosed);
+export function watchShadowAttachments(listener: ShadowListener): () => void {
+  const { listeners } = installShadowTracking(
+    Element.prototype,
+    shadowTrackingKey,
+  );
+  listeners.add(listener);
   return () => {
     listeners.delete(listener);
-    if (!listeners.size) {
-      restore?.();
-      restore = undefined;
-    }
   };
 }

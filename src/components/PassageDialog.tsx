@@ -26,6 +26,7 @@ import {
   registerOpenDialog,
   type DialogRequest,
 } from '../triggers';
+import { isReaderVisible } from '../utils/element-visibility';
 import { errorMessage } from '../utils/error-message';
 import { actionAttributes, useControlAction } from '../hooks/use-action';
 
@@ -72,7 +73,7 @@ interface PassageDialogProps {
   onClose?: () => void;
   request?: DialogRequest;
   /**
-   * The dialog's accessible name. Without one, the first heading authored in
+   * The dialog's accessible name. Without one, the first visible heading in
    * the dialog names it, or else its passage.
    */
   label?: string;
@@ -163,7 +164,7 @@ export function PassageDialog({
     return unregister;
   }, [stableOnClose, request]);
 
-  // Name the dialog after its first heading when no label is given
+  // Name the dialog after its first visible heading when no label is given
   useLayoutEffect(() => {
     const panel = panelRef.current;
     const body = panel?.querySelector('.dialog-body');
@@ -181,7 +182,9 @@ export function PassageDialog({
       const heading = Array.from(
         body.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6'),
       ).find(
-        (candidate) => !nestedPanels.some((other) => other.contains(candidate)),
+        (candidate) =>
+          !nestedPanels.some((other) => other.contains(candidate)) &&
+          isReaderVisible(candidate),
       );
       if (heading !== namedHeading) clearGeneratedId();
       if (heading) {
@@ -194,10 +197,18 @@ export function PassageDialog({
     };
     sync();
     const observer = new MutationObserver(sync);
-    observer.observe(body, {
+    observer.observe(panel, {
       subtree: true,
       childList: true,
-      attributeFilter: ['id'],
+      attributeFilter: [
+        'id',
+        'hidden',
+        'aria-hidden',
+        'inert',
+        'class',
+        'style',
+        'open',
+      ],
     });
     return () => {
       observer.disconnect();

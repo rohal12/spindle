@@ -26,13 +26,14 @@ afterAll(async () => {
   await browser?.close();
 });
 
-async function boot(passages: Record<string, string>) {
+async function boot(passages: Record<string, string>, head = '') {
   const html = storyHtml({ StoryVariables: '', ...passages });
   const data = html.slice(
     html.indexOf('<tw-storydata'),
     html.indexOf('</tw-storydata>') + 15,
   );
   const document = template
+    .replace('</head>', () => head + '</head>')
     .replace('{{STORY_NAME}}', 'Review regressions')
     .replace('{{STORY_DATA}}', () => data);
   const url = 'http://spindle.test/review.html';
@@ -365,6 +366,138 @@ it('types rebound shortcuts in an editor inside a closed shadow root (#1048)', a
     'sl',
   );
   expect(await page.evaluate(() => Story.hasSave())).toBe(false);
+});
+
+it('preserves shortcut keystrokes in a closed editor attached by a head script (#1052)', async () => {
+  await boot(
+    { Start: 'Ready' },
+    `<script>
+    const host = document.createElement('div');
+    host.id = 'early-editor';
+    const editor = document.createElement('input');
+    host.attachShadow({ mode: 'closed' }).append(editor);
+    editor.addEventListener('input', () => host.dataset.value = editor.value);
+    document.addEventListener('DOMContentLoaded', () => document.body.append(host));
+    host.addEventListener('click', () => editor.focus());
+  </script>`,
+  );
+  await page.evaluate(() => {
+    Story.config.quickSaveKey = 's';
+    Story.config.quickLoadKey = 'l';
+    document.getElementById('early-editor')!.click();
+  });
+  await page.keyboard.press('s');
+  await page.keyboard.press('l');
+  expect(await page.locator('#early-editor').getAttribute('data-value')).toBe(
+    'sl',
+  );
+  expect(await page.evaluate(() => Story.hasSave())).toBe(false);
+});
+
+it('restores radio and textbox bindings when a field shadows form.elements (#1055)', async () => {
+  await boot({
+    StoryVariables: '$choice = "one"\n$name = "Alice"',
+    Start:
+      '<form><input name="elements">{radiobutton $choice "one" "One"}' +
+      '{radiobutton $choice "two" "Two"}{#name textbox $name}</form>',
+  });
+  await page.getByRole('radio', { name: 'Two' }).check();
+  await page.locator('#name').fill('Bob');
+  const values = await page.evaluate(async () => {
+    const before = [Story.get('choice'), Story.get('name')];
+    document.querySelector('form')!.reset();
+    await Story.waitForActions();
+    return [before, [Story.get('choice'), Story.get('name')]];
+  });
+  expect(values).toEqual([
+    ['two', 'Bob'],
+    ['one', 'Alice'],
+  ]);
+  expect(await page.getByRole('radio', { name: 'One' }).isChecked()).toBe(true);
+  expect(await page.locator('#name').inputValue()).toBe('Alice');
+});
+
+it('observes closed shadow text and only offers rendered light DOM actions (#1057)', async () => {
+  await boot({
+    Start:
+      '<div id="host">{button "Hidden action"}{/button}' +
+      '<span slot="shown">Slotted text {button "Slotted action"}{/button}</span></div>',
+  });
+  const observations = await page.evaluate(() => {
+    const host = document.querySelector('#host')!;
+    const root = host.attachShadow({ mode: 'closed' });
+    root.innerHTML = '<div>Shadow text</div>';
+    const withoutSlot = Story.observe();
+    const slot = document.createElement('slot');
+    slot.name = 'shown';
+    slot.textContent = 'Fallback';
+    root.append(slot);
+    return [withoutSlot, Story.observe()];
+  });
+  expect(observations[0]?.text).toBe('Shadow text');
+  expect(observations[0]?.actions).toEqual([]);
+  expect(observations[1]?.text).toContain('Slotted text');
+  expect(observations[1]?.text).not.toMatch(/Fallback|Hidden action/);
+  expect(observations[1]?.actions.map(({ label }) => label)).toEqual([
+    'Slotted action',
+  ]);
+});
+
+it('moves modal focus through controls in a closed shadow root (#1057)', async () => {
+  await boot({
+    Start: 'Ready',
+    Popup: '<div id="host"></div><button>After</button>',
+  });
+  await page.evaluate(() => void Story.openDialog('Popup'));
+  const host = page.locator('#host');
+  await host.evaluate((element) => {
+    const root = element.attachShadow({ mode: 'closed' });
+    root.innerHTML = '<button>First</button><button>Second</button>';
+    root.addEventListener('focusin', (event) => {
+      element.setAttribute(
+        'data-focused',
+        (event.target as Element).textContent!,
+      );
+    });
+    root.querySelector('button')!.focus();
+  });
+  await page.keyboard.press('Tab');
+  expect(await host.getAttribute('data-focused')).toBe('Second');
+  await page.keyboard.press('Tab');
+  expect(
+    await page
+      .getByRole('button', { name: 'After' })
+      .evaluate((button) => button === document.activeElement),
+  ).toBe(true);
+});
+
+it('updates automatic dialog labels when headings become hidden or visible (#1054)', async () => {
+  await boot({
+    Start: 'Ready',
+    Popup:
+      '<h2 id="first" hidden>First heading</h2>' +
+      '<div id="second"><h2>Second heading</h2></div>',
+  });
+  await page.evaluate(() => void Story.openDialog('Popup'));
+  await page
+    .getByRole('dialog', { name: 'Second heading', exact: true })
+    .waitFor();
+  await page
+    .locator('#first')
+    .evaluate((heading) => heading.removeAttribute('hidden'));
+  await page
+    .getByRole('dialog', { name: 'First heading', exact: true })
+    .waitFor();
+  await page.evaluate(() => {
+    document.querySelector('#first')!.setAttribute('hidden', '');
+    document.querySelector('#second')!.setAttribute('style', 'display: none');
+  });
+  await page.getByRole('dialog', { name: 'Popup', exact: true }).waitFor();
+});
+
+it('preserves leading and trailing blank rows in a literal pre block (#1056)', async () => {
+  await boot({ Start: '<pre>\n\n\nMAP\n\n</pre>' });
+  expect(await page.evaluate(() => Story.observe().text)).toBe('\n\n\nMAP\n\n');
 });
 
 it.each(['button', 'programmatic'])(

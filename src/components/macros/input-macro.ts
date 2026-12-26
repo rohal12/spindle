@@ -49,7 +49,7 @@ export function watchShadowFormResets(): void {
   watchingShadowResets = true;
   // Start before author scripts can create roots. A script may later move a
   // bound control and dispatch a reset before mutation observers run.
-  watchShadowAttachments((_host, root) => listenForResets(root), true);
+  watchShadowAttachments((_host, root) => listenForResets(root));
 }
 
 function addResetListener(
@@ -123,6 +123,18 @@ function queueFormReset(restore: () => void): void {
   pendingResets.push(restore);
 }
 
+/** A named form control can shadow the instance's elements property. */
+export function formControls(
+  form: HTMLFormElement,
+): HTMLFormControlsCollection {
+  const prototype =
+    form.ownerDocument.defaultView?.HTMLFormElement.prototype ??
+    HTMLFormElement.prototype;
+  return Object.getOwnPropertyDescriptor(prototype, 'elements')!.get!.call(
+    form,
+  );
+}
+
 /** Resolve binding ownership when the reset is dispatched. */
 function readFormReset(event: Event): void {
   const form = event.target;
@@ -136,12 +148,7 @@ function readFormReset(event: Event): void {
   // Finish reading the previous default action before another reset of
   // this form can replace its values in the same task.
   previousResets.get(form)?.();
-  // A named form control can shadow the instance's elements property.
-  const elements = Object.getOwnPropertyDescriptor(
-    HTMLFormElement.prototype,
-    'elements',
-  )!.get!.call(form) as HTMLFormControlsCollection;
-  const readers = Array.from(elements).flatMap((control) => {
+  const readers = Array.from(formControls(form)).flatMap((control) => {
     const element = control as FormControl;
     const prepare = resetReaders.get(element);
     return prepare && element.form === form ? [{ element, prepare }] : [];
