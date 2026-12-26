@@ -10,6 +10,10 @@ import { fileURLToPath } from 'node:url';
 import { build, normalizePath, type Plugin } from 'vite';
 import preact from '@preact/preset-vite';
 import { peggyPlugin } from './peggy';
+import {
+  installShadowTracking,
+  shadowTrackingKey,
+} from '../src/utils/shadow-attachments';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const projectRoot = resolve(__dirname, '..');
@@ -18,10 +22,18 @@ const projectRoot = resolve(__dirname, '..');
 const htmlPath = resolve(projectRoot, 'dist/intermediate/template/format.html');
 // Vite replaces the entry tag and drops its custom attributes. Mark the
 // generated runtime so headless boots can retain author head scripts safely.
-const html = readFileSync(htmlPath, 'utf-8').replace(
-  '<script type="module"',
-  '<script data-spindle-runtime type="module"',
-);
+const html = readFileSync(htmlPath, 'utf-8')
+  .replace(
+    '<script type="module"',
+    '<script data-spindle-runtime type="module"',
+  )
+  // A classic script runs before the compiler's head assets and the format module.
+  .replace('</head>', () =>
+    [
+      `<script data-spindle-shadow-tracking>(${installShadowTracking.toString()})(Element.prototype,${JSON.stringify(shadowTrackingKey)});</script>`,
+      '</head>',
+    ].join('\n'),
+  );
 
 // Read format metadata (version comes from package.json so it stays in sync with npm)
 const packageJson = JSON.parse(

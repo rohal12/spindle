@@ -216,11 +216,22 @@ describe('observableText', () => {
 
     it('bounds trimming and preserves trailing preformatted whitespace (#792, #1029)', () => {
       const line = '  a' + ' '.repeat(120_000) + 'z';
-      const root = fixture('<pre>\n' + line + '\t \n\n</pre>');
+      const root = fixture('<pre>' + line + '\t \n\n</pre>');
       const start = performance.now();
       expect(observableText(root)).toBe(line + '\t \n\n');
       expect(performance.now() - start).toBeLessThan(1000);
     });
+
+    it.each(['pre', 'pre-wrap', 'pre-line', 'break-spaces'])(
+      'keeps leading line breaks in %s text (#1056)',
+      (whiteSpace) => {
+        expect(
+          text(
+            `<br><div style="white-space:${whiteSpace}">&#10;&#10;MAP</div>`,
+          ),
+        ).toBe('\n\nMAP');
+      },
+    );
 
     it('puts blocks on separate lines', () => {
       expect(text('<p>A</p><p>B</p>')).toBe('A\nB');

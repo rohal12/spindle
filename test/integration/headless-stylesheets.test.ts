@@ -342,6 +342,39 @@ it('runs inline stylesheet load handlers against the authored link (#1047)', asy
   }
 });
 
+it('waits for a stylesheet load navigation and sheets rendered at its destination (#1051)', async () => {
+  const session = await openPlaySession({
+    trusted: true,
+    documentUrl: `${base}/assets/story.html`,
+    html: storyHtml({
+      StoryVariables: '',
+      Start: `{button "Add sheet"}{do}
+        const link = document.createElement('link');
+        link.rel = 'stylesheet';
+        link.href = 'theme.css';
+        link.onload = () => {
+          link.remove();
+          Story.goto('Next');
+        };
+        document.head.append(link);
+      {/do}{/button}`,
+      Next:
+        '<style>@import "imports.css";</style>Destination' +
+        '<span class="secret">{button "Secret"}{/button}</span>' +
+        '{button "Next action"}{/button}',
+    }),
+  });
+  try {
+    const { actions } = await session.observe();
+    const next = await session.step(actions[0]!.id);
+    expect(next.passage).toBe('Next');
+    expect(next.text).toContain('Destination');
+    expect(next.actions.map(({ label }) => label)).toEqual(['Next action']);
+  } finally {
+    await session.close();
+  }
+});
+
 it('runs the inline error handler on a stylesheet added during play (#1047)', async () => {
   const session = await openPlaySession({
     trusted: true,
@@ -635,6 +668,54 @@ it('loads deferred body stylesheets before story initialization (#1039)', async 
   });
   try {
     expect((await session.observe()).text).toBe('Score: 7');
+  } finally {
+    await session.close();
+  }
+});
+
+it('applies closed shadow styles before defaults and after runtime mutations (#1053, #1057)', async () => {
+  const session = await openPlaySession({
+    trusted: true,
+    documentUrl: `${base}/assets/story.html`,
+    html: storyHtml({
+      StoryVariables: '$display = globalThis.secretDisplay()',
+      Start: `Initial: {$display}
+        <div id="host">{button "Unslotted"}{/button}</div>
+        {button "Attach"}{do}
+          const root = document.querySelector('#host').attachShadow({ mode: 'closed' });
+          globalThis.storyShadow = root;
+          root.innerHTML = '<style>@import "theme.css";</style><div>Shadow content <span class="secret">SECRET</span></div>';
+        {/do}{/button}
+        {button "Edit"}{do}
+          globalThis.storyShadow.querySelector('style').textContent = '@import "trigger.css";';
+        {/do}{/button}`,
+    }).replace(
+      '<body>',
+      `<head><script type="module">
+        const host = document.createElement('div');
+        document.body.append(host);
+        const root = host.attachShadow({ mode: 'closed' });
+        root.innerHTML = '<style>@import "theme.css";</style><span class="secret">Text</span>';
+        globalThis.secretDisplay = () => getComputedStyle(root.querySelector('span')).display;
+      </script></head><body>`,
+    ),
+  });
+  try {
+    const initial = await session.observe();
+    expect(initial.text).toContain('Initial: none');
+    const attached = await session.step(
+      initial.actions.find(({ label }) => label === 'Attach')!.id,
+    );
+    expect(attached.text).toContain('Shadow content');
+    expect(attached.text).not.toMatch(/SECRET|Unslotted/);
+    expect(attached.actions.map(({ label }) => label)).toEqual([
+      'Attach',
+      'Edit',
+    ]);
+    const edited = await session.step(
+      attached.actions.find(({ label }) => label === 'Edit')!.id,
+    );
+    expect(edited.text).toContain('SECRET');
   } finally {
     await session.close();
   }

@@ -6,7 +6,10 @@ import {
   FOCUSABLE_SELECTOR,
   holdTypewriterInert,
 } from '../../utils/element-visibility';
-import { watchShadowAttachments } from '../../utils/shadow-attachments';
+import {
+  attachedShadowRoot,
+  watchShadowAttachments,
+} from '../../utils/shadow-attachments';
 import { revealedIn, type TypePrefixes } from '../../utils/type-reveal';
 import { DELAY_PARAMETER } from './macro-args';
 
@@ -22,7 +25,8 @@ function updateInert(
   if (revealed !== undefined) {
     const prefixes: TypePrefixes = new WeakMap();
     for (const control of composedElements(inner)) {
-      if (control.shadowRoot) observeShadow?.(control.shadowRoot);
+      const shadow = attachedShadowRoot(control);
+      if (shadow) observeShadow?.(shadow);
       if (!control.matches(FOCUSABLE_SELECTOR)) continue;
       const length = control.textContent?.length ?? 0;
       if (length && revealedIn(inner, control, revealed, prefixes) >= length)

@@ -1,7 +1,11 @@
 import { actionAttributes } from '../../hooks/use-action';
 import { defineMacro } from '../../define-macro';
 import { ViewScopeContext } from '../../markup/render';
-import { VARIABLE_PARAMETER, useVariableAction } from './input-macro';
+import {
+  VARIABLE_PARAMETER,
+  formControls,
+  useVariableAction,
+} from './input-macro';
 
 defineMacro({
   name: 'radiobutton',
@@ -29,8 +33,10 @@ defineMacro({
       },
       (control) => {
         const radio = control as HTMLInputElement;
-        const group = radio.form?.elements.namedItem(radio.name) as
-          RadioNodeList | HTMLInputElement | null;
+        const group = radio.form
+          ? (formControls(radio.form).namedItem(radio.name) as
+              RadioNodeList | HTMLInputElement | null)
+          : null;
         const selected =
           group &&
           ('length' in group
