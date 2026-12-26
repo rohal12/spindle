@@ -23,6 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Native form resets synchronize bound macro controls moved into shadow roots and work when a bound control is named `reset` (#1045, #1046).
+- Packaged play runs authored inline stylesheet load and error handlers (#1047).
+- Quick-save and quick-load shortcuts leave keystrokes in text editors alone (#1048).
+- Revealing many inline macro fragments in one paragraph avoids laying out the paragraph for every insertion (#1049).
+
 - Native form resets synchronize bound macro controls after their form ownership changes (#1038).
 - Headless play loads body stylesheets added by deferred scripts before story initialization and expands imports in open shadow roots (#1039, #1040).
 - Headless play keeps a passage stylesheet's local rules and successful imports when another import fails (#1041).

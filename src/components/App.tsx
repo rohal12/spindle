@@ -7,6 +7,19 @@ import { TriggerDialogHost } from './TriggerDialogHost';
 import { RuntimeErrors } from './RuntimeErrors';
 import { quickLoad, quickSave } from '../quick-actions';
 
+const nonTextInputs = new Set([
+  'button',
+  'checkbox',
+  'color',
+  'file',
+  'hidden',
+  'image',
+  'radio',
+  'range',
+  'reset',
+  'submit',
+]);
+
 export function App() {
   const { storyData, currentPassage, nobr } = useStoryFields(
     'storyData',
@@ -17,13 +30,24 @@ export function App() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const { quickSaveKey, quickLoadKey } = useStoryStore.getState();
-      if (quickSaveKey !== null && e.key === quickSaveKey) {
-        e.preventDefault();
-        quickSave().catch(() => {});
-      } else if (quickLoadKey !== null && e.key === quickLoadKey) {
-        e.preventDefault();
-        quickLoad().catch(() => {});
-      }
+      if (e.defaultPrevented || e.isComposing) return;
+      const action =
+        e.key === quickSaveKey
+          ? quickSave
+          : e.key === quickLoadKey
+            ? quickLoad
+            : null;
+      if (!action) return;
+      const target = e.composedPath()[0] ?? e.target;
+      if (
+        target instanceof HTMLTextAreaElement ||
+        (target instanceof HTMLInputElement &&
+          !nonTextInputs.has(target.type)) ||
+        (target instanceof HTMLElement && target.isContentEditable)
+      )
+        return;
+      e.preventDefault();
+      action().catch(() => {});
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);

@@ -5,6 +5,7 @@ import { useStoryStore } from '../../store';
 import { subscribeVariableWrites } from '../../utils/variable-writes';
 import { batchControlValues } from '../../utils/control-bindings';
 import { headlessResetEvents } from '../../utils/form-reset-events';
+import { watchShadowAttachments } from '../../utils/shadow-attachments';
 import {
   actionAttributes,
   useControlAction,
@@ -30,6 +31,10 @@ const resetReaders = new WeakMap<FormControl, PrepareReset>();
 const resetRoots = new WeakMap<
   EventTarget,
   { count: number; off: () => void }
+>();
+const controlRoots = new WeakMap<
+  Node,
+  { controls: Map<FormControl, () => void>; observer: MutationObserver }
 >();
 const startedResets = new WeakSet<Event>();
 const previousResets = new WeakMap<HTMLFormElement, () => void>();
@@ -77,6 +82,10 @@ function observeResetActivation(
   const form = (view?.HTMLFormElement ?? HTMLFormElement).prototype;
   if (observedResetPrototypes.has(form)) return;
   observedResetPrototypes.add(form);
+  // Observe new shadow roots before a script can move a control and click
+  // its reset button in the same task. Track moves for older roots below.
+  if (form === HTMLFormElement.prototype)
+    watchShadowAttachments((_host, root) => listenForResets(root), true);
   const reset = form.reset;
   form.reset = function () {
     captureScriptedReset(this, () => reset.call(this));
@@ -156,7 +165,7 @@ function readFormReset(event: Event): void {
       snapshot.appendChild(clone);
       return clone;
     });
-    snapshot.reset();
+    HTMLFormElement.prototype.reset.call(snapshot);
   };
   const offDefaults = path.map((target) =>
     addResetListener(target, snapshotDefaults),
@@ -198,20 +207,57 @@ function listenForResets(root: EventTarget): () => void {
   };
 }
 
-function subscribeFormReset(
+/** Share one observer across the controls that may move out of a root. */
+function watchControlRoot(
   root: Node,
   element: FormControl,
-  prepare: PrepareReset,
+  onMove: () => void,
 ): () => void {
+  let entry = controlRoots.get(root);
+  if (!entry) {
+    const controls = new Map<FormControl, () => void>();
+    const observer = new MutationObserver((records) => {
+      if (!records.some((record) => record.removedNodes.length)) return;
+      for (const [control, moved] of controls) {
+        if (control.getRootNode() !== root) moved();
+      }
+    });
+    observer.observe(root, { childList: true, subtree: true });
+    entry = { controls, observer };
+    controlRoots.set(root, entry);
+  }
+  const { controls, observer } = entry;
+  controls.set(element, onMove);
+  return () => {
+    controls.delete(element);
+    if (controls.size) return;
+    observer.disconnect();
+    controlRoots.delete(root);
+  };
+}
+
+function subscribeFormReset(element: FormControl, prepare: PrepareReset) {
   resetReaders.set(element, prepare);
-  const doc = element.ownerDocument;
-  const offDocument = listenForResets(doc.defaultView ?? doc);
-  const offRoot = root === doc ? undefined : listenForResets(root);
-  observeResetActivation(doc.defaultView);
+  let offRoot: (() => void) | undefined;
+  let offWatch: (() => void) | undefined;
+  let offDocument: (() => void) | undefined;
+  function followRoot() {
+    offRoot?.();
+    offWatch?.();
+    offDocument?.();
+    const root = element.getRootNode();
+    const doc = element.ownerDocument;
+    offDocument = listenForResets(doc.defaultView ?? doc);
+    offRoot = root === doc ? undefined : listenForResets(root);
+    offWatch = watchControlRoot(root, element, followRoot);
+    observeResetActivation(doc.defaultView);
+  }
+  followRoot();
   return () => {
     resetReaders.delete(element);
-    offDocument();
+    offWatch?.();
     offRoot?.();
+    offDocument?.();
   };
 }
 
@@ -263,7 +309,6 @@ export function useVariableAction(
   } | null>(null);
   const subscription = useRef<{
     element: FormControl;
-    root: Node;
     off: () => void;
   } | null>(null);
   const resetValue = useRef({
@@ -288,15 +333,10 @@ export function useVariableAction(
   // Capture before descendant handlers, including for non-composed shadow resets.
   useLayoutEffect(() => {
     const element = control.current;
-    const root = element?.getRootNode();
-    if (
-      subscription.current?.element === element &&
-      subscription.current?.root === root
-    )
-      return;
+    if (subscription.current?.element === element) return;
     subscription.current?.off();
     subscription.current = null;
-    if (!element || !root || !onReset) return;
+    if (!element || !onReset) return;
     if (initialized.current?.element !== element) {
       initialized.current = { element };
       // Native reset selects the first option when no option is defaultSelected.
@@ -307,8 +347,7 @@ export function useVariableAction(
     const { unselected } = initialized.current;
     subscription.current = {
       element,
-      root,
-      off: subscribeFormReset(root, element, () => {
+      off: subscribeFormReset(element, () => {
         const form = element.form;
         const before = resetValue.current.get!();
         let changed = false;

@@ -29,7 +29,7 @@ export function ParagraphContent({
 }
 
 /** A stable portal target whose content can move between paragraph runs. */
-function paragraphPart(place: () => void) {
+function paragraphPart(place: () => void, schedulePlace: () => void) {
   const target = document.createDocumentFragment();
   const start = document.createTextNode('');
   const end = document.createTextNode('');
@@ -39,12 +39,24 @@ function paragraphPart(place: () => void) {
 
   const blocks = new Set<object>();
   const owned = new WeakSet<Node>();
+  let placedAsBlock = false;
+  let wrapped = false;
   function* nodes() {
     for (let node = start.nextSibling; node && node !== end;) {
       const next = node.nextSibling;
       yield node;
       node = next;
     }
+  }
+  function hasContent() {
+    for (const node of nodes()) {
+      if (
+        node.nodeType === Node.ELEMENT_NODE ||
+        /[^ \t\r\n]/.test(node.nodeValue ?? '')
+      )
+        return true;
+    }
+    return false;
   }
   target.insertBefore = (node, reference) => {
     const before =
@@ -62,10 +74,20 @@ function paragraphPart(place: () => void) {
     const parent = before.parentNode!;
     if (parent === target) insertDetached(node, before);
     else parent.insertBefore(node, before);
-    place();
+    const block = blocks.size > 0;
+    // Most inline insertions already land in the correct paragraph. Only
+    // layout changes must run before the inserted content's layout effects.
+    if (block !== placedAsBlock || (!block && !wrapped && hasContent()))
+      place();
     return node;
   };
-  const move = (parent: Node, before: ChildNode | null) => {
+  const move = (
+    parent: Node,
+    before: ChildNode | null,
+    inParagraph = false,
+  ) => {
+    placedAsBlock = blocks.size > 0;
+    wrapped = inParagraph;
     if (end.parentNode !== parent || end.nextSibling !== before) {
       for (const node of [start, ...nodes(), end]) {
         // On browsers with state-preserving moves, keep focus and other
@@ -94,16 +116,7 @@ function paragraphPart(place: () => void) {
     get block() {
       return blocks.size > 0;
     },
-    get hasContent() {
-      for (const node of nodes()) {
-        if (
-          node.nodeType === Node.ELEMENT_NODE ||
-          /[^ \t\r\n]/.test(node.nodeValue ?? '')
-        )
-          return true;
-      }
-      return false;
-    },
+    hasContent,
     layout: {
       setBlock(part: object, block: boolean) {
         const wasBlock = blocks.size > 0;
@@ -111,7 +124,7 @@ function paragraphPart(place: () => void) {
         else blocks.delete(part);
         // A role change can leave the same DOM in place. Reconcile after
         // Preact finishes the update even if there is no insertion to hook.
-        if (wasBlock !== blocks.size > 0) queueMicrotask(place);
+        if (wasBlock !== blocks.size > 0) schedulePlace();
       },
     },
   };
@@ -128,7 +141,16 @@ export function DynamicParagraph({
   const { sections, setAnchor, place, dispose } = useMemo(() => {
     let anchor: ChildNode | null = null;
     let observer: MutationObserver | undefined;
-    const sections = parts.map(() => paragraphPart(place));
+    let scheduled = false;
+    const sections = parts.map(() => paragraphPart(place, schedulePlace));
+    function schedulePlace() {
+      if (scheduled) return;
+      scheduled = true;
+      queueMicrotask(() => {
+        scheduled = false;
+        place();
+      });
+    }
     function place() {
       const parent = anchor?.parentNode;
       if (!anchor || !(parent instanceof Element)) return;
@@ -144,7 +166,7 @@ export function DynamicParagraph({
         const end = i;
         let hasContent = false;
         do {
-          hasContent = sections[i]!.hasContent || hasContent;
+          hasContent ||= sections[i]!.hasContent();
           i--;
         } while (i >= 0 && !sections[i]!.block);
         if (!hasContent) {
@@ -157,11 +179,12 @@ export function DynamicParagraph({
         if (paragraph.parentNode !== parent || paragraph.nextSibling !== before)
           parent.insertBefore(paragraph, before);
         let next: ChildNode | null = null;
-        for (let j = end; j > i; j--) next = sections[j]!.move(paragraph, next);
+        for (let j = end; j > i; j--)
+          next = sections[j]!.move(paragraph, next, true);
         before = paragraph;
       }
       for (const { paragraph } of sections) {
-        if (!used.has(paragraph)) paragraph.remove();
+        if (paragraph.parentNode && !used.has(paragraph)) paragraph.remove();
       }
     }
     return {
@@ -182,6 +205,7 @@ export function DynamicParagraph({
       },
       dispose() {
         observer?.disconnect();
+        anchor = null;
         for (const section of sections) section.dispose();
       },
     };

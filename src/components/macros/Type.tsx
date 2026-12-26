@@ -6,7 +6,7 @@ import {
   FOCUSABLE_SELECTOR,
   holdTypewriterInert,
 } from '../../utils/element-visibility';
-import { watchOpenShadowAttachments } from '../../utils/shadow-attachments';
+import { watchShadowAttachments } from '../../utils/shadow-attachments';
 import { revealedIn, type TypePrefixes } from '../../utils/type-reveal';
 import { DELAY_PARAMETER } from './macro-args';
 
@@ -190,7 +190,7 @@ defineMacro({
       observer.observe(inner, options);
       const stopWatching = done
         ? undefined
-        : watchOpenShadowAttachments((host, root) => {
+        : watchShadowAttachments((host, root) => {
             for (let ancestor: Element | null = host; ancestor;) {
               if (ancestor === inner) {
                 observeShadow(root);

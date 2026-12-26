@@ -1088,7 +1088,7 @@ Story.config.quickLoadKey = null; // disable F9 quick load
 Story.config.quickSaveKey = 'F5'; // or rebind
 ```
 
-The shortcuts fire wherever focus is, including in text inputs, so prefer keys that don't type text (function keys). Like `maxHistory`, these settings survive `Story.restart()`.
+Text fields and editable page content receive their keystrokes without triggering either shortcut. Like `maxHistory`, these settings survive `Story.restart()`.
 
 ### `Story.saves`
 

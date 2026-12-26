@@ -317,6 +317,57 @@ it('awaits a chain of stylesheet activations started by window load (#966)', asy
   }
 });
 
+it('runs inline stylesheet load handlers against the authored link (#1047)', async () => {
+  const session = await openPlaySession({
+    trusted: true,
+    html: html(`
+      <script>
+        document.addEventListener('load', (event) => {
+          if (event.target.id === 'theme') globalThis.listenerRan = true;
+        }, true);
+      </script>
+      <link id="theme" rel="stylesheet" href="theme.css" media="print"
+        onload="globalThis.linkLoaded = this.id === 'theme' &amp;&amp; event.target === this">
+      <link rel="stylesheet" href="trigger.css"
+        onload="document.querySelector('#theme').media = 'all'">
+    `).replace(
+      'Score: {$score} / {$headScore}',
+      'Score: {$score} / {$headScore} | {print globalThis.linkLoaded} / {print globalThis.listenerRan}',
+    ),
+  });
+  try {
+    expect((await session.observe()).text).toBe('Score: 7 / 7 | true / true');
+  } finally {
+    await session.close();
+  }
+});
+
+it('runs the inline error handler on a stylesheet added during play (#1047)', async () => {
+  const session = await openPlaySession({
+    trusted: true,
+    documentUrl: `${base}/assets/story.html`,
+    html: storyHtml({
+      StoryVariables: '$failed = ""',
+      Start: `{button "Add missing sheet"}{do}
+        const link = document.createElement('link');
+        link.rel = 'stylesheet';
+        link.href = 'missing.css';
+        link.id = 'missing-theme';
+        link.setAttribute('onerror', 'Story.set("failed", event.target.id)');
+        document.head.append(link);
+      {/do}{/button}`,
+    }),
+  });
+  try {
+    const { actions } = await session.observe();
+    const add = actions.find(({ label }) => label === 'Add missing sheet')!;
+    await session.step(add.id);
+    expect((await session.get(['failed'])).failed).toBe('missing-theme');
+  } finally {
+    await session.close();
+  }
+});
+
 it('disables and re-enables the built-in stylesheet synchronously (#967)', async () => {
   const session = await openPlaySession({
     trusted: true,

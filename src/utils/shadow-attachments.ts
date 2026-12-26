@@ -1,18 +1,20 @@
-const listeners = new Set<(host: Element, root: ShadowRoot) => void>();
+type ShadowListener = (host: Element, root: ShadowRoot) => void;
+
+const listeners = new Map<ShadowListener, boolean>();
 let restore: (() => void) | undefined;
 
 /** Attaching a shadow root does not notify a MutationObserver on its host. */
-export function watchOpenShadowAttachments(
-  listener: (host: Element, root: ShadowRoot) => void,
+export function watchShadowAttachments(
+  listener: ShadowListener,
+  includeClosed = false,
 ): () => void {
   if (!listeners.size) {
     const prototype = Element.prototype;
     const attach = prototype.attachShadow;
     const watched = function (this: Element, options: ShadowRootInit) {
       const root = attach.call(this, options);
-      if (root.mode === 'open') {
-        for (const notify of listeners) notify(this, root);
-      }
+      for (const [notify, closed] of listeners)
+        if (closed || root.mode === 'open') notify(this, root);
       return root;
     };
     prototype.attachShadow = watched;
@@ -20,7 +22,7 @@ export function watchOpenShadowAttachments(
       if (prototype.attachShadow === watched) prototype.attachShadow = attach;
     };
   }
-  listeners.add(listener);
+  listeners.set(listener, includeClosed);
   return () => {
     listeners.delete(listener);
     if (!listeners.size) {

@@ -488,6 +488,37 @@ describe('paragraphs around block macros (#982)', () => {
     }
   });
 
+  it('keeps paragraph layout work linear when many inline fragments appear (#1049)', async () => {
+    const size = 200;
+    const passage = mount(
+      'Rows:' + ' x {if $off}{include $target}{/if} '.repeat(size),
+    );
+    const paragraph = passage.querySelector('p')!;
+    const descriptor = Object.getOwnPropertyDescriptor(
+      Node.prototype,
+      'parentNode',
+    )!;
+    let parentReads = 0;
+    Object.defineProperty(Node.prototype, 'parentNode', {
+      ...descriptor,
+      get(this: Node) {
+        if (this.nodeType === Node.TEXT_NODE && !this.nodeValue) parentReads++;
+        return descriptor.get!.call(this);
+      },
+    });
+    try {
+      await act(async () => {
+        useStoryStore.getState().setVariable('target', 'Single');
+        useStoryStore.getState().setVariable('off', true);
+      });
+      expect(passage.querySelector('p')).toBe(paragraph);
+      expect(paragraph.textContent?.match(/Included\./g)).toHaveLength(size);
+      expect(parentReads).toBeLessThan(size * 60);
+    } finally {
+      Object.defineProperty(Node.prototype, 'parentNode', descriptor);
+    }
+  });
+
   it.each(['aside', 'relay', 'plain'])(
     'renders blocks passed through %s beside prose (#998, #999)',
     (macro) => {

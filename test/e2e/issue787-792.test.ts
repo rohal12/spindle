@@ -206,6 +206,112 @@ it.each(['button', 'script'])(
   },
 );
 
+it('follows a textbox moved between native forms and shadow roots (#1045)', async () => {
+  await boot({
+    StoryVariables: '$name = "Alice"',
+    StoryInit: `{do}
+      const host = document.createElement('div');
+      host.id = 'first-root';
+      host.attachShadow({ mode: 'open' }).innerHTML =
+        '<form><button type="reset">Reset</button></form>';
+      document.body.append(host);
+    {/do}`,
+    Start:
+      '<form>{#name textbox $name}</form><div id="second-root"></div><div id="closed-root"></div>',
+  });
+  const field = page.locator('#name');
+  for (const host of ['#first-root', '#second-root']) {
+    await field.fill('Bob');
+    await field.evaluate((input, selector) => {
+      const host = document.querySelector(selector)!;
+      const root = host.shadowRoot ?? host.attachShadow({ mode: 'open' });
+      if (!root.firstChild)
+        root.innerHTML = '<form><button type="reset">Reset</button></form>';
+      root.querySelector('form')!.append(input);
+    }, host);
+    await page.locator(host).getByRole('button', { name: 'Reset' }).click();
+    await expect
+      .poll(() => page.evaluate(() => Story.get('name')))
+      .toBe('Alice');
+    expect(await field.inputValue()).toBe('Alice');
+  }
+  await field.fill('Carol');
+  const value = await field.evaluate(async (input: HTMLInputElement) => {
+    const root = document
+      .querySelector('#closed-root')!
+      .attachShadow({ mode: 'closed' });
+    root.innerHTML = '<form><button type="reset">Reset</button></form>';
+    root.querySelector('form')!.append(input);
+    root
+      .querySelector('button')!
+      .dispatchEvent(
+        new MouseEvent('click', { bubbles: true, cancelable: true }),
+      );
+    input.value = 'Later edit';
+    await Story.waitForActions();
+    return Story.get('name');
+  });
+  expect(value).toBe('Alice');
+});
+
+it('captures a dispatched reset click when a bound control is named reset (#1046)', async () => {
+  await boot({
+    StoryVariables: '$name = "Alice"',
+    Start:
+      '<form>{#name textbox $name}<button type="reset">Reset</button></form>',
+  });
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  const field = page.locator('#name');
+  await field.fill('Bob');
+  const values = await field.evaluate(async (input: HTMLInputElement) => {
+    input.name = 'reset';
+    input
+      .form!.querySelector('button')!
+      .dispatchEvent(
+        new MouseEvent('click', { bubbles: true, cancelable: true }),
+      );
+    const reset = input.value;
+    input.value = 'Later edit';
+    await Story.waitForActions();
+    return [reset, Story.get('name')];
+  });
+  expect(values).toEqual(['Alice', 'Alice']);
+  expect(errors).toEqual([]);
+});
+
+it('types rebound quick-save and quick-load keys in text editors (#1048)', async () => {
+  await boot({
+    StoryVariables: '$name = ""',
+    Start:
+      '{#name textbox $name}<div contenteditable="true"><span id="editable">Edit</span></div>',
+  });
+  await page.evaluate(() => {
+    Story.config.quickSaveKey = 's';
+    Story.config.quickLoadKey = 'l';
+  });
+  const field = page.locator('#name');
+  await field.press('s');
+  expect(await field.inputValue()).toBe('s');
+  expect(await page.evaluate(() => Story.hasSave())).toBe(false);
+  await page.evaluate(() => Story.recordMoment());
+  await field.blur();
+  await page.keyboard.press('s');
+  await expect.poll(() => page.evaluate(() => Story.hasSave())).toBe(true);
+  await field.press('End');
+  await field.press('l');
+  expect(await field.inputValue()).toBe('sl');
+  expect(await page.evaluate(() => Story.get('name'))).toBe('sl');
+  const editor = page.locator('[contenteditable]');
+  await editor.press('End');
+  await editor.press('l');
+  expect(await editor.textContent()).toBe('Editl');
+  expect(await page.evaluate(() => Story.get('name'))).toBe('sl');
+  await editor.blur();
+  await page.keyboard.press('l');
+  await expect.poll(() => page.evaluate(() => Story.get('name'))).toBe('s');
+});
+
 it.each(['button', 'programmatic'])(
   'restores an initially unselected listbox on a %s reset (#919)',
   async (method) => {
