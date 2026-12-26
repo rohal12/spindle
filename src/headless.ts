@@ -133,19 +133,24 @@ function registerHeadModuleHooks(): (update: ModuleUpdate) => Promise<void> {
     });
 }
 
+const resourceHandlers = new WeakSet<HTMLElement>();
+
 /** Compile content attributes in the same realm as the authored head code. */
-function installScriptHandlers(
-  script: HTMLScriptElement,
+function installResourceHandlers(
+  element: HTMLScriptElement | HTMLLinkElement,
   base: string,
 ): boolean {
   if (happyDomSettings()?.enableJavaScriptEvaluation !== false) return false;
+  if (resourceHandlers.has(element)) return false;
+  resourceHandlers.add(element);
   for (const name of ['onload', 'onerror'] as const) {
-    let source: string | null | undefined;
-    let handler: unknown = null;
-    Object.defineProperty(script, name, {
+    // Scripts may already have assigned an IDL handler to a dynamic link.
+    let handler: unknown = element[name];
+    let source = handler ? element.getAttribute(name) : undefined;
+    Object.defineProperty(element, name, {
       configurable: true,
       get() {
-        const attribute = script.getAttribute(name);
+        const attribute = element.getAttribute(name);
         if (source !== attribute) {
           source = attribute;
           handler = null;
@@ -158,7 +163,7 @@ function installScriptHandlers(
                   importModuleDynamically:
                     constants.USE_MAIN_CONTEXT_DEFAULT_LOADER,
                 },
-              ).bind(script);
+              ).bind(element);
             } catch (error) {
               window.dispatchEvent(
                 new ErrorEvent('error', {
@@ -172,7 +177,7 @@ function installScriptHandlers(
         return handler;
       },
       set(value: unknown) {
-        source = script.getAttribute(name);
+        source = element.getAttribute(name);
         handler = typeof value === 'function' ? value : null;
       },
     });
@@ -504,6 +509,7 @@ interface StylesheetPassOptions {
   includeBody?: boolean;
   observeRoot?: (root: ShadowRoot) => void;
   reportError?: (error: unknown) => void;
+  prepareHandlers?: (element: HTMLLinkElement, base: string) => Promise<void>;
 }
 
 /** Load author sheets through the DOM so links retain their native sheets. */
@@ -519,7 +525,13 @@ async function initializeStylesheets(
 
 async function loadStylesheetPass(
   inline: WeakMap<Element, string>,
-  { before, includeBody, observeRoot, reportError }: StylesheetPassOptions,
+  {
+    before,
+    includeBody,
+    observeRoot,
+    reportError,
+    prepareHandlers,
+  }: StylesheetPassOptions,
 ): Promise<boolean> {
   const settings = happyDomSettings();
   if (settings) settings.enableCSSFileLoading = true;
@@ -583,7 +595,8 @@ async function loadStylesheetPass(
       const href = original.getAttribute('href')!;
       if (/^[\t\n\f\r ]*$/.test(href) || !isStylesheetLink(original)) return;
       const link = document.createElement('link');
-      const url = new URL(href, document.baseURI).href;
+      const base = document.baseURI;
+      const url = new URL(href, base).href;
       started = true;
       // Happy DOM's fetch hook receives the full request URL, including its
       // fragment. The import expander handles cycle detection separately.
@@ -597,6 +610,11 @@ async function loadStylesheetPass(
           return true;
         stylesheetLinkLoads.delete(authored);
         return false;
+      };
+      const dispatchResult = async (type: 'load' | 'error') => {
+        if (!settings || !stillCurrent()) return;
+        await prepareHandlers?.(original as HTMLLinkElement, base);
+        if (stillCurrent()) original.dispatchEvent(new Event(type));
       };
       const loading = new Promise<void>((resolve, reject) => {
         const listeners = new AbortController();
@@ -642,7 +660,7 @@ async function loadStylesheetPass(
         if (error && !reportError) throw error;
       } catch (error) {
         if (!stillCurrent()) return;
-        if (settings) original.dispatchEvent(new Event('error'));
+        await dispatchResult('error');
         throw error;
       }
       if (settings) {
@@ -657,7 +675,7 @@ async function loadStylesheetPass(
           PropertySymbol.clearComputedStyleCache
         ]();
         const error = sheets.get(url);
-        original.dispatchEvent(new Event(error ? 'error' : 'load'));
+        await dispatchResult(error ? 'error' : 'load');
         if (error) reportError?.(error);
       }
     }),
@@ -679,6 +697,7 @@ async function loadStylesheetPass(
 function watchDocumentStylesheets(
   inline: WeakMap<Element, string>,
   invalidate: () => void,
+  prepareHandlers: StylesheetPassOptions['prepareHandlers'],
 ) {
   let pending = Promise.resolve();
   const reportError = (error: unknown) => {
@@ -694,6 +713,7 @@ function watchDocumentStylesheets(
           includeBody: true,
           observeRoot,
           reportError,
+          prepareHandlers,
         }),
       )
       .catch(reportError);
@@ -792,6 +812,13 @@ async function initializeHead(
   let updateModules: ReturnType<typeof registerHeadModuleHooks> | undefined;
   const update = (entry: ModuleUpdate) =>
     (updateModules ??= registerHeadModuleHooks())(entry);
+  const prepareHandlers = async (link: HTMLLinkElement, base: string) => {
+    installResourceHandlers(link, base);
+    if (link.hasAttribute('onload') || link.hasAttribute('onerror'))
+      await update({ url: base });
+  };
+  const loadStylesheets = (options?: StylesheetPassOptions) =>
+    initializeStylesheets(stylesheets, { ...options, prepareHandlers });
   const deferred: (() => Promise<void>)[] = [];
   const asynchronous: Promise<void>[] = [];
   const pending = [...head.childNodes];
@@ -800,8 +827,7 @@ async function initializeHead(
     while (next < pending.length && (!script || head.contains(script))) {
       const node = pending[next++]!;
       const tag = (node as Element).localName;
-      if (tag === 'base' && document.head.firstChild)
-        await initializeStylesheets(stylesheets);
+      if (tag === 'base' && document.head.firstChild) await loadStylesheets();
       document.head.append(node);
     }
   };
@@ -827,13 +853,13 @@ async function initializeHead(
     if (!isJavaScriptType(type)) continue;
     if (external) {
       const handlerBase = document.baseURI;
-      if (installScriptHandlers(script, handlerBase))
+      if (installResourceHandlers(script, handlerBase))
         await update({ url: handlerBase });
     }
     const async = (module || external) && script.async;
     // Blocking scripts wait for earlier sheets. Later sheets resolve their
     // URLs after preceding classic scripts have had a chance to change <base>.
-    if (!async) await initializeStylesheets(stylesheets, { before: script });
+    if (!async) await loadStylesheets({ before: script });
     const base = document.baseURI;
     const sourceUrl = headScriptUrl(script);
     let moduleUrl: string | undefined;
@@ -905,7 +931,7 @@ async function initializeHead(
     else await run();
   }
   await installThrough();
-  await initializeStylesheets(stylesheets);
+  await loadStylesheets();
   finishParsing();
   Object.defineProperty(document, 'readyState', {
     configurable: true,
@@ -913,10 +939,11 @@ async function initializeHead(
   });
   document.dispatchEvent(new Event('readystatechange'));
   for (const run of deferred) await run();
-  await initializeStylesheets(stylesheets, { includeBody: true });
+  await loadStylesheets({ includeBody: true });
   return {
     refreshStylesheets:
-      invalidate && watchDocumentStylesheets(stylesheets, invalidate),
+      invalidate &&
+      watchDocumentStylesheets(stylesheets, invalidate, prepareHandlers),
     asyncScripts: asynchronous,
   };
 }
