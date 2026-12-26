@@ -54,6 +54,13 @@ const server = createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/css' }).end('');
     return;
   }
+  if (req.url === '/assets/fallback.css') {
+    res.writeHead(200, { 'Content-Type': 'text/css' });
+    res.end(
+      '@import "missing.css"; @import "theme.css"; .fallback { display: none; }',
+    );
+    return;
+  }
   if (req.url !== '/assets/theme.css') {
     res.writeHead(404).end('Missing stylesheet');
     return;
@@ -557,6 +564,112 @@ it('loads imports from passage stylesheet links on mount and navigation (#1034)'
     await session.close();
   }
 });
+
+it('loads deferred body stylesheets before story initialization (#1039)', async () => {
+  const session = await openPlaySession({
+    trusted: true,
+    html: storyHtml({
+      StoryVariables:
+        '$score = Number(getComputedStyle(document.documentElement).getPropertyValue("--initial-score"))',
+      Start: 'Score: {$score}<span class="secret">SECRET</span>',
+    }).replace(
+      '<body>',
+      `<head><script type="module">
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = '${base}/assets/theme.css';
+      document.body.append(link);
+    </script></head><body>`,
+    ),
+  });
+  try {
+    expect((await session.observe()).text).toBe('Score: 7');
+  } finally {
+    await session.close();
+  }
+});
+
+it('expands imports on shadow attachment and tracks later changes (#1040)', async () => {
+  const session = await openPlaySession({
+    trusted: true,
+    html: storyHtml({
+      StoryVariables: '',
+      Start: `<div id="host"></div><div class="secret">Light text</div>
+        {button "Edit CSS"}{do}
+          const style = document.querySelector('#host').shadowRoot.querySelector('style');
+          style.firstChild.data = '@import "${base}/assets/theme.css";';
+        {/do}{/button}
+        {button "Replace CSS"}{do}
+          const root = document.querySelector('#host').shadowRoot;
+          root.querySelector('style').textContent = '';
+          const link = document.createElement('link');
+          link.rel = 'stylesheet';
+          link.href = '${base}/assets/imports.css';
+          root.append(link);
+        {/do}{/button}
+        {button "Attach another root"}{do}
+          const root = document.querySelector('#later').attachShadow({ mode: 'open' });
+          root.innerHTML = '<style>@import "${base}/assets/theme.css";</style><div>Later <span class="secret">LATER SECRET</span></div>';
+        {/do}{/button}<div id="later"></div>`,
+    }).replace(
+      '<body>',
+      `<head><script>
+      window.addEventListener('load', () => {
+        const root = document.querySelector('#host').attachShadow({ mode: 'open' });
+        root.innerHTML = '<style>@import url(data:text/css,.secret%7Bdisplay%3Anone%7D);</style><div>Shadow text <span class="secret">SHADOW SECRET</span></div>';
+      });
+    </script></head><body>`,
+    ),
+  });
+  try {
+    let observation = await session.observe();
+    expect(observation.text).toContain('Shadow text');
+    const step = (label: string) =>
+      session.step(
+        observation.actions.find((action) => action.label === label)!.id,
+      );
+    for (const label of ['Edit CSS', 'Replace CSS', 'Attach another root']) {
+      expect(observation.text).toContain('Light text');
+      expect(observation.text).not.toContain('SECRET');
+      observation = await step(label);
+    }
+    expect(observation.text).toContain('Later');
+    expect(observation.text).toContain('Light text');
+    expect(observation.text).not.toContain('SECRET');
+  } finally {
+    await session.close();
+  }
+});
+
+it.each([
+  '<style>@import "missing.css"; @import "theme.css"; .fallback { display: none; }</style>',
+  '<link rel="stylesheet" href="fallback.css">',
+])(
+  'keeps fallback CSS and other imports after a passage import fails (#1041)',
+  async (sheet) => {
+    const session = await openPlaySession({
+      trusted: true,
+      documentUrl: `${base}/assets/story.html`,
+      html: storyHtml({
+        StoryVariables: '$error = ""',
+        Start: `${sheet}<div>Shown <span class="fallback">Fallback</span><span class="secret">Imported</span></div>`,
+      }).replace(
+        '<body>',
+        `<head><script>
+      window.addEventListener('error', (event) => Story.set('error', event.message));
+    </script></head><body>`,
+      ),
+    });
+    try {
+      expect((await session.observe()).text).toBe('Shown');
+      expect((await session.get(['error'])).error).toMatch(
+        /stylesheet.*missing\.css/i,
+      );
+    } finally {
+      await session.close();
+    }
+  },
+);
 
 it('applies imports after a head style is appended and after its text is edited (#986)', async () => {
   const start = requests.length;

@@ -35,6 +35,32 @@ const html = storyHtml({
 });
 
 describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
+  it('resets a textbox associated with a form in the same script (#1038)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$name = "Alice"',
+        Start: `{#name textbox $name}<form id="controls"></form>
+          {button "Reset"}{do}
+            document.querySelector('#name').setAttribute('form', 'controls');
+            document.querySelector('#controls').reset();
+          {/do}{/button}`,
+      }),
+    });
+    try {
+      const { actions } = await session.observe();
+      const textbox = actions.find(({ type }) => type === 'textbox')!;
+      const reset = actions.find(({ label }) => label === 'Reset')!;
+      await session.step(textbox.id, 'Bob');
+      expect((await session.step(reset.id)).text).toContain(
+        '[textbox $name: "Alice"]',
+      );
+      expect(await session.get(['name'])).toEqual({ name: 'Alice' });
+    } finally {
+      await session.close();
+    }
+  });
+
   it('preserves a binding write from a document reset capture handler (#1033)', async () => {
     const session = await openPlaySession({
       trusted: true,

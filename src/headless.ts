@@ -238,11 +238,11 @@ let installStylesheetLookup:
   Promise<typeof HappyDomMediaQueryParser> | undefined;
 
 function collectStylesheets(
-  doc: Document,
+  root: Document | ShadowRoot,
   activeOnly: boolean,
 ): CSSStyleSheet[] {
   const sheets = [];
-  for (const element of doc.querySelectorAll<
+  for (const element of root.querySelectorAll<
     HTMLStyleElement | HTMLLinkElement
   >('style, link[href]')) {
     if (element.localName === 'link' && !isStylesheetLink(element)) continue;
@@ -282,7 +282,10 @@ async function honorStylesheetCascade(doc: Document): Promise<void> {
       ]);
     const native = computedStyle.prototype.getStyleSheets;
     computedStyle.prototype.getStyleSheets = function (root) {
-      if (root && stylesheetDocuments.has(root as Document))
+      if (
+        root &&
+        stylesheetDocuments.has(root.ownerDocument ?? (root as Document))
+      )
         return cascadeStylesheets(root);
       return native.call(this, root);
     };
@@ -320,7 +323,7 @@ async function honorStylesheetCascade(doc: Document): Promise<void> {
     configurable: true,
     get: () => collectStylesheets(doc, false),
   });
-  setHeadlessStylesheetCollector(doc, () => collectStylesheets(doc, true));
+  setHeadlessStylesheetCollector(doc, (root) => collectStylesheets(root, true));
   headlessMediaParsers.set(doc, parser);
   stylesheetDocuments.add(doc);
 }
@@ -331,6 +334,21 @@ const patchedStylesheetPrototypes = new WeakSet<object>();
 const watchedSheets = new WeakSet<CSSStyleSheet>();
 const stylesheetLinkLoads = new WeakMap<Element, object>();
 const privateStylesheetLinks = new WeakSet<Element>();
+
+function* openShadowRoots(tree: ParentNode): Generator<ShadowRoot> {
+  const own = tree instanceof Element ? tree.shadowRoot : null;
+  if (own) {
+    yield own;
+    yield* openShadowRoots(own);
+  }
+  for (const element of tree.querySelectorAll('*')) {
+    const root = element.shadowRoot;
+    if (root) {
+      yield root;
+      yield* openShadowRoots(root);
+    }
+  }
+}
 
 function honorStylesheetProperties(
   symbols: typeof import('happy-dom').PropertySymbol,
@@ -343,6 +361,17 @@ function honorStylesheetProperties(
   };
   const stylePrototype = Object.getPrototypeOf(document.createElement('style'));
   const linkPrototype = Object.getPrototypeOf(document.createElement('link'));
+  const elementPrototype = document.defaultView!.Element.prototype;
+  if (!patchedStylesheetPrototypes.has(elementPrototype)) {
+    const attachShadow = elementPrototype.attachShadow;
+    elementPrototype.attachShadow = function (init) {
+      const root = attachShadow.call(this, init);
+      if (init.mode === 'open' && this.isConnected)
+        refreshDocumentStylesheets.get(this.ownerDocument)?.();
+      return root;
+    };
+    patchedStylesheetPrototypes.add(elementPrototype);
+  }
   if (!patchedStylesheetPrototypes.has(stylePrototype)) {
     const disabled = Object.getOwnPropertyDescriptor(
       stylePrototype,
@@ -375,11 +404,13 @@ function honorStylesheetProperties(
 
   const isManagedLink = (element: Element) => {
     const doc = element.ownerDocument;
-    return (
-      stylesheetDocuments.has(doc) &&
-      !privateStylesheetLinks.has(element) &&
-      doc.contains(element)
-    );
+    if (!stylesheetDocuments.has(doc) || privateStylesheetLinks.has(element))
+      return false;
+    // A nested open root is discoverable only through other open roots.
+    let root = element.getRootNode();
+    while (root instanceof ShadowRoot && root.mode === 'open')
+      root = root.host.getRootNode();
+    return root === doc;
   };
   // Let Spindle own author stylesheet requests while retaining Happy
   // DOM's native handling of other link relationships (such as preload).
@@ -468,13 +499,19 @@ function honorStylesheetProperties(
   }
 }
 
+interface StylesheetPassOptions {
+  before?: HTMLScriptElement;
+  includeBody?: boolean;
+  observeRoot?: (root: ShadowRoot) => void;
+  reportError?: (error: unknown) => void;
+}
+
 /** Load author sheets through the DOM so links retain their native sheets. */
 async function initializeStylesheets(
   inline: WeakMap<Element, string>,
-  before?: HTMLScriptElement,
-  includeBody = false,
+  options: StylesheetPassOptions = {},
 ): Promise<void> {
-  while (await loadStylesheetPass(inline, before, includeBody)) {
+  while (await loadStylesheetPass(inline, options)) {
     // A load handler or async script can replace a source or add a sheet
     // while the current pass is loading. Rescan before advancing the parser.
   }
@@ -482,19 +519,28 @@ async function initializeStylesheets(
 
 async function loadStylesheetPass(
   inline: WeakMap<Element, string>,
-  before: HTMLScriptElement | undefined,
-  includeBody: boolean,
+  { before, includeBody, observeRoot, reportError }: StylesheetPassOptions,
 ): Promise<boolean> {
   const settings = happyDomSettings();
   if (settings) settings.enableCSSFileLoading = true;
   const sheets = new Map<string, Error | null>();
-  const stop = settings && interceptStylesheetImports(settings.fetch, sheets);
-  const candidates = includeBody
-    ? document.querySelectorAll('link[href], style')
-    : document.head.querySelectorAll('link[href], style');
+  const stop =
+    settings &&
+    interceptStylesheetImports(settings.fetch, sheets, !!reportError);
+  const candidates = [
+    ...(includeBody ? document : document.head).querySelectorAll(
+      'link[href], style',
+    ),
+  ];
+  if (includeBody) {
+    for (const root of openShadowRoots(document)) {
+      observeRoot?.(root);
+      candidates.push(...root.querySelectorAll('link[href], style'));
+    }
+  }
   let started = false;
   const loading = Promise.allSettled(
-    [...candidates].map(async (original) => {
+    candidates.map(async (original) => {
       if (
         stylesheetLinkLoads.has(original) ||
         (before &&
@@ -513,11 +559,15 @@ async function loadStylesheetPass(
           original.isConnected &&
           original.ownerDocument === document &&
           original.textContent === source;
+        const errors: unknown[] = [];
         try {
           const expanded = await expandStylesheetImports(
             source,
             document.baseURI,
-            { inline: true },
+            {
+              inline: true,
+              onImportError: reportError && ((error) => errors.push(error)),
+            },
           );
           if (!stillCurrent()) return;
           inline.set(original, expanded);
@@ -527,6 +577,7 @@ async function loadStylesheetPass(
           inline.set(original, source);
           throw error;
         }
+        if (reportError) for (const error of errors) reportError(error);
         return;
       }
       const href = original.getAttribute('href')!;
@@ -542,7 +593,8 @@ async function loadStylesheetPass(
       stylesheetLinkLoads.set(authored, request);
       const stillCurrent = () => {
         if (stylesheetLinkLoads.get(authored) !== request) return false;
-        if (document.contains(authored)) return true;
+        if (authored.isConnected && authored.ownerDocument === document)
+          return true;
         stylesheetLinkLoads.delete(authored);
         return false;
       };
@@ -587,7 +639,7 @@ async function loadStylesheetPass(
       try {
         await loading;
         const error = sheets.get(url);
-        if (error) throw error;
+        if (error && !reportError) throw error;
       } catch (error) {
         if (!stillCurrent()) return;
         if (settings) original.dispatchEvent(new Event('error'));
@@ -604,13 +656,18 @@ async function loadStylesheetPass(
         (document as unknown as HappyDomWindow['document'])[
           PropertySymbol.clearComputedStyleCache
         ]();
-        original.dispatchEvent(new Event('load'));
+        const error = sheets.get(url);
+        original.dispatchEvent(new Event(error ? 'error' : 'load'));
+        if (error) reportError?.(error);
       }
     }),
   );
   try {
     for (const result of await loading) {
-      if (result.status === 'rejected') throw result.reason;
+      if (result.status === 'rejected') {
+        if (!reportError) throw result.reason;
+        reportError(result.reason);
+      }
     }
   } finally {
     stop?.();
@@ -624,21 +681,24 @@ function watchDocumentStylesheets(
   invalidate: () => void,
 ) {
   let pending = Promise.resolve();
+  const reportError = (error: unknown) => {
+    window.dispatchEvent(
+      new ErrorEvent('error', { error, message: errorMessage(error) }),
+    );
+  };
   const refresh = () => {
     invalidate();
     pending = pending
-      .then(() => initializeStylesheets(inline, undefined, true))
-      .catch((error: unknown) => {
-        window.dispatchEvent(
-          new ErrorEvent('error', {
-            error,
-            message: error instanceof Error ? error.message : String(error),
-          }),
-        );
-      });
+      .then(() =>
+        initializeStylesheets(inline, {
+          includeBody: true,
+          observeRoot,
+          reportError,
+        }),
+      )
+      .catch(reportError);
   };
-  refreshDocumentStylesheets.set(document, refresh);
-  new MutationObserver((records) => {
+  function handleMutations(records: MutationRecord[]) {
     const changedStyle = (element: Element) =>
       element.localName === 'style'
         ? inline.get(element) !== element.textContent
@@ -655,22 +715,38 @@ function watchDocumentStylesheets(
           Array.from(addedNodes).some(
             (node) =>
               node instanceof Element &&
+              node.isConnected &&
               (changedStyle(node) ||
                 Array.from(node.querySelectorAll('style, link')).some(
                   changedStyle,
-                )),
+                ) ||
+                !openShadowRoots(node).next().done),
           )
         );
       })
     )
       refresh();
-  }).observe(document.documentElement, {
+  }
+  const options = {
     subtree: true,
     attributes: true,
     attributeFilter: [...stylesheetAttributes, ...linkSourceAttributes],
     childList: true,
     characterData: true,
-  });
+  };
+  const observed = new WeakSet<ShadowRoot>();
+  function observeRoot(root: ShadowRoot) {
+    if (observed.has(root)) return;
+    observed.add(root);
+    new MutationObserver((records) => {
+      if (root.host.isConnected) handleMutations(records);
+    }).observe(root, options);
+  }
+  refreshDocumentStylesheets.set(document, refresh);
+  new MutationObserver(handleMutations).observe(
+    document.documentElement,
+    options,
+  );
   window.addEventListener('resize', refresh);
   return async (rescan = false) => {
     if (rescan) refresh();
@@ -757,7 +833,7 @@ async function initializeHead(
     const async = (module || external) && script.async;
     // Blocking scripts wait for earlier sheets. Later sheets resolve their
     // URLs after preceding classic scripts have had a chance to change <base>.
-    if (!async) await initializeStylesheets(stylesheets, script);
+    if (!async) await initializeStylesheets(stylesheets, { before: script });
     const base = document.baseURI;
     const sourceUrl = headScriptUrl(script);
     let moduleUrl: string | undefined;
@@ -837,7 +913,7 @@ async function initializeHead(
   });
   document.dispatchEvent(new Event('readystatechange'));
   for (const run of deferred) await run();
-  await initializeStylesheets(stylesheets);
+  await initializeStylesheets(stylesheets, { includeBody: true });
   return {
     refreshStylesheets:
       invalidate && watchDocumentStylesheets(stylesheets, invalidate),

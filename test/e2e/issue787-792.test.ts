@@ -162,6 +162,35 @@ async function values() {
   );
 }
 
+it('resets a textbox after its native form owner changes without a render (#1038)', async () => {
+  await boot({
+    StoryVariables: '$name = "Alice"',
+    Start:
+      '{#name textbox $name}<form id="first"><input name="elements"><button type="reset">First reset</button></form>',
+  });
+  const field = page.locator('#name');
+  await field.fill('Bob');
+  await field.evaluate((input) => input.setAttribute('form', 'first'));
+  await page.getByRole('button', { name: 'First reset' }).click();
+  await expect.poll(() => page.evaluate(() => Story.get('name'))).toBe('Alice');
+
+  await field.fill('Carol');
+  await field.evaluate((input) => {
+    input.setAttribute('form', 'second');
+    document
+      .querySelector('#first')!
+      .insertAdjacentHTML(
+        'afterend',
+        '<form id="second"><button type="reset">Second reset</button></form>',
+      );
+  });
+  await page.getByRole('button', { name: 'First reset' }).click();
+  expect(await field.inputValue()).toBe('Carol');
+  await page.getByRole('button', { name: 'Second reset' }).click();
+  await expect.poll(() => page.evaluate(() => Story.get('name'))).toBe('Alice');
+  expect(await field.inputValue()).toBe('Alice');
+});
+
 it.each(['button', 'programmatic'])(
   'restores an initially unselected listbox on a %s reset (#919)',
   async (method) => {

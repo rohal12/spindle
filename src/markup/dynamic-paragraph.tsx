@@ -38,6 +38,7 @@ function paragraphPart(place: () => void) {
   const insertDetached = target.insertBefore.bind(target);
 
   const blocks = new Set<object>();
+  const owned = new WeakSet<Node>();
   function* nodes() {
     for (let node = start.nextSibling; node && node !== end;) {
       const next = node.nextSibling;
@@ -46,9 +47,18 @@ function paragraphPart(place: () => void) {
     }
   }
   target.insertBefore = (node, reference) => {
-    const before = Array.from(nodes()).includes(reference as ChildNode)
-      ? reference!
-      : end;
+    const before =
+      reference &&
+      owned.has(reference) &&
+      reference.parentNode === end.parentNode &&
+      start.compareDocumentPosition(reference) &
+        Node.DOCUMENT_POSITION_FOLLOWING &&
+      end.compareDocumentPosition(reference) & Node.DOCUMENT_POSITION_PRECEDING
+        ? reference
+        : end;
+    if (node.nodeType === Node.DOCUMENT_FRAGMENT_NODE) {
+      for (const child of node.childNodes) owned.add(child);
+    } else owned.add(node);
     const parent = before.parentNode!;
     if (parent === target) insertDetached(node, before);
     else parent.insertBefore(node, before);
