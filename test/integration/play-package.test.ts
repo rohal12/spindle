@@ -748,6 +748,56 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
     }
   });
 
+  it('removes only the requested window listener phase (#1075)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$phases = []',
+        Start: `{do}
+          const phases = [];
+          const target = document.body.appendChild(document.createElement('span'));
+          const fire = () => target.dispatchEvent(new Event('probe', { bubbles: true }));
+          const callback = event => phases.push(event.eventPhase);
+          window.addEventListener('probe', callback);
+          window.addEventListener('probe', callback, true);
+          window.removeEventListener('probe', callback, { capture: true });
+          fire();
+          window.addEventListener('probe', callback, true);
+          window.removeEventListener('probe', callback);
+          fire();
+          window.removeEventListener('probe', callback, true);
+
+          const listener = { handleEvent: callback };
+          const controller = new AbortController();
+          window.addEventListener('probe', listener);
+          window.addEventListener('probe', listener, {
+            capture: true, signal: controller.signal,
+          });
+          controller.abort();
+          fire();
+          window.addEventListener('probe', listener, { capture: true, once: true });
+          fire();
+          fire();
+
+          const replaced = new AbortController();
+          window.addEventListener('probe', listener, { capture: true, signal: replaced.signal });
+          window.removeEventListener('probe', listener, true);
+          window.addEventListener('probe', listener, true);
+          replaced.abort();
+          fire();
+          Story.set('phases', phases);
+        {/do}`,
+      }),
+    });
+    try {
+      expect(await session.get(['phases'])).toEqual({
+        phases: [3, 1, 3, 1, 3, 3, 1, 3],
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
   it('uses the story window in event callbacks without changing event identity (#635)', async () => {
     const s = await openPlaySession({
       trusted: true,

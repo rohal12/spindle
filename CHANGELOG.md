@@ -23,6 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Packaged play removes window event listeners by phase, updates computed styles after CSSOM rule edits, and emits media query change events only when the match changes (#1075, #1076, #1079).
+- Dialogs use the accessible name referenced by their heading and refresh their automatic name after CSSOM rule edits (#1077, #1078).
+
 - Dialogs refresh their automatic names after native form resets and stylesheet changes and use the names referenced by shadow headings (#1067, #1068, #1069).
 - Restarting or moving back during a navigation watcher drops the interrupted navigation's queued redirects and completion event (#1070).
 - Story observations and modal focus support SVG and MathML elements named `slot` (#1071).

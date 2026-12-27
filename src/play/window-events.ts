@@ -1,29 +1,18 @@
 import type { Window } from 'happy-dom';
+import { headlessEventListeners } from '../utils/headless-event-listeners';
 
 /** Expose the story's global window at the DOM event boundary. */
 export function installWindowEvents(window: Window): void {
   const storyWindow = globalThis as unknown as Window;
   type Listener = Parameters<Window['addEventListener']>[1];
-  const wrapped = new WeakMap<object, Listener>();
   const originals = new WeakMap<object, Listener>();
-  const wrap = (listener: Listener): Listener => {
-    // EventListener objects keep their own handleEvent receiver.
-    if (typeof listener !== 'function') return listener;
-    let callback = wrapped.get(listener);
-    if (!callback) {
-      callback = listener.bind(storyWindow);
-      wrapped.set(listener, callback);
-      originals.set(callback, listener);
-    }
-    return callback;
-  };
-
-  const { addEventListener, removeEventListener } = window;
-  window.addEventListener = (type, listener, options) =>
-    addEventListener(type, wrap(listener), options);
-  // happy-dom also removes already-wrapped listeners for once and abort.
-  window.removeEventListener = (type, listener) =>
-    removeEventListener(type, wrapped.get(listener) ?? listener);
+  const target = window as unknown as EventTarget;
+  const { addEventListener, removeEventListener } = headlessEventListeners(
+    target,
+    { receiver: storyWindow },
+  );
+  target.addEventListener = addEventListener;
+  target.removeEventListener = removeEventListener;
 
   for (const name of Object.getOwnPropertyNames(window)) {
     const descriptor = Object.getOwnPropertyDescriptor(window, name)!;
@@ -35,7 +24,11 @@ export function installWindowEvents(window: Window): void {
         return originals.get(listener) ?? listener;
       },
       set(listener: Listener) {
-        descriptor.set!.call(window, wrap(listener));
+        if (typeof listener === 'function') {
+          const callback = listener.bind(storyWindow);
+          originals.set(callback, listener);
+          descriptor.set!.call(window, callback);
+        } else descriptor.set!.call(window, listener);
       },
     });
   }

@@ -621,6 +621,58 @@ it('uses and refreshes the referenced name of a shadow heading (#1069)', async (
   await page.getByRole('dialog', { name: 'Hidden map Updated map' }).waitFor();
 });
 
+it('uses and refreshes the accessible name referenced by a same-document heading (#1077)', async () => {
+  await boot({
+    Start: '{dialog "Open"}Popup{/dialog}',
+    Popup:
+      '<span id="label" hidden>Navigation map</span><h2 id="heading" aria-labelledby="label">Map icon</h2>',
+  });
+  await page.getByRole('button', { name: 'Open' }).click();
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    const accessibleName = async (roleName: string) => {
+      const { nodes } = await cdp.send('Accessibility.getFullAXTree');
+      return nodes.find(({ role }) => role?.value === roleName)?.name?.value;
+    };
+    expect(await accessibleName('heading')).toBe('Navigation map');
+    await expect.poll(() => accessibleName('dialog')).toBe('Navigation map');
+    await page.locator('#label').evaluate((label) => {
+      label.textContent = 'Updated map';
+    });
+    await expect.poll(() => accessibleName('dialog')).toBe('Updated map');
+  } finally {
+    await cdp.detach();
+  }
+});
+
+it('refreshes a dialog name when existing stylesheet rules change (#1078)', async () => {
+  await boot({
+    Start: '{dialog "Open"}Popup{/dialog}',
+    Popup: '<h2 id="first">First heading</h2><h2>Second heading</h2>',
+  });
+  await page.evaluate(() => {
+    const style = document.createElement('style');
+    style.id = 'dialog-theme';
+    document.head.append(style);
+  });
+  await page.getByRole('button', { name: 'Open' }).click();
+  const first = page.getByRole('dialog', { name: 'First heading' });
+  const second = page.getByRole('dialog', { name: 'Second heading' });
+  await first.waitFor({ timeout: 5000 });
+  await page.evaluate(() => {
+    document
+      .querySelector<HTMLStyleElement>('#dialog-theme')!
+      .sheet!.insertRule('#first { display: none }');
+  });
+  await second.waitFor({ timeout: 5000 });
+  await page.evaluate(() => {
+    document
+      .querySelector<HTMLStyleElement>('#dialog-theme')!
+      .sheet!.deleteRule(0);
+  });
+  await first.waitFor({ timeout: 5000 });
+});
+
 it('observes foreign slot elements and still moves focus into a dialog (#1071)', async () => {
   const map =
     '<svg width="100" height="30"><slot></slot><text x="0" y="15">Map</text></svg>';

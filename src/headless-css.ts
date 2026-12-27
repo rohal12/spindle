@@ -19,6 +19,7 @@ import safeParse from 'postcss-safe-parser';
 import valueParser, { type Node } from 'postcss-value-parser';
 import { readHeadAsset } from './headless-assets';
 import { errorMessage } from './utils/error-message';
+import { headlessEventListeners } from './utils/headless-event-listeners';
 
 const headlessMediaParsers = new WeakMap<
   Document,
@@ -64,14 +65,54 @@ export function installHeadlessMediaQueries(
     if (arguments.length === 0)
       throw new TypeError('matchMedia requires an argument');
     const source = String(media);
-    const list = native(source);
-    // Keep the native list and its listeners, which read this getter on resize.
+    const list: MediaQueryList = native(source);
     let queries: ReturnType<typeof parseMediaQueries> | undefined;
     Object.defineProperty(list, 'matches', {
       configurable: true,
       get() {
         queries ??= parseMediaQueries(parser, view, source);
         return queries.some((query) => query.matches());
+      },
+    });
+
+    // Use one baseline per list. Happy DOM installs a resize callback with
+    // its own initial false baseline for every change listener.
+    let onchange: MediaQueryList['onchange'] = null;
+    let previousMatch: boolean | undefined;
+    const onResize = () => {
+      const matches = list.matches;
+      if (matches === previousMatch) return;
+      previousMatch = matches;
+      list.dispatchEvent(
+        new view.MediaQueryListEvent('change', { matches, media: list.media }),
+      );
+    };
+    const updateObservation = () => {
+      const observed = onchange || listeners.hasListeners('change');
+      if (observed && previousMatch === undefined) {
+        previousMatch = list.matches;
+        view.addEventListener('resize', onResize);
+      } else if (!observed && previousMatch !== undefined) {
+        previousMatch = undefined;
+        view.removeEventListener('resize', onResize);
+      }
+    };
+    const listeners = headlessEventListeners(list, {
+      add: view.EventTarget.prototype.addEventListener,
+      remove: view.EventTarget.prototype.removeEventListener,
+      changed(type) {
+        if (type === 'change') updateObservation();
+      },
+    });
+    list.addEventListener = listeners.addEventListener;
+    list.removeEventListener = listeners.removeEventListener;
+    Object.defineProperty(list, 'onchange', {
+      configurable: true,
+      enumerable: true,
+      get: () => onchange,
+      set(next: MediaQueryList['onchange']) {
+        onchange = typeof next === 'function' ? next : null;
+        updateObservation();
       },
     });
     return list;

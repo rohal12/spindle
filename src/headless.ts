@@ -22,6 +22,7 @@ import type { Observation } from './observe/observe';
 import type {
   HTMLElement as HappyDomElement,
   HTMLLinkElement as HappyDomLink,
+  CSSStyleSheet as HappyDomStyleSheet,
   Window as HappyDomWindow,
 } from 'happy-dom';
 import type HappyDomMediaQueryParser from 'happy-dom/lib/match-media/MediaQueryParser.js';
@@ -47,6 +48,7 @@ import {
   attachedShadowRoot,
   watchShadowAttachments,
 } from './utils/shadow-attachments';
+import { watchStylesheetRuleChanges } from './utils/stylesheet-rule-changes';
 
 export interface BootStoryOptions {
   /**
@@ -344,6 +346,7 @@ const patchedStylesheetPrototypes = new WeakSet<object>();
 const watchedSheets = new WeakSet<CSSStyleSheet>();
 const stylesheetLinkLoads = new WeakMap<Element, object>();
 const privateStylesheetLinks = new WeakSet<Element>();
+let invalidateEditedStylesheet: ((sheet: CSSStyleSheet) => void) | undefined;
 
 function* shadowRoots(tree: ParentNode): Generator<ShadowRoot> {
   const own = tree instanceof Element ? attachedShadowRoot(tree) : null;
@@ -369,6 +372,14 @@ function honorStylesheetProperties(
         symbols.clearComputedStyleCache
       ]();
   };
+  // Happy DOM shares some CSSOM prototypes across windows. Resolve the owning
+  // document from the edited sheet and register the same callback on each.
+  invalidateEditedStylesheet ??= (sheet) => {
+    const doc = (sheet as unknown as HappyDomStyleSheet)[symbols.window]
+      ?.document;
+    if (doc) invalidate(doc as unknown as Document);
+  };
+  watchStylesheetRuleChanges(document.defaultView!, invalidateEditedStylesheet);
   const stylePrototype = Object.getPrototypeOf(document.createElement('style'));
   const linkPrototype = Object.getPrototypeOf(document.createElement('link'));
   if (!patchedStylesheetPrototypes.has(stylePrototype)) {
