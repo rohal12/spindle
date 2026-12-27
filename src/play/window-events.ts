@@ -4,14 +4,20 @@ import type { Window } from 'happy-dom';
 export function installWindowEvents(window: Window): void {
   const storyWindow = globalThis as unknown as Window;
   type Listener = Parameters<Window['addEventListener']>[1];
-  const wrapped = new WeakMap<object, Listener>();
+  const bubbling = new WeakMap<object, Listener>();
+  const capturing = new WeakMap<object, Listener>();
   const originals = new WeakMap<object, Listener>();
-  const wrap = (listener: Listener): Listener => {
-    // EventListener objects keep their own handleEvent receiver.
-    if (typeof listener !== 'function') return listener;
+  const listenersFor = (options?: boolean | { capture?: boolean }) =>
+    (typeof options === 'boolean' ? options : options?.capture)
+      ? capturing
+      : bubbling;
+  const wrap = (listener: Listener, wrapped = bubbling): Listener => {
     let callback = wrapped.get(listener);
     if (!callback) {
-      callback = listener.bind(storyWindow);
+      callback =
+        typeof listener === 'function'
+          ? listener.bind(storyWindow)
+          : (event) => listener.handleEvent(event);
       wrapped.set(listener, callback);
       originals.set(callback, listener);
     }
@@ -19,11 +25,21 @@ export function installWindowEvents(window: Window): void {
   };
 
   const { addEventListener, removeEventListener } = window;
-  window.addEventListener = (type, listener, options) =>
-    addEventListener(type, wrap(listener), options);
-  // happy-dom also removes already-wrapped listeners for once and abort.
-  window.removeEventListener = (type, listener) =>
-    removeEventListener(type, wrapped.get(listener) ?? listener);
+  window.addEventListener = (type, listener, options) => {
+    if (!listener || (typeof options === 'object' && options?.signal?.aborted))
+      return;
+    addEventListener(type, wrap(listener, listenersFor(options)), options);
+  };
+  window.removeEventListener = (
+    type: string,
+    listener: Listener,
+    options?: boolean | { capture?: boolean },
+  ) => {
+    const callback = listenersFor(options).get(listener);
+    // Happy DOM passes the registered wrapper when removing once or on abort.
+    if (callback) removeEventListener(type, callback);
+    else if (originals.has(listener)) removeEventListener(type, listener);
+  };
 
   for (const name of Object.getOwnPropertyNames(window)) {
     const descriptor = Object.getOwnPropertyDescriptor(window, name)!;
@@ -35,7 +51,10 @@ export function installWindowEvents(window: Window): void {
         return originals.get(listener) ?? listener;
       },
       set(listener: Listener) {
-        descriptor.set!.call(window, wrap(listener));
+        descriptor.set!.call(
+          window,
+          typeof listener === 'function' ? wrap(listener) : listener,
+        );
       },
     });
   }

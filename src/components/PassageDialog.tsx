@@ -37,6 +37,7 @@ import {
   watchShadowAttachments,
 } from '../utils/shadow-attachments';
 import { observableText, observationIndexes } from '../observe/observable-text';
+import { watchStylesheetRuleChanges } from '../utils/stylesheet-rule-changes';
 import { errorMessage } from '../utils/error-message';
 import { actionAttributes, useControlAction } from '../hooks/use-action';
 
@@ -108,7 +109,21 @@ function hiddenLabelText(node: Node): string {
   return composedChildNodes(node).map(hiddenLabelText).join('');
 }
 
-function dialogHeadingName(heading: HTMLElement): string {
+function headingLabelReferences(heading: HTMLElement): (Element | null)[] {
+  const scope = heading.getRootNode() as Document | ShadowRoot;
+  return Array.from(
+    heading.ariaLabelledByElements ??
+      (heading.getAttribute('aria-labelledby') ?? '')
+        .split(/[\t\n\f\r ]+/)
+        .filter(Boolean)
+        .map((id) => scope.getElementById(id)),
+  );
+}
+
+function dialogHeadingName(
+  heading: HTMLElement,
+  references: (Element | null)[],
+): string {
   const indexes = { ...observationIndexes(), imageAlternatives: true };
   const text = (element: Element) =>
     element.getAttribute('aria-label')?.trim() ||
@@ -118,13 +133,6 @@ function dialogHeadingName(heading: HTMLElement): string {
       : hiddenLabelText(element)) ||
     element.getAttribute('title') ||
     '';
-  const scope = heading.getRootNode() as Document | ShadowRoot;
-  const references =
-    heading.ariaLabelledByElements ??
-    (heading.getAttribute('aria-labelledby') ?? '')
-      .split(/[\t\n\f\r ]+/)
-      .filter(Boolean)
-      .map((id) => scope.getElementById(id));
   const name = [...new Set(references)]
     .map((reference) => (reference ? text(reference) : ''))
     .join(' ')
@@ -315,12 +323,15 @@ export function PassageDialog({
       if (heading !== namedHeading) clearGeneratedId();
       const scope = panel.getRootNode() as Document | ShadowRoot;
       const sameScope = heading?.getRootNode() === scope;
+      const references = heading ? headingLabelReferences(heading) : [];
+      const useHeadingReference = sameScope && !references.some(Boolean);
       let name = passageName;
       // An element reference preserves the authored ID even when it is reused
-      // in another passage. ID references cannot reach into a shadow root.
+      // in another passage. Resolve the text directly if the heading itself
+      // names another element, since browsers don't follow the second reference.
       if (
         heading &&
-        sameScope &&
+        useHeadingReference &&
         heading.id &&
         heading.id !== generatedId &&
         'ariaLabelledByElements' in panel
@@ -329,7 +340,7 @@ export function PassageDialog({
           panel.ariaLabelledByElements = [heading];
       } else if (
         heading &&
-        sameScope &&
+        useHeadingReference &&
         (heading.id
           ? scope.getElementById(heading.id) === heading
           : !scope.getElementById(generatedId))
@@ -341,14 +352,23 @@ export function PassageDialog({
         if (panel.getAttribute('aria-labelledby') !== heading.id)
           panel.setAttribute('aria-labelledby', heading.id);
       } else {
-        panel.removeAttribute('aria-labelledby');
-        if (heading) name = dialogHeadingName(heading) || name;
+        if (panel.hasAttribute('aria-labelledby'))
+          panel.removeAttribute('aria-labelledby');
+        if (heading) name = dialogHeadingName(heading, references) || name;
       }
       if (name === undefined) panel.removeAttribute('aria-label');
       else if (panel.getAttribute('aria-label') !== name)
         panel.setAttribute('aria-label', name);
 
       observer.observe(panel, subtree);
+      if (heading && references.length) {
+        // Referenced labels may be outside the panel or be replaced by ID.
+        observer.observe(heading.getRootNode(), subtree);
+        for (const reference of references) {
+          if (reference && reference.getRootNode() !== heading.getRootNode())
+            observer.observe(reference, subtree);
+        }
+      }
       for (const root of shadowRoots) {
         if (!roots.has(root)) watchEvents(root, false);
       }
@@ -374,12 +394,16 @@ export function PassageDialog({
     });
     watchEvents(doc, true);
     const stopWatchingAttachments = watchShadowAttachments(schedule);
+    const stopWatchingRules = doc.defaultView
+      ? watchStylesheetRuleChanges(doc.defaultView, schedule)
+      : undefined;
     return () => {
       disposed = true;
       observer.disconnect();
       stylesheetObserver.disconnect();
       clearTimeout(resetTask);
       stopWatchingAttachments();
+      stopWatchingRules?.();
       watchEvents(doc, false);
       for (const root of shadowRoots) watchEvents(root, false);
       clearGeneratedId();

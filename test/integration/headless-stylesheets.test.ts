@@ -628,6 +628,88 @@ it('matches media alternatives in story scripts and updates live query lists (#1
   }
 });
 
+it('recomputes styles after inserting and deleting CSSOM rules (#1076)', async () => {
+  const session = await openPlaySession({
+    trusted: true,
+    html: storyHtml({
+      StoryVariables: '$displays = window.displays',
+      Start: 'Start',
+    }).replace(
+      '<body>',
+      `<head>
+        <style>.probe { display: block } @media screen { .probe { color: red } }</style>
+        <script>
+          const target = document.head.appendChild(document.createElement('span'));
+          target.className = 'probe';
+          const sheet = document.querySelector('style').sheet;
+          const group = sheet.cssRules[1];
+          const display = () => getComputedStyle(target).display;
+          window.displays = [display()];
+          sheet.insertRule('.probe { display: none }', 2);
+          window.displays.push(display());
+          sheet.deleteRule(2);
+          window.displays.push(display());
+          group.insertRule('.probe { display: inline }', 1);
+          window.displays.push(display());
+          group.deleteRule(1);
+          window.displays.push(display());
+          target.remove();
+        </script>
+      </head><body>`,
+    ),
+  });
+  try {
+    expect(await session.get(['displays'])).toEqual({
+      displays: ['block', 'none', 'block', 'inline', 'block'],
+    });
+  } finally {
+    await session.close();
+  }
+});
+
+it('emits media-query change events once per crossing (#1079)', async () => {
+  const session = await openPlaySession({
+    trusted: true,
+    html: storyHtml({
+      StoryVariables: '$events = {}',
+      Start: `{do}
+        const query = matchMedia('print, (min-width: 600px)');
+        const setWidth = width => window.happyDOM.setViewport({ width });
+        setWidth(1000);
+        const events = { modern: [], legacy: [], handler: [], once: [] };
+        const modern = event => events.modern.push(event.matches);
+        const legacy = event => events.legacy.push(event.matches);
+        query.addEventListener('change', modern);
+        query.addEventListener('change', modern);
+        query.addListener(legacy);
+        query.onchange = event => events.handler.push(event.matches);
+        query.addEventListener('change', event => events.once.push(event.matches), { once: true });
+        setWidth(1200);
+        setWidth(400);
+        setWidth(450);
+        query.removeListener(legacy);
+        setWidth(800);
+        query.removeEventListener('change', modern);
+        query.onchange = null;
+        setWidth(400);
+        Story.set('events', events);
+      {/do}`,
+    }),
+  });
+  try {
+    expect(await session.get(['events'])).toEqual({
+      events: {
+        modern: [false, true],
+        legacy: [false],
+        handler: [false, true],
+        once: [false],
+      },
+    });
+  } finally {
+    await session.close();
+  }
+});
+
 it('applies passage-local imports on mount and navigation and removes them on exit (#1028)', async () => {
   const start = requests.length;
   const choice = '<span class="secret">[[Next]]</span>';

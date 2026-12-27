@@ -1,4 +1,5 @@
 import type { BrowserWindow, Window } from 'happy-dom';
+import type HappyDomMediaQueryList from 'happy-dom/lib/match-media/MediaQueryList.js';
 import type HappyDomMediaQueryParser from 'happy-dom/lib/match-media/MediaQueryParser.js';
 import {
   AttributeAction,
@@ -55,6 +56,7 @@ export function stylesheetMediaMatches(doc: Document, media: string): boolean {
 export function installHeadlessMediaQueries(
   doc: Document,
   parser: typeof HappyDomMediaQueryParser,
+  symbols: typeof import('happy-dom').PropertySymbol,
 ): void {
   const view = doc.defaultView;
   if (!view) return;
@@ -64,14 +66,71 @@ export function installHeadlessMediaQueries(
     if (arguments.length === 0)
       throw new TypeError('matchMedia requires an argument');
     const source = String(media);
-    const list = native(source);
-    // Keep the native list and its listeners, which read this getter on resize.
+    const list: MediaQueryList = native(source);
     let queries: ReturnType<typeof parseMediaQueries> | undefined;
     Object.defineProperty(list, 'matches', {
       configurable: true,
       get() {
         queries ??= parseMediaQueries(parser, view, source);
         return queries.some((query) => query.matches());
+      },
+    });
+
+    // Use one baseline per list. Happy DOM installs a resize callback with
+    // its own initial false baseline for every change listener.
+    const { addEventListener, removeEventListener } =
+      view.EventTarget.prototype;
+    const listeners = (list as unknown as HappyDomMediaQueryList)[
+      symbols.listeners
+    ];
+    let onchange: MediaQueryList['onchange'] = null;
+    let previousMatch: boolean | undefined;
+    const onResize = () => {
+      const matches = list.matches;
+      if (matches === previousMatch) return;
+      previousMatch = matches;
+      list.dispatchEvent(
+        new view.MediaQueryListEvent('change', { matches, media: list.media }),
+      );
+    };
+    const updateObservation = () => {
+      const observed =
+        onchange ||
+        listeners.bubbling.get('change')?.length ||
+        listeners.capturing.get('change')?.length;
+      if (observed && previousMatch === undefined) {
+        previousMatch = list.matches;
+        view.addEventListener('resize', onResize);
+      } else if (!observed && previousMatch !== undefined) {
+        previousMatch = undefined;
+        view.removeEventListener('resize', onResize);
+      }
+    };
+    list.addEventListener = (
+      ...args: Parameters<EventTarget['addEventListener']>
+    ) => {
+      const [type, listener, options] = args;
+      if (
+        !listener ||
+        (typeof options === 'object' && options?.signal?.aborted)
+      )
+        return;
+      addEventListener.apply(list, args);
+      if (type === 'change') updateObservation();
+    };
+    list.removeEventListener = (
+      ...args: Parameters<EventTarget['removeEventListener']>
+    ) => {
+      removeEventListener.apply(list, args);
+      if (args[0] === 'change') updateObservation();
+    };
+    Object.defineProperty(list, 'onchange', {
+      configurable: true,
+      enumerable: true,
+      get: () => onchange,
+      set(next: MediaQueryList['onchange']) {
+        onchange = typeof next === 'function' ? next : null;
+        updateObservation();
       },
     });
     return list;
