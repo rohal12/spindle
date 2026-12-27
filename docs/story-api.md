@@ -703,6 +703,7 @@ Authors can override the generated ID using the `#id` syntax: `[[#my-link Go|For
 ### `Story.performAction(id, value?)`
 
 Execute an action by its ID. Throws if the action is not found or is disabled.
+An action associated with a control inside authored `inert` content is disabled.
 
 ```js
 Story.performAction('link:Forest'); // click a link

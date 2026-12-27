@@ -349,9 +349,11 @@ export function PassageDialog({
     };
     sync();
     watchEvents(doc, true);
+    const view = doc.defaultView;
+    view?.addEventListener('resize', schedule);
     const stopWatchingAttachments = watchShadowAttachments(schedule);
-    const stopWatchingRules = doc.defaultView
-      ? watchStylesheetRuleChanges(doc.defaultView, schedule)
+    const stopWatchingRules = view
+      ? watchStylesheetRuleChanges(view, schedule)
       : undefined;
     return () => {
       disposed = true;
@@ -359,6 +361,7 @@ export function PassageDialog({
       clearTimeout(resetTask);
       stopWatchingAttachments();
       stopWatchingRules?.();
+      view?.removeEventListener('resize', schedule);
       watchEvents(doc, false);
       for (const root of shadowRoots) watchEvents(root, false);
       clearGeneratedId();

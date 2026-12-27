@@ -121,7 +121,7 @@ export function installHeadlessMediaQueries(
       );
     };
     const updateObservation = () => {
-      const observed = onchange || listeners.hasListeners('change');
+      const observed = listeners.hasListeners('change');
       if (observed && previousMatch === undefined) {
         previousMatch = list.matches;
         view.addEventListener('resize', onResize);
@@ -139,15 +139,26 @@ export function installHeadlessMediaQueries(
     });
     list.addEventListener = listeners.addEventListener;
     list.removeEventListener = listeners.removeEventListener;
-    Object.defineProperty(list, 'onchange', {
+    const handleChange: EventListener = (event) =>
+      onchange?.call(list, event as MediaQueryListEvent);
+    // Happy DOM invokes own on* properties after dispatching listeners.
+    // Inherit the accessor so the registered listener delivers it exactly once.
+    Reflect.deleteProperty(list, 'onchange');
+    const prototype = Object.create(Object.getPrototypeOf(list));
+    Object.defineProperty(prototype, 'onchange', {
       configurable: true,
       enumerable: true,
       get: () => onchange,
       set(next: MediaQueryList['onchange']) {
+        const hadHandler = onchange !== null;
         onchange = typeof next === 'function' ? next : null;
-        updateObservation();
+        if (onchange && !hadHandler)
+          listeners.addEventListener('change', handleChange);
+        else if (!onchange && hadHandler)
+          listeners.removeEventListener('change', handleChange);
       },
     });
+    Object.setPrototypeOf(list, prototype);
     return list;
   };
   view.matchMedia = matchMedia;

@@ -697,6 +697,53 @@ it('keeps a dialog open when a control cancels Escape (#1081)', async () => {
   await dialog.waitFor({ state: 'hidden', timeout: 5000 });
 });
 
+it('keeps focus when a control cancels Tab or Shift+Tab (#1088)', async () => {
+  await boot({
+    Start: '{dialog "Open"}Popup{/dialog}',
+    Popup: '<button>First</button><button>Second</button>',
+  });
+  await page.getByRole('button', { name: 'Open' }).click();
+  const first = page.getByRole('button', { name: 'First' });
+  const second = page.getByRole('button', { name: 'Second' });
+  await first.focus();
+  await first.evaluate((button: HTMLButtonElement) => {
+    const cancel = (event: KeyboardEvent) => {
+      if (event.key !== 'Tab') return;
+      event.preventDefault();
+      if (event.shiftKey) button.removeEventListener('keydown', cancel);
+    };
+    button.addEventListener('keydown', cancel);
+  });
+  for (const key of ['Tab', 'Shift+Tab']) {
+    await first.press(key);
+    expect(await first.evaluate((el) => el === document.activeElement)).toBe(
+      true,
+    );
+  }
+  await first.press('Tab');
+  expect(await second.evaluate((el) => el === document.activeElement)).toBe(
+    true,
+  );
+});
+
+it('renames an open dialog when the visible heading changes on resize (#1089)', async () => {
+  await page.setViewportSize({ width: 900, height: 700 });
+  await boot(
+    {
+      Start: '{dialog "Open"}Popup{/dialog}',
+      Popup: '<h2 id="wide">Wide menu</h2><h2>Narrow menu</h2>',
+    },
+    '<style>@media (max-width: 600px) { #wide { display: none } }</style>',
+  );
+  await page.getByRole('button', { name: 'Open' }).click();
+  const wide = page.getByRole('dialog', { name: 'Wide menu' });
+  await wide.waitFor();
+  await page.setViewportSize({ width: 500, height: 700 });
+  await page.getByRole('dialog', { name: 'Narrow menu' }).waitFor();
+  await page.setViewportSize({ width: 900, height: 700 });
+  await wide.waitFor();
+});
+
 it('updates the dialog name for authored state inside and outside the panel (#1082)', async () => {
   await boot(
     {

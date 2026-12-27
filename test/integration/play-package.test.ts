@@ -35,6 +35,69 @@ const html = storyHtml({
 });
 
 describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
+  it('uses the DOM MessageEvent constructor for dispatch and receipt (#1091)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$messages = []',
+        Start: `{do}
+          const receive = event => Story.set('messages', [
+            ...Story.get('messages'), [event.data, event instanceof MessageEvent]
+          ]);
+          document.addEventListener('message', receive, { once: true });
+          window.addEventListener('message', receive, { once: true });
+          document.dispatchEvent(new MessageEvent('message', { data: 'authored' }));
+          window.postMessage('posted', '*');
+        {/do}`,
+      }),
+    });
+    try {
+      await vi.waitFor(async () => {
+        expect(await session.get(['messages'])).toEqual({
+          messages: [
+            ['authored', true],
+            ['posted', true],
+          ],
+        });
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('rejects inert action activation through a shadow slot (#1095)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '',
+        Start: `<div id="gate">{#locked link "Locked door" "Next"}{/link}</div>
+          {#unlock button "Unlock"}{do}
+            document.querySelector('#gate').shadowRoot.querySelector('section').removeAttribute('inert');
+          {/do}{/button}
+          {do}
+            Story.on('passagerender', (passage, element) => {
+              const gate = element.querySelector('#gate');
+              if (gate && !gate.shadowRoot) {
+                gate.attachShadow({ mode: 'open' }).innerHTML =
+                  '<section inert><slot></slot></section>';
+              }
+            });
+          {/do}`,
+        Next: 'Next',
+      }),
+    });
+    try {
+      expect((await session.observe()).actions.map(({ id }) => id)).toEqual([
+        'unlock',
+      ]);
+      await expect(session.step('locked')).rejects.toThrow('is disabled');
+      expect((await session.step('unlock')).passage).toBe('Start');
+      expect((await session.step('locked')).passage).toBe('Next');
+    } finally {
+      await session.close();
+    }
+  });
+
   it.each([
     { move: 'restart', intro: false },
     { move: 'restart', intro: true },

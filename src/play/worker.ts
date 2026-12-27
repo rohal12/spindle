@@ -54,7 +54,7 @@ async function installDom(): Promise<void> {
   const global = globalThis as Record<string, unknown>;
   const source = window as unknown as Record<string, unknown>;
   global.document = window.document;
-  // Node's own globals (fetch, URL, ...) stay as they are,
+  // Keep Node's own globals by default.
   for (const name of Object.getOwnPropertyNames(window)) {
     if (!(name in globalThis)) {
       // happy-dom binds its accessors to the DOM window. Keep them live:
@@ -66,7 +66,7 @@ async function installDom(): Promise<void> {
       );
     }
   }
-  // except those the story must get from happy-dom.
+  // These globals must come from Happy DOM.
   for (const name of HAPPY_DOM_GLOBALS) {
     Object.defineProperty(globalThis, name, {
       configurable: true,
@@ -74,6 +74,15 @@ async function installDom(): Promise<void> {
       value: source[name],
     });
   }
+  const { fetch, Request } = globalThis;
+  globalThis.fetch = async function (input, init) {
+    return fetch(
+      arguments.length === 0 || input instanceof Request
+        ? input
+        : new URL(String(input), window.document.baseURI),
+      init,
+    );
+  };
   // Story JavaScript and expressions run through Function in this realm.
   // Use that realm's global object for browser aliases too, so assignments,
   // property descriptors and deletions on window have browser semantics.
@@ -143,6 +152,7 @@ function installIdleCallbacks(): void {
 const HAPPY_DOM_GLOBALS = [
   'Event',
   'CustomEvent',
+  'MessageEvent',
   'EventTarget',
   'localStorage',
   'sessionStorage',

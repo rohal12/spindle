@@ -23,6 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Dialogs keep focus when controls cancel Tab or Shift+Tab and refresh automatic names when responsive styles change heading visibility (#1088, #1089).
+- Packaged play resolves relative fetch URLs against the current document base and uses the DOM's `MessageEvent` constructor (#1090, #1091).
+- Packaged play updates computed styles when adopted sheets are disabled or their lists change in place. Media-query `onchange` handlers run in registration order (#1092, #1093, #1094).
+- Automation rejects activation of controls inside authored inert content, including through shadow slots (#1095).
+
 - Dialogs honor cancelled Escape events, keep radio groups reachable by Tab, and refresh automatic names when authored attributes or CSS rule declarations change (#1081, #1082, #1084, #1085).
 - Save-title callbacks receive copies of the saved state so they can derive a title without modifying the stored save (#1083).
 - Packaged play updates computed styles after CSS rule declaration edits and exposes the story window through the top-level document's `defaultView` (#1084, #1086).

@@ -370,15 +370,74 @@ function* shadowRoots(tree: ParentNode): Generator<ShadowRoot> {
   }
 }
 
-function honorStylesheetProperties(
-  symbols: typeof import('happy-dom').PropertySymbol,
-): void {
+function honorStylesheetProperties({
+  Document: HappyDocument,
+  ShadowRoot: HappyShadowRoot,
+  PropertySymbol: symbols,
+}: typeof import('happy-dom')) {
   const invalidate = (doc: Document) => {
     if (stylesheetDocuments.has(doc))
       (doc as unknown as HappyDomWindow['document'])[
         symbols.clearComputedStyleCache
       ]();
   };
+  const watchDisabled = (sheet: CSSStyleSheet, doc: Document) => {
+    if (watchedSheets.has(sheet)) return;
+    let disabled = sheet.disabled;
+    Object.defineProperty(sheet, 'disabled', {
+      configurable: true,
+      enumerable: true,
+      get: () => disabled,
+      set(next: boolean) {
+        if (disabled === Boolean(next)) return;
+        disabled = Boolean(next);
+        invalidate(doc);
+      },
+    });
+    watchedSheets.add(sheet);
+  };
+  const trackedLists = new WeakSet<HappyDomStyleSheet[]>();
+  for (const prototype of [
+    HappyDocument.prototype,
+    HappyShadowRoot.prototype,
+  ]) {
+    if (patchedStylesheetPrototypes.has(prototype)) continue;
+    const adopted = Object.getOwnPropertyDescriptor(
+      prototype,
+      'adoptedStyleSheets',
+    )!;
+    const read = adopted.get!;
+    adopted.get = function (this: typeof prototype) {
+      const doc = (this.ownerDocument ?? this) as unknown as Document;
+      if (stylesheetDocuments.has(doc)) {
+        const sheets = this[symbols.adoptedStyleSheets];
+        if (!trackedLists.has(sheets)) {
+          // Track the backing array so native push/unshift and indexed writes
+          // all invalidate the cache while keeping Happy DOM's validation.
+          const changed = (success: boolean) => {
+            if (success) invalidate(doc);
+            return success;
+          };
+          const live = new Proxy(sheets.slice(), {
+            set: (target, key, value) =>
+              changed(Reflect.set(target, key, value)),
+            deleteProperty: (target, key) =>
+              changed(Reflect.deleteProperty(target, key)),
+            defineProperty: (target, key, descriptor) =>
+              changed(Reflect.defineProperty(target, key, descriptor)),
+          });
+          this[symbols.adoptedStyleSheets] = live;
+          trackedLists.add(live);
+        }
+        this[symbols.adoptedStyleSheets].forEach((sheet) =>
+          watchDisabled(sheet as unknown as CSSStyleSheet, doc),
+        );
+      }
+      return read.call(this);
+    };
+    Object.defineProperty(prototype, 'adoptedStyleSheets', adopted);
+    patchedStylesheetPrototypes.add(prototype);
+  }
   // Happy DOM shares some CSSOM prototypes across windows. Resolve the owning
   // document from the edited sheet and register the same callback on each.
   invalidateEditedStylesheet ??= (sheet, change) => {
@@ -501,20 +560,7 @@ function honorStylesheetProperties(
         if (!stylesheetDocuments.has(doc)) return sheet.get!.call(this);
         if (this.localName === 'style' && !isCSSStylesheet(this)) return null;
         const value: CSSStyleSheet | null = sheet.get!.call(this);
-        if (value && !watchedSheets.has(value)) {
-          let disabled = value.disabled;
-          Object.defineProperty(value, 'disabled', {
-            configurable: true,
-            enumerable: true,
-            get: () => disabled,
-            set(next: boolean) {
-              if (disabled === Boolean(next)) return;
-              disabled = Boolean(next);
-              invalidate(doc);
-            },
-          });
-          watchedSheets.add(value);
-        }
+        if (value) watchDisabled(value, doc);
         return value;
       },
     });
@@ -1099,10 +1145,11 @@ export async function bootStory(options: BootStoryOptions): Promise<StoryAPI> {
     // Stop before boot even if those assets eventually finish.
     let invalidate: (() => void) | undefined;
     if (happyDomSettings()) {
-      const { PropertySymbol } = await loadOptional<typeof import('happy-dom')>(
+      const happyDom = await loadOptional<typeof import('happy-dom')>(
         'happy-dom',
         'headless stylesheets',
       );
+      const { PropertySymbol } = happyDom;
       const doc = document as unknown as HappyDomWindow['document'];
       // Happy DOM needs its own window to resolve the browsing context.
       const view = doc[PropertySymbol.defaultView] as unknown as Window &
@@ -1110,7 +1157,7 @@ export async function bootStory(options: BootStoryOptions): Promise<StoryAPI> {
       installHappyDomFormReset(view);
       invalidate = () => doc[PropertySymbol.clearComputedStyleCache]();
       await honorStylesheetCascade(document, view);
-      honorStylesheetProperties(PropertySymbol);
+      honorStylesheetProperties(happyDom);
       installHeadlessCSSSupports(document, view);
     }
     watchShadowFormResets();
