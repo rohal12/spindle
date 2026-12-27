@@ -141,25 +141,6 @@ function dialogHeadingName(
 }
 
 const stylesheetElements = 'style, link';
-const stylesheetAttributes = ['href', 'rel', 'media', 'disabled', 'type'];
-
-function containsStylesheet(node: Node): boolean {
-  return (
-    node instanceof Element &&
-    (node.matches(stylesheetElements) ||
-      node.querySelector(stylesheetElements) !== null)
-  );
-}
-
-function changesStylesheet(record: MutationRecord): boolean {
-  if (record.target instanceof Element) {
-    if (record.target.matches(stylesheetElements)) return true;
-  } else if (record.target.parentElement?.matches('style')) return true;
-  return (
-    Array.from(record.addedNodes).some(containsStylesheet) ||
-    Array.from(record.removedNodes).some(containsStylesheet)
-  );
-}
 
 export function PassageDialog({
   passageName,
@@ -263,9 +244,6 @@ export function PassageDialog({
       });
     };
     const observer = new MutationObserver(schedule);
-    const stylesheetObserver = new MutationObserver((records) => {
-      if (records.some(changesStylesheet)) schedule();
-    });
     const afterReset = () => {
       // A trusted reset can run microtasks before restoring control defaults.
       resetTask ??= setTimeout(() => {
@@ -281,22 +259,7 @@ export function PassageDialog({
       subtree: true,
       childList: true,
       characterData: true,
-      attributeFilter: [
-        'id',
-        'hidden',
-        'aria-hidden',
-        'aria-label',
-        'aria-labelledby',
-        'alt',
-        'title',
-        'inert',
-        'class',
-        'style',
-        'open',
-        'slot',
-        'name',
-        ...stylesheetAttributes,
-      ],
+      attributes: true,
     };
     const controlEvents = ['input', 'change', 'slotchange'];
     const watchEvents = (root: EventTarget, add: boolean) => {
@@ -360,7 +323,13 @@ export function PassageDialog({
       else if (panel.getAttribute('aria-label') !== name)
         panel.setAttribute('aria-label', name);
 
-      observer.observe(panel, subtree);
+      // CSS selectors can depend on authored attributes or siblings outside
+      // the panel. Watch each enclosing tree as well as the dialog's own.
+      observer.observe(doc, subtree);
+      for (let at: Element | null = panel; at; at = composedParent(at)) {
+        const tree = at.getRootNode();
+        if (tree !== doc) observer.observe(tree, subtree);
+      }
       if (heading && references.length) {
         // Referenced labels may be outside the panel or be replaced by ID.
         observer.observe(heading.getRootNode(), subtree);
@@ -377,21 +346,8 @@ export function PassageDialog({
         observer.observe(root, subtree);
       }
       shadowRoots = roots;
-      // An ancestor's attributes can change which heading the dialog shows.
-      for (
-        let ancestor = composedParent(panel);
-        ancestor;
-        ancestor = composedParent(ancestor)
-      )
-        observer.observe(ancestor, { attributes: true });
     };
     sync();
-    stylesheetObserver.observe(doc, {
-      subtree: true,
-      childList: true,
-      characterData: true,
-      attributeFilter: stylesheetAttributes,
-    });
     watchEvents(doc, true);
     const stopWatchingAttachments = watchShadowAttachments(schedule);
     const stopWatchingRules = doc.defaultView
@@ -400,7 +356,6 @@ export function PassageDialog({
     return () => {
       disposed = true;
       observer.disconnect();
-      stylesheetObserver.disconnect();
       clearTimeout(resetTask);
       stopWatchingAttachments();
       stopWatchingRules?.();

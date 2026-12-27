@@ -48,7 +48,10 @@ import {
   attachedShadowRoot,
   watchShadowAttachments,
 } from './utils/shadow-attachments';
-import { watchStylesheetRuleChanges } from './utils/stylesheet-rule-changes';
+import {
+  watchStylesheetRuleChanges,
+  type RuleChangeListener,
+} from './utils/stylesheet-rule-changes';
 
 export interface BootStoryOptions {
   /**
@@ -267,7 +270,10 @@ function collectStylesheets(
 }
 
 /** Apply media and disabled filtering only when computing the cascade. */
-async function honorStylesheetCascade(doc: Document): Promise<void> {
+async function honorStylesheetCascade(
+  doc: Document,
+  view: Window & typeof globalThis,
+): Promise<void> {
   if (stylesheetDocuments.has(doc)) return;
   // Happy DOM's private collector uses an exact rel selector and doesn't
   // check media. Override it only for booted story documents.
@@ -336,7 +342,7 @@ async function honorStylesheetCascade(doc: Document): Promise<void> {
     get: () => collectStylesheets(doc, false),
   });
   setHeadlessStylesheetCollector(doc, (root) => collectStylesheets(root, true));
-  installHeadlessMediaQueries(doc, parser);
+  installHeadlessMediaQueries(doc, view, parser);
   stylesheetDocuments.add(doc);
 }
 
@@ -346,7 +352,7 @@ const patchedStylesheetPrototypes = new WeakSet<object>();
 const watchedSheets = new WeakSet<CSSStyleSheet>();
 const stylesheetLinkLoads = new WeakMap<Element, object>();
 const privateStylesheetLinks = new WeakSet<Element>();
-let invalidateEditedStylesheet: ((sheet: CSSStyleSheet) => void) | undefined;
+let invalidateEditedStylesheet: RuleChangeListener | undefined;
 
 function* shadowRoots(tree: ParentNode): Generator<ShadowRoot> {
   const own = tree instanceof Element ? attachedShadowRoot(tree) : null;
@@ -374,10 +380,20 @@ function honorStylesheetProperties(
   };
   // Happy DOM shares some CSSOM prototypes across windows. Resolve the owning
   // document from the edited sheet and register the same callback on each.
-  invalidateEditedStylesheet ??= (sheet) => {
+  invalidateEditedStylesheet ??= (sheet, declaration, assignedCssText) => {
     const doc = (sheet as unknown as HappyDomStyleSheet)[symbols.window]
       ?.document;
-    if (doc) invalidate(doc as unknown as Document);
+    if (!doc || !stylesheetDocuments.has(doc as unknown as Document)) return;
+    // Happy DOM's cascade reads the original declaration text on the rule
+    // instead of reading the CSSStyleDeclaration edited by the author.
+    const rule = declaration?.parentRule as unknown as
+      import('happy-dom').CSSStyleRule | undefined;
+    if (declaration && rule && symbols.cssText in rule) {
+      // The rule initializes its declaration on first read with the raw text.
+      if (rule[symbols.cssText] === assignedCssText) return;
+      rule[symbols.cssText] = declaration.cssText;
+    }
+    invalidate(doc as unknown as Document);
   };
   watchStylesheetRuleChanges(document.defaultView!, invalidateEditedStylesheet);
   const stylePrototype = Object.getPrototypeOf(document.createElement('style'));
@@ -1072,16 +1088,19 @@ export async function bootStory(options: BootStoryOptions): Promise<StoryAPI> {
     // Stop before boot even if those assets eventually finish.
     let invalidate: (() => void) | undefined;
     if (happyDomSettings()) {
-      installHappyDomFormReset(document.defaultView!);
       const { PropertySymbol } = await loadOptional<typeof import('happy-dom')>(
         'happy-dom',
         'headless stylesheets',
       );
       const doc = document as unknown as HappyDomWindow['document'];
+      // Happy DOM needs its own window to resolve the browsing context.
+      const view = doc[PropertySymbol.defaultView] as unknown as Window &
+        typeof globalThis;
+      installHappyDomFormReset(view);
       invalidate = () => doc[PropertySymbol.clearComputedStyleCache]();
-      await honorStylesheetCascade(document);
+      await honorStylesheetCascade(document, view);
       honorStylesheetProperties(PropertySymbol);
-      installHeadlessCSSSupports(document);
+      installHeadlessCSSSupports(document, view);
     }
     watchShadowFormResets();
     const { refreshStylesheets, asyncScripts } = await Promise.race([

@@ -61,47 +61,41 @@ function tabIndexAttr(el: HTMLElement): number | null {
   return parseInt(raw, 10);
 }
 
-/** Eligible radio stops in one DOM tree, including external form controls. */
-function radioTabStops(
-  root: ParentNode,
-  summaries?: DetailsSummaries,
-): Set<HTMLInputElement> {
-  const groups = new Map<
-    HTMLFormElement | null,
-    Map<string, HTMLInputElement>
-  >();
-  for (const radio of root.querySelectorAll<HTMLInputElement>(
-    'input[type="radio"]',
-  )) {
-    if (
-      !radio.name ||
-      (tabIndexAttr(radio) ?? 0) < 0 ||
-      !isAvailable(radio, summaries)
-    ) {
-      continue;
-    }
+function isNamedRadio(el: HTMLElement): el is HTMLInputElement {
+  const input = el as HTMLInputElement;
+  return el.localName === 'input' && input.type === 'radio' && !!input.name;
+}
+
+/** Pick one radio per native group among the modal's reachable controls. */
+function filterRadioTabStops(items: HTMLElement[]): HTMLElement[] {
+  type Groups = Map<HTMLFormElement | null, Map<string, HTMLInputElement>>;
+  const trees = new Map<Node, Groups>();
+  const skipped = new Set<HTMLElement>();
+  for (const radio of items) {
+    if (!isNamedRadio(radio)) continue;
+    const tree = radio.getRootNode();
+    let groups = trees.get(tree);
+    if (!groups) trees.set(tree, (groups = new Map()));
     let names = groups.get(radio.form);
     if (!names) groups.set(radio.form, (names = new Map()));
     const stop = names.get(radio.name);
-    // First eligible checked member, otherwise first eligible member (#390).
-    if (!stop || (!stop.checked && radio.checked)) names.set(radio.name, radio);
+    // Use DOM order within a group, independent of slot and tabindex order.
+    if (
+      !stop ||
+      (stop.checked !== radio.checked
+        ? radio.checked
+        : radio.compareDocumentPosition(stop) &
+          Node.DOCUMENT_POSITION_FOLLOWING)
+    ) {
+      names.set(radio.name, radio);
+      if (stop) skipped.add(stop);
+    } else skipped.add(radio);
   }
-  return new Set([...groups.values()].flatMap((names) => [...names.values()]));
+  return items.filter((el) => !skipped.has(el));
 }
 
-type RadioStops = Map<Node, Set<HTMLInputElement>>;
-
-/**
- * Whether the tab key can reach `el`, an available element (see
- * isAvailable): a negative tabindex only allows scripted focus, and of a
- * radio group the browser tabs to the checked member only (the first one
- * when none is checked), of the members it can reach.
- */
-function isTabStop(
-  el: HTMLElement,
-  radioStops: RadioStops,
-  summaries: DetailsSummaries,
-): boolean {
+/** Whether the tab key can reach an available element. */
+function isTabStop(el: HTMLElement, summaries: DetailsSummaries): boolean {
   const tabIndex = tabIndexAttr(el);
   if (tabIndex !== null && tabIndex < 0) return false;
   // Only an editing host takes focus of its own, not `contenteditable="false"`
@@ -118,20 +112,6 @@ function isTabStop(
   // Only a details element's first summary child is its toggle
   if (el.localName === 'summary' && !isDetailsToggle(el, summaries))
     return tabIndex !== null;
-  // localName, not instanceof: elements of an embedded document are of
-  // another realm's classes
-  const input = el as HTMLInputElement;
-  if (el.localName === 'input' && input.type === 'radio' && input.name) {
-    const tree = el.getRootNode();
-    let stops = radioStops.get(tree);
-    if (!stops) {
-      // Form ownership is independent of DOM ancestry (#688). Index the
-      // entire tree once, shared across shadow/slot tabindex scopes (#718).
-      stops = radioTabStops(tree as ParentNode, summaries);
-      radioStops.set(tree, stops);
-    }
-    return stops.has(input);
-  }
   return true;
 }
 
@@ -142,8 +122,14 @@ function isTabStop(
  */
 function focusables(
   root: ParentNode,
-  radioStops: RadioStops = new Map(),
   summaries: DetailsSummaries = new WeakMap(),
+): HTMLElement[] {
+  return filterRadioTabStops(focusableScopes(root, summaries));
+}
+
+function focusableScopes(
+  root: ParentNode,
+  summaries: DetailsSummaries,
 ): HTMLElement[] {
   // Each shadow host/slot owns a separate tabindex scope. Sort the owners in
   // this scope, then expand their contents in place, as native Tab does.
@@ -156,7 +142,7 @@ function focusables(
       const stop =
         el.matches(FOCUSABLE_SELECTOR) &&
         isAvailable(el, summaries) &&
-        isTabStop(el, radioStops, summaries);
+        isTabStop(el, summaries);
       if (nested) {
         // A visibility:hidden host can contain explicitly visible controls.
         // Each stop checks its own visibility and its ancestors' subtree gates.
@@ -165,7 +151,7 @@ function focusables(
           el,
           stops: [
             ...(stop && !shadow?.delegatesFocus ? [el] : []),
-            ...focusables(nested, radioStops, summaries),
+            ...focusableScopes(nested, summaries),
           ],
         });
       } else {
@@ -364,7 +350,7 @@ export function useModalFocus(
       [...composedElements(panel)].find(
         (el) => el.hasAttribute('autofocus') && isAvailable(el, summaries),
       ) ??
-      focusables(body, new Map(), summaries)[0] ??
+      focusables(body, summaries)[0] ??
       panel;
     enter(initial, false);
 
@@ -444,7 +430,7 @@ export function useModalFocus(
         if (!top()) return;
 
         if (e.key === 'Escape') {
-          if (!dismissible) return;
+          if (!dismissible || e.defaultPrevented) return;
           e.preventDefault();
           e.stopPropagation();
           onClose();

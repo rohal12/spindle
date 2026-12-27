@@ -125,6 +125,8 @@ Or in `StoryInit`:
 {/do}
 ```
 
+The `SaveTitle` passage receives a copy of the saved variables. A title generator registered through the API receives a copy of the whole payload, including its history.
+
 ## What Gets Saved
 
 A save captures:

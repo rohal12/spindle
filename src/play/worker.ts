@@ -84,14 +84,11 @@ async function installDom(): Promise<void> {
       value: globalThis,
     });
   }
-  // DOM event callbacks and document.defaultView still use the backing
-  // window. Preserve their access to the API now installed on globalThis.
-  Object.defineProperty(window, 'Story', {
+  // Expose the same story window through the top-level document. Happy DOM
+  // retains its internal window for DOM operations and its own frame realms.
+  Object.defineProperty(window.document, 'defaultView', {
     configurable: true,
-    get: () => global.Story,
-    set: (value: unknown) => {
-      global.Story = value;
-    },
+    get: () => globalThis,
   });
   installIdleCallbacks();
   // Node's BroadcastChannel reaches every worker thread in the process, so

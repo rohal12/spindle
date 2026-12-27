@@ -59,7 +59,7 @@ function generateTitleNow(payload: SavePayload): string {
         'variables',
         saveTitlePassageContent,
       ) as (passage: string, variables: Record<string, unknown>) => string;
-      const result = fn(payload.passage, payload.variables);
+      const result = fn(payload.passage, deepClone(payload.variables));
       if (typeof result === 'string' && result.trim()) return result.trim();
     } catch {
       // fall through to other generators
@@ -68,7 +68,7 @@ function generateTitleNow(payload: SavePayload): string {
 
   if (titleGenerator) {
     try {
-      const result = titleGenerator(payload);
+      const result = titleGenerator(deepClone(payload));
       if (typeof result === 'string' && result.trim()) return result.trim();
     } catch {
       // fall through to default
