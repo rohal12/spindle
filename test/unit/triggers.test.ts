@@ -347,6 +347,50 @@ describe('triggers dialog queue', () => {
       expect(sessionSnapshots()).toEqual(historySnapshots());
     });
 
+    it.each(['beforenavigate', 'afternavigate'] as const)(
+      'drops watcher destinations when %s moves through history',
+      (event) => {
+        const events: string[] = [];
+        emitterOn('afternavigate', (to, _from, kind) => {
+          events.push(`${kind}:${to}`);
+        });
+        emitterOn(event, (to: string) => {
+          if (to === 'Next') store().goBack();
+        });
+        addTrigger("hasVisited('Cave')", { goto: 'Next', priority: 1 });
+        addTrigger("hasVisited('Cave')", { goto: 'End' });
+
+        store().navigate('Cave');
+
+        expect(events).toEqual(
+          event === 'beforenavigate'
+            ? ['navigate:Cave', 'back:Start']
+            : ['navigate:Cave', 'navigate:Next', 'back:Cave'],
+        );
+        expect(store().currentPassage).toBe(
+          event === 'beforenavigate' ? 'Start' : 'Cave',
+        );
+        expect(sessionSnapshots()).toEqual(historySnapshots());
+      },
+    );
+
+    it('allows the history destination to navigate after a watcher goes back', () => {
+      emitterOn('afternavigate', (_to, _from, kind) => {
+        if (kind === 'back') store().navigate('End');
+      });
+      addTrigger("hasVisited('Cave')", { goto: 'Next', priority: 1 });
+      addTrigger("hasVisited('Cave')", () => store().goBack());
+
+      store().navigate('Cave');
+
+      expect(store().history.map(({ passage }) => passage)).toEqual([
+        'Start',
+        'End',
+      ]);
+      expect(store().currentPassage).toBe('End');
+      expect(sessionSnapshots()).toEqual(historySnapshots());
+    });
+
     it('bounds watcher cycles across deferred navigations', () => {
       const historyLimit = store().maxHistory;
       store().setMaxHistory(3);

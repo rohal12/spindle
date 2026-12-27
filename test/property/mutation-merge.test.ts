@@ -243,6 +243,7 @@ interface Model {
   transient: Rec;
   history: Rec[];
   index: number;
+  moment: number;
 }
 
 type NsName = 'variables' | 'temporary' | 'transient';
@@ -372,7 +373,8 @@ interface Plan {
  * Story.set made by a run action while a check runs is picked up by that
  * check (later in its pass), after the action. Navigation checks watchers
  * itself, before it records the entered moment, and defers navigations its
- * watchers request until it has recorded it.
+ * watchers request until it has recorded it. Those requests are dropped
+ * when a watcher replaces the moment or moves through history.
  */
 interface Engine {
   checking: boolean;
@@ -410,15 +412,16 @@ function checkWatchers(model: Model, engine: Engine, p: Plan): void {
 }
 
 /** Plan Story.goto("Room") (store.ts navigate). */
-function navigate(model: Model, engine: Engine, p: Plan): void {
+function navigate(model: Model, engine: Engine, p: Plan): boolean {
   if (engine.navigating) {
     engine.deferredGotos++;
-    return;
+    return true;
   }
   model.history = model.history.slice(0, model.index + 1);
   model.temporary = createNamespace();
   model.history.push(deepClone(model.variables));
   model.index = model.history.length - 1;
+  const entered = ++model.moment;
 
   // Watchers react to the entered moment and are part of it, up to when
   // one of them moves elsewhere in history
@@ -433,7 +436,11 @@ function navigate(model: Model, engine: Engine, p: Plan): void {
 
   const deferredGotos = engine.deferredGotos;
   engine.deferredGotos = 0;
-  for (let i = 0; i < deferredGotos; i++) navigate(model, engine, p);
+  if (model.moment !== entered) return false;
+  for (let i = 0; i < deferredGotos; i++) {
+    if (!navigate(model, engine, p)) return false;
+  }
+  return true;
 }
 
 /** Record the entered moment as it is when its watchers are done or leave it. */
@@ -449,6 +456,7 @@ function traverse(model: Model, engine: Engine, p: Plan, step: number): void {
   if (to < 0 || to >= model.history.length) return;
   finishEntered(model, engine);
   model.index = to;
+  model.moment++;
   model.variables = deepClone(model.history[to]!);
   model.temporary = createNamespace();
   // Restored state is not a change watchers react to
@@ -677,6 +685,7 @@ function plan(model: Model, engine: Engine, ops: Op[], p: Plan): string {
         model.temporary = createNamespace();
         model.history = [deepClone(model.variables)];
         model.index = 0;
+        model.moment++;
         engine.entered = false;
         engine.restarted = true;
         for (const w of p.watchers) if (!w.fired) w.removed = true;
@@ -780,6 +789,7 @@ async function check(ops: Op[], withSaves: boolean): Promise<void> {
     transient: createNamespace(transientDefaults()),
     history: [],
     index: 0,
+    moment: 0,
   };
   model.history.push(deepClone(model.variables));
   const p: Plan = { ext: [], gets: [], saves: [], watchers: [] };

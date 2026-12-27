@@ -35,6 +35,105 @@ const html = storyHtml({
 });
 
 describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
+  it.each([
+    { move: 'restart', intro: false },
+    { move: 'restart', intro: true },
+    { move: 'back', intro: false },
+  ])(
+    'discards a watcher redirect on $move (with intro: $intro) (#1070)',
+    async ({ move, intro }) => {
+      const session = await openPlaySession({
+        trusted: true,
+        html: storyHtml({
+          StoryVariables: '$events = []',
+          Start: '[[Next]]',
+          Next: 'Next',
+          Else: 'Else',
+          Intro: 'Intro',
+        }).replace(
+          '</tw-storydata>',
+          `<script type="text/twine-javascript">
+          let restarting = false;
+          Story.on('beforerestart', () => { restarting = true; });
+          Story.on('storyinit', () => { if (${intro} && restarting) Story.goto('Intro'); });
+          Story.watch('hasVisited("Next")', { goto: 'Else' });
+          Story.watch('hasVisited("Next")', () => Story.${move}());
+          Story.on('afternavigate', (to, _from, kind) => {
+            Story.set('events', [...Story.get('events'), [to, kind, Story.passage]]);
+          });
+          </script></tw-storydata>`,
+        ),
+      });
+      try {
+        expect((await session.step('link:Next')).passage).toBe(
+          intro ? 'Intro' : 'Start',
+        );
+        expect(await session.get(['events'])).toEqual({
+          events: intro
+            ? [['Intro', 'navigate', 'Intro']]
+            : move === 'back'
+              ? [['Start', 'back', 'Start']]
+              : [],
+        });
+      } finally {
+        await session.close();
+      }
+    },
+  );
+
+  it('observes SVG containing foreign slot elements and keeps actions usable (#1071)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '',
+        Start: '<svg><slot></slot><text>Map</text></svg>[[Next]]',
+        Next: 'Next passage',
+      }),
+    });
+    try {
+      expect((await session.observe()).text).toContain('Map');
+      expect((await session.step('link:Next')).passage).toBe('Next');
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('rejects invalid numberbox actions before writing the binding (#1073)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$n = 7',
+        Start: `{numberbox $n}
+          {button "Type overflow"}{do}
+            const input = document.querySelector('input[type="number"]');
+            input.value = '1e400';
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+          {/do}{/button}`,
+      }),
+    });
+    try {
+      for (const input of ['not a number', '1e400', Infinity, NaN, '0x10']) {
+        await expect(session.step('numberbox:$n', input)).rejects.toThrow(
+          'A numberbox value must be a finite decimal number',
+        );
+        expect(await session.get(['n'])).toEqual({ n: 7 });
+      }
+      expect((await session.observe()).text).toContain('[numberbox $n: 7]');
+      await session.step('numberbox:$n', '-.25');
+      expect(await session.get(['n'])).toEqual({ n: -0.25 });
+      const overflow = (await session.observe()).actions.find(
+        ({ label }) => label === 'Type overflow',
+      )!;
+      await session.step(overflow.id);
+      expect(await session.get(['n'])).toEqual({ n: 0 });
+      await session.step('numberbox:$n', 2);
+      await session.step('numberbox:$n', '');
+      expect(await session.get(['n'])).toEqual({ n: 0 });
+    } finally {
+      await session.close();
+    }
+  });
+
   it('resets a textbox associated with a form in the same script (#1038)', async () => {
     const session = await openPlaySession({
       trusted: true,

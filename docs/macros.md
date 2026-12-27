@@ -358,6 +358,8 @@ A number input.
 
 Parses the input as a number and accepts fractional values in native forms. Defaults to 0 when empty.
 
+Automation accepts finite numbers and decimal strings, including scientific notation. An empty string or omitted value stores 0. Invalid values reject the action before it updates the binding.
+
 ### `{textarea}`
 
 A multi-line text input.

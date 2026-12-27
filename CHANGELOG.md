@@ -23,6 +23,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Dialogs refresh their automatic names after native form resets and stylesheet changes and use the names referenced by shadow headings (#1067, #1068, #1069).
+- Restarting or moving back during a navigation watcher drops the interrupted navigation's queued redirects and completion event (#1070).
+- Story observations and modal focus support SVG and MathML elements named `slot` (#1071).
+- Packaged play matches media query alternatives consistently in stylesheets and story JavaScript (#1072).
+- Numberbox automation rejects malformed and non-finite inputs before writing story variables (#1073).
+
 - Packaged play fires one stylesheet load event per source in closed shadow roots (#1059).
 - Embedded Story JavaScript failures stop startup and appear in the browser’s startup error UI or reject packaged play (#1060).
 - Saves snapshot custom metadata after synchronous `beforesave` hooks (#1061).

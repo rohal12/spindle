@@ -533,6 +533,108 @@ it('refreshes a dialog name after a native checkbox changes heading visibility (
   await page.getByRole('dialog', { name: 'First heading' }).waitFor();
 });
 
+it.each([false, true])(
+  'refreshes a dialog name after a native form reset (shadow: %s) (#1067)',
+  async (shadow) => {
+    const form =
+      '<form><input type="checkbox" aria-label="Change heading">' +
+      '<button type="reset">Reset</button>' +
+      '<h2>First heading</h2><h2>Second heading</h2></form>';
+    const css = `<style>
+      form h2:last-child { display: none; }
+      form:has(input:checked) h2:first-of-type { display: none; }
+      form:has(input:checked) h2:last-child { display: block; }
+    </style>`;
+    await boot(
+      {
+        Start: '{dialog "Open"}Popup{/dialog}',
+        Popup: shadow ? '<reset-heading></reset-heading>' : form,
+      },
+      shadow
+        ? `<script>
+          customElements.define('reset-heading', class extends HTMLElement {
+            connectedCallback() {
+              this.attachShadow({ mode: 'open' }).innerHTML = ${JSON.stringify(css + form)};
+            }
+          });
+        </script>`
+        : css,
+    );
+    await page.getByRole('button', { name: 'Open' }).click();
+    await page.getByRole('checkbox', { name: 'Change heading' }).check();
+    await page.getByRole('dialog', { name: 'Second heading' }).waitFor();
+    await page.getByRole('button', { name: 'Reset' }).click();
+    await page.getByRole('dialog', { name: 'First heading' }).waitFor();
+  },
+);
+
+it('refreshes a dialog name as document stylesheets are added, loaded and removed (#1068)', async () => {
+  await boot({
+    Start: '{dialog "Open"}Popup{/dialog}',
+    Popup: '<h2 class="alternate">First heading</h2><h2>Second heading</h2>',
+  });
+  await page.getByRole('button', { name: 'Open' }).click();
+  const first = page.getByRole('dialog', { name: 'First heading' });
+  const second = page.getByRole('dialog', { name: 'Second heading' });
+  await first.waitFor();
+  const inline = await page.addStyleTag({
+    content: '.alternate { display: none; }',
+  });
+  await second.waitFor();
+  await inline.evaluate((style) => style.parentNode?.removeChild(style));
+  await first.waitFor();
+  await page.route('**/dialog-theme.css', (route) =>
+    route.fulfill({
+      contentType: 'text/css',
+      body: '.alternate { display: none; }',
+    }),
+  );
+  await page.addStyleTag({ url: '/dialog-theme.css' });
+  await second.waitFor();
+});
+
+it('uses and refreshes the referenced name of a shadow heading (#1069)', async () => {
+  await boot(
+    {
+      Start: '{dialog "Open"}Popup{/dialog}',
+      Popup: '<labelled-heading></labelled-heading>',
+    },
+    `<script>
+      customElements.define('labelled-heading', class extends HTMLElement {
+        connectedCallback() {
+          this.attachShadow({ mode: 'open' }).innerHTML =
+            '<span id="label">Navigation map</span><span id="hidden" hidden><img alt="Hidden"> map</span>' +
+            '<h2 aria-labelledby="missing label" aria-label="Local title">Map icon</h2>';
+        }
+      });
+    </script>`,
+  );
+  await page.getByRole('button', { name: 'Open' }).click();
+  await page.getByRole('dialog', { name: 'Navigation map' }).waitFor();
+  await page.locator('labelled-heading #label').evaluate((label) => {
+    label.textContent = 'Updated map';
+  });
+  await page.getByRole('dialog', { name: 'Updated map' }).waitFor();
+  await page.locator('labelled-heading h2').evaluate((heading) => {
+    heading.setAttribute('aria-labelledby', 'hidden label');
+  });
+  await page.getByRole('dialog', { name: 'Hidden map Updated map' }).waitFor();
+});
+
+it('observes foreign slot elements and still moves focus into a dialog (#1071)', async () => {
+  const map =
+    '<svg width="100" height="30"><slot></slot><text x="0" y="15">Map</text></svg>';
+  await boot({
+    Start: map + '{dialog "Open"}Popup{/dialog}',
+    Popup: map + '<button id="focus-target" autofocus>Explore</button>',
+  });
+  expect(await page.evaluate(() => Story.observe().text)).toContain('Map');
+  await page.getByRole('button', { name: 'Open' }).click();
+  expect(await page.evaluate(() => document.activeElement?.id)).toBe(
+    'focus-target',
+  );
+});
+
 it('names a dialog from its own heading when a background passage uses the same ID (#1064)', async () => {
   await boot({
     Start: '<h2 id="title">Start title</h2>{dialog "Open"}Map{/dialog}',
