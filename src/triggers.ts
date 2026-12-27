@@ -40,7 +40,8 @@ interface Trigger {
 }
 
 let triggers: Trigger[] = [];
-let activeCheck: { remaining: number } | undefined;
+let checking = false;
+let watcherBudget: { remaining: number } | undefined;
 
 /** A condition's value in program order (see readState). */
 function evalCondition(condition: string): boolean {
@@ -387,6 +388,12 @@ function fireTrigger(trigger: Trigger): void {
 const MAX_WATCHER_ACTIONS = 10_000;
 
 function runCheckLoop(check: { remaining: number }): void {
+  if (check.remaining < 0) {
+    // A deferred navigation can still complete after its watchers ran out
+    // of actions. Use its final state as the baseline for the next update.
+    reinitTriggerState();
+    return;
+  }
   while (check.remaining >= 0) {
     let anyFired = false;
 
@@ -426,16 +433,32 @@ function runCheckLoop(check: { remaining: number }): void {
 }
 
 export function checkTriggers(): void {
-  if (!activeCheck) checkWithBudget();
+  if (!checking) checkWithBudget();
+}
+
+/** Keep the action limit across the navigations a watcher requests. */
+export function withWatcherBudget(
+  run: (budget: { remaining: number }) => void,
+): void {
+  if (watcherBudget) {
+    run(watcherBudget);
+    return;
+  }
+  watcherBudget = { remaining: MAX_WATCHER_ACTIONS };
+  try {
+    run(watcherBudget);
+  } finally {
+    watcherBudget = undefined;
+  }
 }
 
 function checkWithBudget(): void {
-  const outer = activeCheck;
-  const check = (activeCheck ??= { remaining: MAX_WATCHER_ACTIONS });
+  const wasChecking = checking;
+  checking = true;
   try {
-    runCheckLoop(check);
+    withWatcherBudget(runCheckLoop);
   } finally {
-    activeCheck = outer;
+    checking = wasChecking;
   }
 }
 

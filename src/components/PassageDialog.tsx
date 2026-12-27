@@ -35,7 +35,7 @@ import {
   attachedShadowRoot,
   watchShadowAttachments,
 } from '../utils/shadow-attachments';
-import { observableText } from '../observe/observable-text';
+import { observableText, observationIndexes } from '../observe/observable-text';
 import { errorMessage } from '../utils/error-message';
 import { actionAttributes, useControlAction } from '../hooks/use-action';
 
@@ -205,6 +205,7 @@ export function PassageDialog({
         'hidden',
         'aria-hidden',
         'aria-label',
+        'alt',
         'inert',
         'class',
         'style',
@@ -267,7 +268,12 @@ export function PassageDialog({
         if (heading) {
           name =
             heading.getAttribute('aria-label')?.trim() ||
-            observableText(heading).replace(/\s+/g, ' ').trim() ||
+            observableText(heading, undefined, undefined, {
+              ...observationIndexes(),
+              imageAlternatives: true,
+            })
+              .replace(/\s+/g, ' ')
+              .trim() ||
             name;
         }
       }

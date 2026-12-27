@@ -585,6 +585,32 @@ it.each(['open', 'closed'])(
   },
 );
 
+it('uses an image alternative as the name of a shadow heading', async () => {
+  await boot(
+    {
+      Start: '{dialog "Open"}Map{/dialog}',
+      Map: '<map-heading></map-heading>',
+    },
+    `<script>
+    customElements.define('map-heading', class extends HTMLElement {
+      connectedCallback() {
+        this.attachShadow({ mode: 'open' }).innerHTML =
+          '<h2><img alt="Treasure map"></h2>';
+      }
+    });
+  </script>`,
+  );
+  await page.getByRole('button', { name: 'Open' }).click();
+  await page.getByRole('heading', { name: 'Treasure map' }).waitFor();
+  await expect(
+    page.getByRole('dialog').getAttribute('aria-label'),
+  ).resolves.toBe('Treasure map');
+  await page.locator('map-heading img').evaluate((image) => {
+    image.setAttribute('alt', 'New map');
+  });
+  await page.getByRole('dialog', { name: 'New map' }).waitFor();
+});
+
 it('preserves leading and trailing blank rows in a literal pre block (#1056)', async () => {
   await boot({ Start: '<pre>\n\n\nMAP\n\n</pre>' });
   expect(await page.evaluate(() => Story.observe().text)).toBe('\n\n\nMAP\n\n');

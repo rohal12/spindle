@@ -25,6 +25,7 @@ import { clearSettings } from './settings';
 import {
   resetTriggers,
   checkTriggersOnNavigation,
+  withWatcherBudget,
   restoreMacroWatchers,
   assertTrustedWatchers,
   interfaceMounted,
@@ -338,29 +339,25 @@ const SESSION_ERROR_CONTEXT =
 /** What the page shows before an error naming a missing passage. */
 const NAVIGATION_ERROR_CONTEXT = 'The story could not go to another passage:';
 
-/**
- * Write the session, then run `after` (the rest of the operation: its
- * events and queued navigations), then throw the session's error if writing
- * it failed: a value a save cannot hold (a function, an instance of an
- * unregistered class, a unique symbol) fails the operation that put it in
- * the state's history, as it fails a save, but only after the operation is
- * complete, so the story is not left half-way through it. The error is also
- * shown on the page, and the session keeps its last good copy.
- */
-function persistSessionThen(get: () => StoryState, after?: () => void): void {
-  let failure: { error: unknown } | undefined;
+/** Report session errors and return a failure that must reach the caller. */
+function sessionWriteFailure(
+  get: () => StoryState,
+): { error: unknown } | undefined {
   try {
     const storageFailure = persistSession(get);
     // The story goes on, but a reload would go back to the last copy
-    if (storageFailure) {
+    if (storageFailure)
       showRuntimeError(SESSION_ERROR_CONTEXT, storageFailure.error);
-    }
   } catch (error) {
-    failure = { error };
-    // The player sees it too: a reload would go back to the last moment
-    // the session could hold
     showRuntimeError(SESSION_ERROR_CONTEXT, error);
+    return { error };
   }
+  return undefined;
+}
+
+/** Finish the operation before throwing a session serialization error. */
+function persistSessionThen(get: () => StoryState, after?: () => void): void {
+  const failure = sessionWriteFailure(get);
   try {
     after?.();
   } finally {
@@ -440,6 +437,116 @@ function finishEnteredMoment(get: StoreGet, set: StoreSet): void {
     set((state) => {
       state.history[state.historyIndex]!.prng = prng;
     });
+  }
+}
+
+/** Enter one moment and return any navigations its watchers requested. */
+function enterPassage(passageName: string, get: StoreGet, set: StoreSet) {
+  const { storyData } = get();
+  if (!storyData) return;
+
+  if (isSpecialPassage(passageName)) {
+    console.error(`spindle: ${specialPassageError(passageName).message}`);
+    return;
+  }
+
+  if (!storyData.passages.has(passageName)) {
+    // Shown on the page too: code (Story.goto()) can name any passage
+    const error = noPassageError(passageName, get().currentPassage);
+    console.error(`spindle: ${error.message}`);
+    showRuntimeError(NAVIGATION_ERROR_CONTEXT, error);
+    return;
+  }
+
+  const previousPassage = get().currentPassage;
+  // A callback may replace the game or move elsewhere. Like a history
+  // traversal, this navigation must then give way to the callback's.
+  const navigation = get().navigationId;
+  if (
+    replacesState(() => emit('beforenavigate', passageName, 'navigate')) ||
+    get().navigationId !== navigation
+  )
+    return;
+
+  // Compute variable delta before Immer set(). Read the variables after
+  // beforenavigate so changes made by its handlers are recorded.
+  const patchEntry = computeVarPatches(lastNavigationVars, get().variables);
+
+  set((state) => {
+    state.temporary = createNamespace();
+    state.currentPassage = passageName;
+    state.navigationId++;
+    captureNextTransition(state);
+
+    // Truncate forward history if we navigated back then chose a new path
+    state.history = state.history.slice(0, state.historyIndex + 1);
+    patchEntries.length = state.historyIndex;
+    if (sessionMoments.length > state.historyIndex + 1) {
+      sessionMoments.length = state.historyIndex + 1;
+    }
+
+    // Push new transition and moment
+    patchEntries.push(patchEntry);
+    state.history.push({
+      passage: passageName,
+      timestamp: Date.now(),
+      prng: snapshotPRNG(),
+    });
+
+    state.historyIndex = state.history.length - 1;
+    // Trim oldest entries if over the limit
+    trimHistory(state);
+    state.visitCounts = createCounts(state.visitCounts, passageName);
+    state.renderCounts = createCounts(state.renderCounts, passageName);
+  });
+
+  // Watchers react to the completed transition (visit counts, cleared
+  // temporaries). Like beforenavigate changes, their run actions belong
+  // to the entered moment; navigations they request run afterwards.
+  enteredMoment = {
+    navigationId: get().navigationId,
+    variables: get().variables,
+  };
+  navigationTriggerPhase = true;
+  try {
+    checkTriggersOnNavigation();
+  } finally {
+    navigationTriggerPhase = false;
+  }
+  const deferred = deferredNavigations;
+  deferredNavigations = [];
+  finishEnteredMoment(get, set);
+  // The draws so far are the entered moment's recorded position
+  keepDrawsSoFar();
+  const failure = sessionWriteFailure(get);
+  try {
+    const replaced = replacesState(() =>
+      emit('afternavigate', passageName, previousPassage, 'navigate'),
+    );
+    return { deferred: replaced ? [] : deferred, failure };
+  } catch (error) {
+    throw failure ? failure.error : error;
+  }
+}
+
+/** Visit deferred destinations depth-first in request order. */
+function drainNavigations(first: string, get: StoreGet, set: StoreSet): void {
+  const pending = [first];
+  let failure: { error: unknown } | undefined;
+  try {
+    while (pending.length) {
+      const result = enterPassage(pending.pop()!, get, set);
+      if (!result) continue;
+      if (result.failure) {
+        // Finish this navigation's own descendants before propagating the
+        // first write failure. Pending siblings would then be skipped.
+        failure ??= result.failure;
+        pending.length = 0;
+      }
+      for (const next of result.deferred.reverse()) pending.push(next);
+    }
+  } finally {
+    if (failure) throw failure.error;
   }
 }
 
@@ -1572,92 +1679,7 @@ export const useStoryStore = create<StoryState>()(
         return;
       }
 
-      const { storyData } = get();
-      if (!storyData) return;
-
-      if (isSpecialPassage(passageName)) {
-        console.error(`spindle: ${specialPassageError(passageName).message}`);
-        return;
-      }
-
-      if (!storyData.passages.has(passageName)) {
-        // Shown on the page too: code (Story.goto()) can name any passage
-        const error = noPassageError(passageName, get().currentPassage);
-        console.error(`spindle: ${error.message}`);
-        showRuntimeError(NAVIGATION_ERROR_CONTEXT, error);
-        return;
-      }
-
-      const previousPassage = get().currentPassage;
-      // A callback may replace the game or move elsewhere. Like a history
-      // traversal, this navigation must then give way to the callback's.
-      const navigation = get().navigationId;
-      if (
-        replacesState(() => emit('beforenavigate', passageName, 'navigate')) ||
-        get().navigationId !== navigation
-      )
-        return;
-
-      // Compute variable delta before Immer set(). Read the variables after
-      // beforenavigate so changes made by its handlers are recorded.
-      const patchEntry = computeVarPatches(lastNavigationVars, get().variables);
-
-      set((state) => {
-        state.temporary = createNamespace();
-        state.currentPassage = passageName;
-        state.navigationId++;
-        captureNextTransition(state);
-
-        // Truncate forward history if we navigated back then chose a new path
-        state.history = state.history.slice(0, state.historyIndex + 1);
-        patchEntries.length = state.historyIndex;
-        if (sessionMoments.length > state.historyIndex + 1) {
-          sessionMoments.length = state.historyIndex + 1;
-        }
-
-        // Push new transition and moment
-        patchEntries.push(patchEntry);
-        state.history.push({
-          passage: passageName,
-          timestamp: Date.now(),
-          prng: snapshotPRNG(),
-        });
-
-        state.historyIndex = state.history.length - 1;
-        // Trim oldest entries if over the limit
-        trimHistory(state);
-        state.visitCounts = createCounts(state.visitCounts, passageName);
-        state.renderCounts = createCounts(state.renderCounts, passageName);
-      });
-
-      // Watchers react to the completed transition (visit counts, cleared
-      // temporaries). Like beforenavigate changes, their run actions belong
-      // to the entered moment; navigations they request run afterwards.
-      enteredMoment = {
-        navigationId: get().navigationId,
-        variables: get().variables,
-      };
-      navigationTriggerPhase = true;
-      try {
-        checkTriggersOnNavigation();
-      } finally {
-        navigationTriggerPhase = false;
-      }
-      const deferred = deferredNavigations;
-      deferredNavigations = [];
-      finishEnteredMoment(get, set);
-      // The draws so far are the entered moment's recorded position
-      keepDrawsSoFar();
-      persistSessionThen(get, () => {
-        if (
-          replacesState(() =>
-            emit('afternavigate', passageName, previousPassage, 'navigate'),
-          )
-        ) {
-          return;
-        }
-        for (const next of deferred) get().navigate(next);
-      });
+      withWatcherBudget(() => drainNavigations(passageName, get, set));
     },
 
     goBack: () => moveInHistory(get, set, -1),
