@@ -228,7 +228,13 @@ export function observableText(
   el: Element,
   skip?: string,
   visibilityRoot?: Element,
-  { summaries, prefixes } = observationIndexes(),
+  {
+    summaries,
+    prefixes,
+    imageAlternatives,
+  }: ReturnType<typeof observationIndexes> & {
+    imageAlternatives?: boolean;
+  } = observationIndexes(),
 ): string {
   for (let at = el; at !== visibilityRoot;) {
     const parent = composedParent(at);
@@ -362,6 +368,17 @@ export function observableText(
       (display
         ? BLOCK_DISPLAYS.has(display.split(' ')[0]!)
         : BLOCKS.has(child.tagName));
+    if (imageAlternatives && child.localName === 'img') {
+      const alternative =
+        child.getAttribute('aria-label')?.trim() ||
+        child.getAttribute('alt')?.trim();
+      if (
+        alternative &&
+        isRendered(child, instanceRoot ?? visibilityRoot, true, summaries)
+      )
+        out += ` ${alternative} `;
+      return;
+    }
     if (
       child.matches('input, textarea, select') ||
       (child.hasAttribute('data-action') &&

@@ -119,6 +119,18 @@ function html(head: string): string {
   );
 }
 
+it('rejects packaged play when embedded Story JavaScript throws (#1060)', async () => {
+  await expect(
+    openPlaySession({
+      trusted: true,
+      html: html('').replace(
+        '</tw-storydata>',
+        `<script type="text/twine-javascript">throw new Error('author setup failed');</script></tw-storydata>`,
+      ),
+    }),
+  ).rejects.toThrow('Story JavaScript: author setup failed');
+});
+
 it('fires load on retained external script elements before window load (#1001)', async () => {
   const session = await openPlaySession({
     trusted: true,

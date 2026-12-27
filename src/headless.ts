@@ -405,9 +405,9 @@ function honorStylesheetProperties(
     const doc = element.ownerDocument;
     if (!stylesheetDocuments.has(doc) || privateStylesheetLinks.has(element))
       return false;
-    // A nested open root is discoverable only through other open roots.
+    // Discovery follows every tracked root, including nested closed roots.
     let root = element.getRootNode();
-    while (root instanceof ShadowRoot && root.mode === 'open')
+    while (root instanceof ShadowRoot && attachedShadowRoot(root.host) === root)
       root = root.host.getRootNode();
     return root === doc;
   };

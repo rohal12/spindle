@@ -87,6 +87,18 @@ it('reports deep malformed templates in an unvisited passage at startup (#727)',
   expect(await page.locator('.passage').count()).toBe(0);
 });
 
+it('shows an embedded Story JavaScript failure in the startup error UI (#1060)', async () => {
+  await boot(
+    { Start: 'Ready', StoryVariables: '' },
+    "throw new Error('author setup failed');",
+  );
+  await page.waitForSelector('#root h1');
+  expect(await page.locator('#root').textContent()).toContain(
+    'Story JavaScript: author setup failed',
+  );
+  expect(await page.locator('.passage').count()).toBe(0);
+});
+
 it('rejects a literal forbidden navigation target at startup (#672)', async () => {
   await boot({ Start: '[[StoryInit]]', StoryVariables: '', StoryInit: '' });
   await page.waitForSelector('#root h1');

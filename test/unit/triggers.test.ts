@@ -21,6 +21,7 @@ import { useStoryStore } from '../../src/store';
 import { on as emitterOn, resetEmitter } from '../../src/event-emitter';
 import { loadSession } from '../../src/saves/save-manager';
 import { initPRNG, resetPRNG, getPRNGPull } from '../../src/prng';
+import { clearRuntimeErrors, getRuntimeErrors } from '../../src/runtime-errors';
 import type { StoryData, Passage } from '../../src/parser';
 
 function makePassage(pid: number, name: string, content: string): Passage {
@@ -280,6 +281,7 @@ describe('triggers dialog queue', () => {
     afterEach(() => {
       disconnect();
       resetEmitter();
+      clearRuntimeErrors();
     });
 
     function sessionSnapshots(): unknown[] {
@@ -343,6 +345,36 @@ describe('triggers dialog queue', () => {
         'End',
       ]);
       expect(sessionSnapshots()).toEqual(historySnapshots());
+    });
+
+    it('bounds watcher cycles across deferred navigations', () => {
+      const historyLimit = store().maxHistory;
+      store().setMaxHistory(3);
+      let actions = 0;
+      const stopCave = addTrigger("currentPassage().name === 'Cave'", () => {
+        actions++;
+        store().navigate('Next');
+      });
+      const stopNext = addTrigger("currentPassage().name === 'Next'", {
+        goto: 'Cave',
+      });
+
+      try {
+        store().navigate('Cave');
+        expect(actions).toBe(5_000);
+        expect(getRuntimeErrors()).toMatchObject([
+          { context: 'Watcher chain stopped', count: 1 },
+        ]);
+        expect(sessionSnapshots()).toEqual(historySnapshots());
+
+        stopCave();
+        stopNext();
+        addTrigger("currentPassage().name === 'End'", { run: '$n = 1' });
+        store().navigate('End');
+        expect(store().variables.n).toBe(1);
+      } finally {
+        store().setMaxHistory(historyLimit);
+      }
     });
 
     it('records run actions for a navigation started by a watcher', () => {

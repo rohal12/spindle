@@ -68,6 +68,30 @@ describe('awaitable Story.save / deleteSave / load', () => {
     expect(saves.map((s) => s.slot)).toEqual(['slot-1']);
   });
 
+  it('snapshots nested metadata after synchronous beforesave hooks (#1061)', async () => {
+    Story.on('beforesave', (slot, custom) => {
+      if (custom) custom.hook = slot;
+    });
+    const metadata = { chapter: { name: 'Home' } };
+    const first = Story.save('first', metadata);
+    metadata.chapter.name = 'Away';
+    const second = Story.save('second', metadata);
+    metadata.chapter.name = 'Later';
+    await Promise.all([first, second]);
+    expect((await Story.getSaveInfo('first'))?.custom).toMatchObject({
+      chapter: { name: 'Home' },
+      hook: 'first',
+    });
+    expect((await Story.getSaveInfo('second'))?.custom).toMatchObject({
+      chapter: { name: 'Away' },
+      hook: 'second',
+    });
+    await expect(
+      Story.save('invalid', { chapter: () => 'Home' }),
+    ).rejects.toThrow('Save metadata must contain only JSON-compatible values');
+    expect(await Story.getSaveInfo('invalid')).toBeNull();
+  });
+
   it('deleteSave() resolves after the save is removed', async () => {
     await Story.save('slot-1');
     await Story.save('slot-2');
