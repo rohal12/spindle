@@ -32,11 +32,14 @@ function parseMediaQueries(
 ) {
   // Media queries use the initial font size. Asking Happy DOM for the
   // computed root size would reenter the cascade.
-  return parser.parse({
+  const queries = parser.parse({
     window: view as unknown as BrowserWindow,
     mediaQuery: media,
     rootFontSize: 16,
   });
+  // Happy DOM represents unrecognized alternatives as empty queries, which
+  // would otherwise match every viewport. An entirely empty list still matches.
+  return media.trim() ? queries.filter((query) => query.toString()) : queries;
 }
 
 export function stylesheetMediaMatches(doc: Document, media: string): boolean {

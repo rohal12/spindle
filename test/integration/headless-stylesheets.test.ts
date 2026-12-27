@@ -591,6 +591,7 @@ it('matches media alternatives in story scripts and updates live query lists (#1
     trusted: true,
     html: storyHtml({
       StoryVariables: `$initial = window.query.matches
+        $unknown = matchMedia('(max-width: 0px), unknown-device').matches
         $afterResize = false
         $stylesheet = getComputedStyle(document.documentElement).getPropertyValue('--matched')`,
       Start: `{button "Resize"}{do}document.defaultView.happyDOM.setViewport({ width: 12000 });{/do}{/button}`,
@@ -615,9 +616,10 @@ it('matches media alternatives in story scripts and updates live query lists (#1
       ),
   });
   try {
-    expect(await session.get(['initial', 'stylesheet'])).toEqual({
+    expect(await session.get(['initial', 'stylesheet', 'unknown'])).toEqual({
       initial: true,
       stylesheet: 'yes',
+      unknown: false,
     });
     await session.step((await session.observe()).actions[0]!.id);
     expect(await session.get(['afterResize'])).toEqual({ afterResize: true });

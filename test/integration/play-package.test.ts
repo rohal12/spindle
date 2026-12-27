@@ -103,7 +103,12 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
       trusted: true,
       html: storyHtml({
         StoryVariables: '$n = 7',
-        Start: '{numberbox $n}',
+        Start: `{numberbox $n}
+          {button "Type overflow"}{do}
+            const input = document.querySelector('input[type="number"]');
+            input.value = '1e400';
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+          {/do}{/button}`,
       }),
     });
     try {
@@ -116,6 +121,12 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
       expect((await session.observe()).text).toContain('[numberbox $n: 7]');
       await session.step('numberbox:$n', '-.25');
       expect(await session.get(['n'])).toEqual({ n: -0.25 });
+      const overflow = (await session.observe()).actions.find(
+        ({ label }) => label === 'Type overflow',
+      )!;
+      await session.step(overflow.id);
+      expect(await session.get(['n'])).toEqual({ n: 0 });
+      await session.step('numberbox:$n', 2);
       await session.step('numberbox:$n', '');
       expect(await session.get(['n'])).toEqual({ n: 0 });
     } finally {

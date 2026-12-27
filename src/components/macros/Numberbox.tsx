@@ -2,14 +2,24 @@ import { defineInputMacro } from './input-macro';
 
 const decimal = /^-?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/i;
 
-defineInputMacro('numberbox', 'number', (input) => {
+function finiteDecimal(input: unknown): number | undefined {
   if (input === undefined || input === '') return 0;
   const number =
     typeof input === 'number' ||
     (typeof input === 'string' && input.trim() === input && decimal.test(input))
       ? Number(input)
       : NaN;
-  if (!Number.isFinite(number))
-    throw new TypeError('A numberbox value must be a finite decimal number');
-  return number;
-});
+  return Number.isFinite(number) ? number : undefined;
+}
+
+defineInputMacro(
+  'numberbox',
+  'number',
+  (input) => finiteDecimal(input) ?? 0,
+  (input) => {
+    const number = finiteDecimal(input);
+    if (number === undefined)
+      throw new TypeError('A numberbox value must be a finite decimal number');
+    return number;
+  },
+);

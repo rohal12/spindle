@@ -398,6 +398,22 @@ type StoreSet = (recipe: (state: StoryState) => void) => void;
 
 /** Destinations requested by watchers of the moment navigate() entered. */
 let deferredNavigations: string[] | undefined;
+const abandonedNavigation = {
+  abandoned: true,
+  deferred: [],
+  failure: undefined,
+};
+
+/** Let a replacement moment's callbacks navigate independently of old watchers. */
+function outsideWatcherNavigation(run: () => void): void {
+  const interrupted = deferredNavigations;
+  deferredNavigations = undefined;
+  try {
+    run();
+  } finally {
+    deferredNavigations = interrupted;
+  }
+}
 
 /**
  * The moment navigate() entered, while its watchers may still change it:
@@ -463,7 +479,7 @@ function enterPassage(passageName: string, get: StoreGet, set: StoreSet) {
     replacesState(() => emit('beforenavigate', passageName, 'navigate')) ||
     get().navigationId !== navigation
   )
-    return;
+    return abandonedNavigation;
 
   // Compute variable delta before Immer set(). Read the variables after
   // beforenavigate so changes made by its handlers are recorded.
@@ -510,14 +526,15 @@ function enterPassage(passageName: string, get: StoreGet, set: StoreSet) {
     deferredNavigations = undefined;
   }
   finishEnteredMoment(get, set);
-  if (get().navigationId !== entered) return { abandoned: true, deferred: [] };
+  if (get().navigationId !== entered) return abandonedNavigation;
   // The draws so far are the entered moment's recorded position
   keepDrawsSoFar();
   const failure = sessionWriteFailure(get);
   try {
-    const replaced = replacesState(() =>
-      emit('afternavigate', passageName, previousPassage, 'navigate'),
-    );
+    const replaced =
+      replacesState(() =>
+        emit('afternavigate', passageName, previousPassage, 'navigate'),
+      ) || get().navigationId !== entered;
     return { abandoned: replaced, deferred: replaced ? [] : deferred, failure };
   } catch (error) {
     throw failure ? failure.error : error;
@@ -657,8 +674,10 @@ function moveInHistory(get: StoreGet, set: StoreSet, step: -1 | 1): void {
   lastNavigationVars = get().variables;
   restorePRNGFromMoment(get().history[get().historyIndex]);
   keepDrawsSoFar();
-  persistSessionThen(get, () =>
-    emit('afternavigate', targetPassage, previousPassage, kind),
+  outsideWatcherNavigation(() =>
+    persistSessionThen(get, () =>
+      emit('afternavigate', targetPassage, previousPassage, kind),
+    ),
   );
 }
 
@@ -1783,16 +1802,12 @@ export const useStoryStore = create<StoryState>()(
       clearSession(storyData.ifid);
       // Startup code can navigate in the new game, including when a watcher
       // caused the restart. Resume that watcher's queue only when it returns.
-      const interrupted = deferredNavigations;
-      deferredNavigations = undefined;
-      try {
+      outsideWatcherNavigation(() => {
         executeStoryInit();
         settingUpStart(() => emit('storyinit'));
         // The storyinit handlers' changes belong to the start moment too
         recordStoryInitState();
-      } finally {
-        deferredNavigations = interrupted;
-      }
+      });
     },
 
     save: (slot?: string, custom?: Record<string, unknown>) => {

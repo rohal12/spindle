@@ -410,13 +410,14 @@ export function useVariableAction(
  * `type` (or, without one, a `<textarea>`) bound to the story variable.
  * `toValue` turns what the reader types, or an automation action's value
  * (`undefined` when it has none), into the variable's value: by default,
- * the text.
+ * the text. `toActionValue` can validate automation input separately.
  */
 export function defineInputMacro(
   name: 'textbox' | 'numberbox' | 'textarea',
   type?: 'text' | 'number',
   toValue = (input: unknown): unknown =>
     input !== undefined ? String(input) : '',
+  toActionValue = toValue,
 ): void {
   defineMacro({
     name,
@@ -446,7 +447,7 @@ export function defineInputMacro(
         {
           type: name,
           label: placeholder || ctx.varName!,
-          perform: (v) => ctx.setValue!(toValue(v)),
+          perform: (v) => ctx.setValue!(toActionValue(v)),
         },
         (control) => {
           typed.current = control.value;

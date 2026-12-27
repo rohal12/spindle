@@ -603,7 +603,7 @@ it('uses and refreshes the referenced name of a shadow heading (#1069)', async (
       customElements.define('labelled-heading', class extends HTMLElement {
         connectedCallback() {
           this.attachShadow({ mode: 'open' }).innerHTML =
-            '<span id="label">Navigation map</span><span id="hidden" hidden>Hidden map</span>' +
+            '<span id="label">Navigation map</span><span id="hidden" hidden><img alt="Hidden"> map</span>' +
             '<h2 aria-labelledby="missing label" aria-label="Local title">Map icon</h2>';
         }
       });

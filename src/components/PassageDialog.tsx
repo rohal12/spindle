@@ -27,6 +27,7 @@ import {
   type DialogRequest,
 } from '../triggers';
 import {
+  composedChildNodes,
   composedElements,
   composedParent,
   isReaderVisible,
@@ -96,6 +97,17 @@ interface PassageDialogProps {
   dismissible?: boolean;
 }
 
+/** A directly referenced hidden label still contributes its contents. */
+function hiddenLabelText(node: Node): string {
+  if (node.nodeType === 3) return node.textContent ?? '';
+  if (!(node instanceof Element) || node.matches('style, script')) return '';
+  if (node.matches('img')) {
+    const alt = node.getAttribute('aria-label') || node.getAttribute('alt');
+    return alt ? ` ${alt} ` : '';
+  }
+  return composedChildNodes(node).map(hiddenLabelText).join('');
+}
+
 function dialogHeadingName(heading: HTMLElement): string {
   const indexes = { ...observationIndexes(), imageAlternatives: true };
   const text = (element: Element) =>
@@ -103,7 +115,7 @@ function dialogHeadingName(heading: HTMLElement): string {
     element.getAttribute('alt')?.trim() ||
     (isReaderVisible(element)
       ? observableText(element, undefined, undefined, indexes)
-      : element.textContent) ||
+      : hiddenLabelText(element)) ||
     element.getAttribute('title') ||
     '';
   const scope = heading.getRootNode() as Document | ShadowRoot;
