@@ -1,45 +1,18 @@
 import type { Window } from 'happy-dom';
+import { headlessEventListeners } from '../utils/headless-event-listeners';
 
 /** Expose the story's global window at the DOM event boundary. */
 export function installWindowEvents(window: Window): void {
   const storyWindow = globalThis as unknown as Window;
   type Listener = Parameters<Window['addEventListener']>[1];
-  const bubbling = new WeakMap<object, Listener>();
-  const capturing = new WeakMap<object, Listener>();
   const originals = new WeakMap<object, Listener>();
-  const listenersFor = (options?: boolean | { capture?: boolean }) =>
-    (typeof options === 'boolean' ? options : options?.capture)
-      ? capturing
-      : bubbling;
-  const wrap = (listener: Listener, wrapped = bubbling): Listener => {
-    let callback = wrapped.get(listener);
-    if (!callback) {
-      callback =
-        typeof listener === 'function'
-          ? listener.bind(storyWindow)
-          : (event) => listener.handleEvent(event);
-      wrapped.set(listener, callback);
-      originals.set(callback, listener);
-    }
-    return callback;
-  };
-
-  const { addEventListener, removeEventListener } = window;
-  window.addEventListener = (type, listener, options) => {
-    if (!listener || (typeof options === 'object' && options?.signal?.aborted))
-      return;
-    addEventListener(type, wrap(listener, listenersFor(options)), options);
-  };
-  window.removeEventListener = (
-    type: string,
-    listener: Listener,
-    options?: boolean | { capture?: boolean },
-  ) => {
-    const callback = listenersFor(options).get(listener);
-    // Happy DOM passes the registered wrapper when removing once or on abort.
-    if (callback) removeEventListener(type, callback);
-    else if (originals.has(listener)) removeEventListener(type, listener);
-  };
+  const target = window as unknown as EventTarget;
+  const { addEventListener, removeEventListener } = headlessEventListeners(
+    target,
+    { receiver: storyWindow },
+  );
+  target.addEventListener = addEventListener;
+  target.removeEventListener = removeEventListener;
 
   for (const name of Object.getOwnPropertyNames(window)) {
     const descriptor = Object.getOwnPropertyDescriptor(window, name)!;
@@ -51,10 +24,11 @@ export function installWindowEvents(window: Window): void {
         return originals.get(listener) ?? listener;
       },
       set(listener: Listener) {
-        descriptor.set!.call(
-          window,
-          typeof listener === 'function' ? wrap(listener) : listener,
-        );
+        if (typeof listener === 'function') {
+          const callback = listener.bind(storyWindow);
+          originals.set(callback, listener);
+          descriptor.set!.call(window, callback);
+        } else descriptor.set!.call(window, listener);
       },
     });
   }

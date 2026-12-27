@@ -267,10 +267,7 @@ function collectStylesheets(
 }
 
 /** Apply media and disabled filtering only when computing the cascade. */
-async function honorStylesheetCascade(
-  doc: Document,
-  symbols: typeof import('happy-dom').PropertySymbol,
-): Promise<void> {
+async function honorStylesheetCascade(doc: Document): Promise<void> {
   if (stylesheetDocuments.has(doc)) return;
   // Happy DOM's private collector uses an exact rel selector and doesn't
   // check media. Override it only for booted story documents.
@@ -339,7 +336,7 @@ async function honorStylesheetCascade(
     get: () => collectStylesheets(doc, false),
   });
   setHeadlessStylesheetCollector(doc, (root) => collectStylesheets(root, true));
-  installHeadlessMediaQueries(doc, parser, symbols);
+  installHeadlessMediaQueries(doc, parser);
   stylesheetDocuments.add(doc);
 }
 
@@ -1082,7 +1079,7 @@ export async function bootStory(options: BootStoryOptions): Promise<StoryAPI> {
       );
       const doc = document as unknown as HappyDomWindow['document'];
       invalidate = () => doc[PropertySymbol.clearComputedStyleCache]();
-      await honorStylesheetCascade(document, PropertySymbol);
+      await honorStylesheetCascade(document);
       honorStylesheetProperties(PropertySymbol);
       installHeadlessCSSSupports(document);
     }

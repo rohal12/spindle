@@ -778,13 +778,20 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           window.addEventListener('probe', listener, { capture: true, once: true });
           fire();
           fire();
+
+          const replaced = new AbortController();
+          window.addEventListener('probe', listener, { capture: true, signal: replaced.signal });
+          window.removeEventListener('probe', listener, true);
+          window.addEventListener('probe', listener, true);
+          replaced.abort();
+          fire();
           Story.set('phases', phases);
         {/do}`,
       }),
     });
     try {
       expect(await session.get(['phases'])).toEqual({
-        phases: [3, 1, 3, 1, 3, 3],
+        phases: [3, 1, 3, 1, 3, 3, 1, 3],
       });
     } finally {
       await session.close();

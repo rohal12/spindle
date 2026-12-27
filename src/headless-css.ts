@@ -1,5 +1,4 @@
 import type { BrowserWindow, Window } from 'happy-dom';
-import type HappyDomMediaQueryList from 'happy-dom/lib/match-media/MediaQueryList.js';
 import type HappyDomMediaQueryParser from 'happy-dom/lib/match-media/MediaQueryParser.js';
 import {
   AttributeAction,
@@ -20,6 +19,7 @@ import safeParse from 'postcss-safe-parser';
 import valueParser, { type Node } from 'postcss-value-parser';
 import { readHeadAsset } from './headless-assets';
 import { errorMessage } from './utils/error-message';
+import { headlessEventListeners } from './utils/headless-event-listeners';
 
 const headlessMediaParsers = new WeakMap<
   Document,
@@ -56,7 +56,6 @@ export function stylesheetMediaMatches(doc: Document, media: string): boolean {
 export function installHeadlessMediaQueries(
   doc: Document,
   parser: typeof HappyDomMediaQueryParser,
-  symbols: typeof import('happy-dom').PropertySymbol,
 ): void {
   const view = doc.defaultView;
   if (!view) return;
@@ -78,11 +77,6 @@ export function installHeadlessMediaQueries(
 
     // Use one baseline per list. Happy DOM installs a resize callback with
     // its own initial false baseline for every change listener.
-    const { addEventListener, removeEventListener } =
-      view.EventTarget.prototype;
-    const listeners = (list as unknown as HappyDomMediaQueryList)[
-      symbols.listeners
-    ];
     let onchange: MediaQueryList['onchange'] = null;
     let previousMatch: boolean | undefined;
     const onResize = () => {
@@ -94,10 +88,7 @@ export function installHeadlessMediaQueries(
       );
     };
     const updateObservation = () => {
-      const observed =
-        onchange ||
-        listeners.bubbling.get('change')?.length ||
-        listeners.capturing.get('change')?.length;
+      const observed = onchange || listeners.hasListeners('change');
       if (observed && previousMatch === undefined) {
         previousMatch = list.matches;
         view.addEventListener('resize', onResize);
@@ -106,24 +97,15 @@ export function installHeadlessMediaQueries(
         view.removeEventListener('resize', onResize);
       }
     };
-    list.addEventListener = (
-      ...args: Parameters<EventTarget['addEventListener']>
-    ) => {
-      const [type, listener, options] = args;
-      if (
-        !listener ||
-        (typeof options === 'object' && options?.signal?.aborted)
-      )
-        return;
-      addEventListener.apply(list, args);
-      if (type === 'change') updateObservation();
-    };
-    list.removeEventListener = (
-      ...args: Parameters<EventTarget['removeEventListener']>
-    ) => {
-      removeEventListener.apply(list, args);
-      if (args[0] === 'change') updateObservation();
-    };
+    const listeners = headlessEventListeners(list, {
+      add: view.EventTarget.prototype.addEventListener,
+      remove: view.EventTarget.prototype.removeEventListener,
+      changed(type) {
+        if (type === 'change') updateObservation();
+      },
+    });
+    list.addEventListener = listeners.addEventListener;
+    list.removeEventListener = listeners.removeEventListener;
     Object.defineProperty(list, 'onchange', {
       configurable: true,
       enumerable: true,

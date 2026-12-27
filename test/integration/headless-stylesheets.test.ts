@@ -676,7 +676,7 @@ it('emits media-query change events once per crossing (#1079)', async () => {
         const query = matchMedia('print, (min-width: 600px)');
         const setWidth = width => window.happyDOM.setViewport({ width });
         setWidth(1000);
-        const events = { modern: [], legacy: [], handler: [], once: [] };
+        const events = { modern: [], legacy: [], handler: [], once: [], phases: [] };
         const modern = event => events.modern.push(event.matches);
         const legacy = event => events.legacy.push(event.matches);
         query.addEventListener('change', modern);
@@ -684,11 +684,19 @@ it('emits media-query change events once per crossing (#1079)', async () => {
         query.addListener(legacy);
         query.onchange = event => events.handler.push(event.matches);
         query.addEventListener('change', event => events.once.push(event.matches), { once: true });
+        const phased = event => events.phases.push(event.matches);
+        query.addEventListener('change', phased);
+        query.addEventListener('change', phased, true);
+        query.removeEventListener('change', phased, true);
         setWidth(1200);
         setWidth(400);
+        query.removeEventListener('change', phased);
+        query.addEventListener('change', phased, true);
+        query.removeEventListener('change', phased);
         setWidth(450);
         query.removeListener(legacy);
         setWidth(800);
+        query.removeEventListener('change', phased, true);
         query.removeEventListener('change', modern);
         query.onchange = null;
         setWidth(400);
@@ -703,6 +711,7 @@ it('emits media-query change events once per crossing (#1079)', async () => {
         legacy: [false],
         handler: [false, true],
         once: [false],
+        phases: [false, true],
       },
     });
   } finally {
