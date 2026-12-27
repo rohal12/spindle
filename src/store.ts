@@ -396,11 +396,8 @@ function trimHistory(state: {
 type StoreGet = () => StoryState;
 type StoreSet = (recipe: (state: StoryState) => void) => void;
 
-/** True while navigate() lets watchers react to the moment it entered. */
-let navigationTriggerPhase = false;
-
-/** Navigations requested during the trigger phase, run once it is over. */
-let deferredNavigations: string[] = [];
+/** Destinations requested by watchers of the moment navigate() entered. */
+let deferredNavigations: string[] | undefined;
 
 /**
  * The moment navigate() entered, while its watchers may still change it:
@@ -503,19 +500,17 @@ function enterPassage(passageName: string, get: StoreGet, set: StoreSet) {
   // Watchers react to the completed transition (visit counts, cleared
   // temporaries). Like beforenavigate changes, their run actions belong
   // to the entered moment; navigations they request run afterwards.
-  enteredMoment = {
-    navigationId: get().navigationId,
-    variables: get().variables,
-  };
-  navigationTriggerPhase = true;
+  const entered = get().navigationId;
+  enteredMoment = { navigationId: entered, variables: get().variables };
+  const deferred: string[] = [];
+  deferredNavigations = deferred;
   try {
     checkTriggersOnNavigation();
   } finally {
-    navigationTriggerPhase = false;
+    deferredNavigations = undefined;
   }
-  const deferred = deferredNavigations;
-  deferredNavigations = [];
   finishEnteredMoment(get, set);
+  if (get().navigationId !== entered) return { abandoned: true, deferred: [] };
   // The draws so far are the entered moment's recorded position
   keepDrawsSoFar();
   const failure = sessionWriteFailure(get);
@@ -523,7 +518,7 @@ function enterPassage(passageName: string, get: StoreGet, set: StoreSet) {
     const replaced = replacesState(() =>
       emit('afternavigate', passageName, previousPassage, 'navigate'),
     );
-    return { deferred: replaced ? [] : deferred, failure };
+    return { abandoned: replaced, deferred: replaced ? [] : deferred, failure };
   } catch (error) {
     throw failure ? failure.error : error;
   }
@@ -537,6 +532,7 @@ function drainNavigations(first: string, get: StoreGet, set: StoreSet): void {
     while (pending.length) {
       const result = enterPassage(pending.pop()!, get, set);
       if (!result) continue;
+      if (result.abandoned) pending.length = 0;
       if (result.failure) {
         // Finish this navigation's own descendants before propagating the
         // first write failure. Pending siblings would then be skipped.
@@ -722,7 +718,7 @@ function recordCurrentMoment(get: StoreGet, set: StoreSet): void {
   // navigate() records the moment it entered, and writes the session, once
   // the watchers reacting to it (this call is in one) have run
   if (
-    navigationTriggerPhase &&
+    deferredNavigations &&
     enteredMoment?.navigationId === get().navigationId
   ) {
     return;
@@ -1674,7 +1670,7 @@ export const useStoryStore = create<StoryState>()(
     navigate: (passageName: string) => {
       // A watcher (goto action or callback) reacting to a navigation must not
       // start another one before the first has recorded its moment.
-      if (navigationTriggerPhase) {
+      if (deferredNavigations) {
         deferredNavigations.push(passageName);
         return;
       }
@@ -1785,10 +1781,18 @@ export const useStoryStore = create<StoryState>()(
       enterRuntimePhase();
 
       clearSession(storyData.ifid);
-      executeStoryInit();
-      settingUpStart(() => emit('storyinit'));
-      // The storyinit handlers' changes belong to the start moment too
-      recordStoryInitState();
+      // Startup code can navigate in the new game, including when a watcher
+      // caused the restart. Resume that watcher's queue only when it returns.
+      const interrupted = deferredNavigations;
+      deferredNavigations = undefined;
+      try {
+        executeStoryInit();
+        settingUpStart(() => emit('storyinit'));
+        // The storyinit handlers' changes belong to the start moment too
+        recordStoryInitState();
+      } finally {
+        deferredNavigations = interrupted;
+      }
     },
 
     save: (slot?: string, custom?: Record<string, unknown>) => {

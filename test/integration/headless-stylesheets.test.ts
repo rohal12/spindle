@@ -585,6 +585,47 @@ it('applies matching media alternatives in CSS rules and imports (#989)', async 
   }
 });
 
+it('matches media alternatives in story scripts and updates live query lists (#1072)', async () => {
+  const media = '(min-width: 1px), (max-width: 0px)';
+  const session = await openPlaySession({
+    trusted: true,
+    html: storyHtml({
+      StoryVariables: `$initial = window.query.matches
+        $afterResize = false
+        $stylesheet = getComputedStyle(document.documentElement).getPropertyValue('--matched')`,
+      Start: `{button "Resize"}{do}document.defaultView.happyDOM.setViewport({ width: 12000 });{/do}{/button}`,
+    })
+      .replace(
+        '<body>',
+        `<head>
+        <style>@media ${media} { :root { --matched: yes; } }</style>
+        <script>
+          window.query = matchMedia('${media}');
+          window.resizeQuery = document.defaultView.matchMedia('print, (min-width: 10000px)');
+        </script>
+      </head><body>`,
+      )
+      .replace(
+        '</tw-storydata>',
+        `<script type="text/twine-javascript">
+          window.resizeQuery.addEventListener('change', event => {
+            Story.set('afterResize', event.matches);
+          });
+        </script></tw-storydata>`,
+      ),
+  });
+  try {
+    expect(await session.get(['initial', 'stylesheet'])).toEqual({
+      initial: true,
+      stylesheet: 'yes',
+    });
+    await session.step((await session.observe()).actions[0]!.id);
+    expect(await session.get(['afterResize'])).toEqual({ afterResize: true });
+  } finally {
+    await session.close();
+  }
+});
+
 it('applies passage-local imports on mount and navigation and removes them on exit (#1028)', async () => {
   const start = requests.length;
   const choice = '<span class="secret">[[Next]]</span>';

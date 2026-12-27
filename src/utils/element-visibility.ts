@@ -1,5 +1,14 @@
 import { attachedShadowRoot } from './shadow-attachments';
 
+function isHTMLSlot(node: ParentNode | null): node is HTMLSlotElement {
+  const slot = node as Partial<HTMLSlotElement> | null;
+  return (
+    slot?.localName === 'slot' &&
+    slot.namespaceURI === 'http://www.w3.org/1999/xhtml' &&
+    typeof slot.assignedNodes === 'function'
+  );
+}
+
 /** The platform hides assignedSlot for light DOM distributed to closed roots. */
 function renderedSlot(node: Element | Text): HTMLSlotElement | null {
   if (node.assignedSlot) return node.assignedSlot;
@@ -7,7 +16,7 @@ function renderedSlot(node: Element | Text): HTMLSlotElement | null {
   if (!host || host.shadowRoot) return null;
   const root = attachedShadowRoot(host);
   for (const slot of root?.querySelectorAll('slot') ?? []) {
-    if (slot.assignedNodes().includes(node)) return slot;
+    if (isHTMLSlot(slot) && slot.assignedNodes().includes(node)) return slot;
   }
   return null;
 }
@@ -24,9 +33,9 @@ export function composedParent(el: Element | Text): Element | null {
 
 /** Rendered child nodes: shadow content, slot assignments, or fallback. */
 export function composedChildNodes(root: ParentNode): Node[] {
-  if ((root as Element).localName === 'slot') {
+  if (isHTMLSlot(root)) {
     // Visit nested slots themselves so their visibility and filters apply.
-    const assigned = (root as HTMLSlotElement).assignedNodes();
+    const assigned = root.assignedNodes();
     if (assigned.length) return assigned;
   }
   return Array.from((attachedShadowRoot(root as Element) ?? root).childNodes);
@@ -290,8 +299,8 @@ export function isRendered(
     if (parent && next === parent && attachedShadowRoot(parent)) return false;
     // Slot fallback disappears whenever any light-DOM nodes are assigned.
     if (
-      parent?.localName === 'slot' &&
-      (parent as HTMLSlotElement).assignedNodes().length > 0 &&
+      isHTMLSlot(parent) &&
+      parent.assignedNodes().length > 0 &&
       renderedSlot(e) !== parent
     )
       return false;

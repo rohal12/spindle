@@ -96,6 +96,51 @@ interface PassageDialogProps {
   dismissible?: boolean;
 }
 
+function dialogHeadingName(heading: HTMLElement): string {
+  const indexes = { ...observationIndexes(), imageAlternatives: true };
+  const text = (element: Element) =>
+    element.getAttribute('aria-label')?.trim() ||
+    element.getAttribute('alt')?.trim() ||
+    (isReaderVisible(element)
+      ? observableText(element, undefined, undefined, indexes)
+      : element.textContent) ||
+    element.getAttribute('title') ||
+    '';
+  const scope = heading.getRootNode() as Document | ShadowRoot;
+  const references =
+    heading.ariaLabelledByElements ??
+    (heading.getAttribute('aria-labelledby') ?? '')
+      .split(/[\t\n\f\r ]+/)
+      .filter(Boolean)
+      .map((id) => scope.getElementById(id));
+  const name = [...new Set(references)]
+    .map((reference) => (reference ? text(reference) : ''))
+    .join(' ')
+    .trim();
+  return (name || text(heading)).replace(/\s+/g, ' ').trim();
+}
+
+const stylesheetElements = 'style, link';
+const stylesheetAttributes = ['href', 'rel', 'media', 'disabled', 'type'];
+
+function containsStylesheet(node: Node): boolean {
+  return (
+    node instanceof Element &&
+    (node.matches(stylesheetElements) ||
+      node.querySelector(stylesheetElements) !== null)
+  );
+}
+
+function changesStylesheet(record: MutationRecord): boolean {
+  if (record.target instanceof Element) {
+    if (record.target.matches(stylesheetElements)) return true;
+  } else if (record.target.parentElement?.matches('style')) return true;
+  return (
+    Array.from(record.addedNodes).some(containsStylesheet) ||
+    Array.from(record.removedNodes).some(containsStylesheet)
+  );
+}
+
 export function PassageDialog({
   passageName,
   fallbackMarkup,
@@ -178,11 +223,13 @@ export function PassageDialog({
     const panel = panelRef.current;
     const body = panel?.querySelector('.dialog-body');
     if (!panel || !body || label !== undefined) return;
+    const doc = panel.ownerDocument;
     const generatedId = `${labelId}-heading`;
     let namedHeading: HTMLElement | undefined;
     let shadowRoots = new Set<ShadowRoot>();
     let queued = false;
     let disposed = false;
+    let resetTask: ReturnType<typeof setTimeout> | undefined;
     const clearGeneratedId = () => {
       if (namedHeading?.id === generatedId) namedHeading.removeAttribute('id');
       namedHeading = undefined;
@@ -196,6 +243,20 @@ export function PassageDialog({
       });
     };
     const observer = new MutationObserver(schedule);
+    const stylesheetObserver = new MutationObserver((records) => {
+      if (records.some(changesStylesheet)) schedule();
+    });
+    const afterReset = () => {
+      // A trusted reset can run microtasks before restoring control defaults.
+      resetTask ??= setTimeout(() => {
+        resetTask = undefined;
+        schedule();
+      }, 0);
+    };
+    const stylesheetLoaded = ({ target }: Event) => {
+      if (target instanceof Element && target.matches(stylesheetElements))
+        schedule();
+    };
     const subtree: MutationObserverInit = {
       subtree: true,
       childList: true,
@@ -205,21 +266,25 @@ export function PassageDialog({
         'hidden',
         'aria-hidden',
         'aria-label',
+        'aria-labelledby',
         'alt',
+        'title',
         'inert',
         'class',
         'style',
         'open',
         'slot',
         'name',
+        ...stylesheetAttributes,
       ],
     };
     const controlEvents = ['input', 'change', 'slotchange'];
-    const watchControls = (root: EventTarget, add: boolean) => {
-      for (const type of controlEvents) {
-        if (add) root.addEventListener(type, schedule, true);
-        else root.removeEventListener(type, schedule, true);
-      }
+    const watchEvents = (root: EventTarget, add: boolean) => {
+      const listen = add ? root.addEventListener : root.removeEventListener;
+      for (const type of controlEvents) listen.call(root, type, schedule, true);
+      listen.call(root, 'reset', afterReset, true);
+      listen.call(root, 'load', stylesheetLoaded, true);
+      listen.call(root, 'error', stylesheetLoaded, true);
     };
     const sync = () => {
       observer.disconnect();
@@ -265,17 +330,7 @@ export function PassageDialog({
           panel.setAttribute('aria-labelledby', heading.id);
       } else {
         panel.removeAttribute('aria-labelledby');
-        if (heading) {
-          name =
-            heading.getAttribute('aria-label')?.trim() ||
-            observableText(heading, undefined, undefined, {
-              ...observationIndexes(),
-              imageAlternatives: true,
-            })
-              .replace(/\s+/g, ' ')
-              .trim() ||
-            name;
-        }
+        if (heading) name = dialogHeadingName(heading) || name;
       }
       if (name === undefined) panel.removeAttribute('aria-label');
       else if (panel.getAttribute('aria-label') !== name)
@@ -283,10 +338,10 @@ export function PassageDialog({
 
       observer.observe(panel, subtree);
       for (const root of shadowRoots) {
-        if (!roots.has(root)) watchControls(root, false);
+        if (!roots.has(root)) watchEvents(root, false);
       }
       for (const root of roots) {
-        if (!shadowRoots.has(root)) watchControls(root, true);
+        if (!shadowRoots.has(root)) watchEvents(root, true);
         observer.observe(root, subtree);
       }
       shadowRoots = roots;
@@ -299,14 +354,22 @@ export function PassageDialog({
         observer.observe(ancestor, { attributes: true });
     };
     sync();
-    watchControls(panel, true);
+    stylesheetObserver.observe(doc, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+      attributeFilter: stylesheetAttributes,
+    });
+    watchEvents(doc, true);
     const stopWatchingAttachments = watchShadowAttachments(schedule);
     return () => {
       disposed = true;
       observer.disconnect();
+      stylesheetObserver.disconnect();
+      clearTimeout(resetTask);
       stopWatchingAttachments();
-      watchControls(panel, false);
-      for (const root of shadowRoots) watchControls(root, false);
+      watchEvents(doc, false);
+      for (const root of shadowRoots) watchEvents(root, false);
       clearGeneratedId();
       panel.removeAttribute('aria-labelledby');
     };

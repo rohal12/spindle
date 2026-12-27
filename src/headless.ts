@@ -33,9 +33,9 @@ import {
 } from './utils/cascade-stylesheets';
 import {
   expandStylesheetImports,
-  headlessMediaParsers,
   interceptStylesheetImports,
   installHeadlessCSSSupports,
+  installHeadlessMediaQueries,
   stylesheetMediaMatches,
   stylesheetSupportsMatches,
 } from './headless-css';
@@ -334,7 +334,7 @@ async function honorStylesheetCascade(doc: Document): Promise<void> {
     get: () => collectStylesheets(doc, false),
   });
   setHeadlessStylesheetCollector(doc, (root) => collectStylesheets(root, true));
-  headlessMediaParsers.set(doc, parser);
+  installHeadlessMediaQueries(doc, parser);
   stylesheetDocuments.add(doc);
 }
 

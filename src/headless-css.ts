@@ -20,25 +20,61 @@ import valueParser, { type Node } from 'postcss-value-parser';
 import { readHeadAsset } from './headless-assets';
 import { errorMessage } from './utils/error-message';
 
-export const headlessMediaParsers = new WeakMap<
+const headlessMediaParsers = new WeakMap<
   Document,
   typeof HappyDomMediaQueryParser
 >();
+
+function parseMediaQueries(
+  parser: typeof HappyDomMediaQueryParser,
+  view: WindowProxy,
+  media: string,
+) {
+  // Media queries use the initial font size. Asking Happy DOM for the
+  // computed root size would reenter the cascade.
+  return parser.parse({
+    window: view as unknown as BrowserWindow,
+    mediaQuery: media,
+    rootFontSize: 16,
+  });
+}
 
 export function stylesheetMediaMatches(doc: Document, media: string): boolean {
   const view = doc.defaultView;
   if (!media || !view) return true;
   const parser = headlessMediaParsers.get(doc);
   if (!parser) return view.matchMedia(media).matches;
-  // Media queries use the initial font size. Asking Happy DOM for the
-  // computed root size would reenter the cascade.
-  return parser
-    .parse({
-      window: view as unknown as BrowserWindow,
-      mediaQuery: media,
-      rootFontSize: 16,
-    })
-    .some((query) => query.matches());
+  return parseMediaQueries(parser, view, media).some((query) =>
+    query.matches(),
+  );
+}
+
+export function installHeadlessMediaQueries(
+  doc: Document,
+  parser: typeof HappyDomMediaQueryParser,
+): void {
+  const view = doc.defaultView;
+  if (!view) return;
+  headlessMediaParsers.set(doc, parser);
+  const native = view.matchMedia.bind(view);
+  const matchMedia = function (media: string): MediaQueryList {
+    if (arguments.length === 0)
+      throw new TypeError('matchMedia requires an argument');
+    const source = String(media);
+    const list = native(source);
+    // Keep the native list and its listeners, which read this getter on resize.
+    let queries: ReturnType<typeof parseMediaQueries> | undefined;
+    Object.defineProperty(list, 'matches', {
+      configurable: true,
+      get() {
+        queries ??= parseMediaQueries(parser, view, source);
+        return queries.some((query) => query.matches());
+      },
+    });
+    return list;
+  };
+  view.matchMedia = matchMedia;
+  if (globalThis.document === doc) globalThis.matchMedia = matchMedia;
 }
 
 /** Expand imports using the stylesheet or document URL as the base. */
