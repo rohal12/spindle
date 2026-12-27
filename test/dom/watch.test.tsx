@@ -4,7 +4,12 @@ import { render } from 'preact';
 import { act } from 'preact/test-utils';
 import { Passage } from '../../src/components/Passage';
 import { useStoryStore } from '../../src/store';
-import { connectTriggersToStore, resetTriggers } from '../../src/triggers';
+import {
+  addTrigger,
+  connectTriggersToStore,
+  resetTriggers,
+} from '../../src/triggers';
+import { clearRuntimeErrors, getRuntimeErrors } from '../../src/runtime-errors';
 import type { StoryData, Passage as PassageData } from '../../src/parser';
 
 function makePassage(pid: number, name: string, content: string): PassageData {
@@ -50,6 +55,36 @@ describe('{watch}', () => {
   afterEach(() => {
     disconnect();
     resetTriggers();
+    clearRuntimeErrors();
+  });
+
+  it('completes reverse-registered finite watcher chains (#1063)', () => {
+    for (let step = 40; step >= 2; step--) {
+      addTrigger(`$x === ${step - 1}`, () => store().setVariable('x', step));
+    }
+    store().setVariable('x', 1);
+    expect(store().variables.x).toBe(40);
+    expect(getRuntimeErrors()).toEqual([]);
+  });
+
+  it('reports a repeating watcher chain and lets later updates run (#1063)', () => {
+    const stops = [3, 2, 1].map((value) =>
+      addTrigger(`$x === ${value}`, () =>
+        store().setVariable('x', (value % 3) + 1),
+      ),
+    );
+    let actions = 0;
+    addTrigger('$x > 0', () => {
+      actions++;
+    });
+    store().setVariable('x', 1);
+    expect(getRuntimeErrors()).toMatchObject([
+      { context: 'Watcher chain stopped' },
+    ]);
+    stops.forEach((stop) => stop());
+    store().setVariable('x', 0);
+    store().setVariable('x', 1);
+    expect(actions).toBe(2);
   });
 
   it('keeps watching after its passage is left', () => {

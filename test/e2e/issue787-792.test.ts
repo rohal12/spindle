@@ -510,6 +510,81 @@ it('updates automatic dialog labels when headings become hidden or visible (#105
   await page.getByRole('dialog', { name: 'Popup', exact: true }).waitFor();
 });
 
+it('refreshes a dialog name after a native checkbox changes heading visibility (#1062)', async () => {
+  await boot(
+    {
+      Start: '{dialog "Open"}Popup{/dialog}',
+      Popup:
+        '<input id="toggle" type="checkbox"><h2>First heading</h2>' +
+        '<h2 id="second">Second heading</h2>',
+    },
+    `<style>
+    #second { display: none; }
+    .dialog-body:has(#toggle:checked) h2:first-of-type { display: none; }
+    .dialog-body:has(#toggle:checked) #second { display: block; }
+  </style>`,
+  );
+  await page.getByRole('button', { name: 'Open' }).click();
+  await page.getByRole('dialog', { name: 'First heading' }).waitFor();
+  await page.locator('#toggle').check();
+  await page.getByRole('heading', { name: 'Second heading' }).waitFor();
+  await page.getByRole('dialog', { name: 'Second heading' }).waitFor();
+  await page.locator('#toggle').uncheck();
+  await page.getByRole('dialog', { name: 'First heading' }).waitFor();
+});
+
+it('names a dialog from its own heading when a background passage uses the same ID (#1064)', async () => {
+  await boot({
+    Start: '<h2 id="title">Start title</h2>{dialog "Open"}Map{/dialog}',
+    Map: '<h2 id="title">Map title</h2>',
+  });
+  await page.getByRole('button', { name: 'Open' }).click();
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    await expect
+      .poll(async () => {
+        const { nodes } = await cdp.send('Accessibility.getFullAXTree');
+        return nodes.find(({ role }) => role?.value === 'dialog')?.name?.value;
+      })
+      .toBe('Map title');
+  } finally {
+    await cdp.detach();
+  }
+  expect(await page.locator('[id="title"]').allTextContents()).toEqual([
+    'Start title',
+    'Map title',
+  ]);
+});
+
+it.each(['open', 'closed'])(
+  'uses rendered headings in a %s shadow root (#1065)',
+  async (mode) => {
+    await boot(
+      {
+        Start: '{dialog "Open"}Component{/dialog}',
+        Component:
+          '<dialog-heading><h2>Unslotted heading</h2>' +
+          '<span slot="title">Component heading</span></dialog-heading>' +
+          '<h2>Later heading</h2>',
+      },
+      `<script>
+    customElements.define('dialog-heading', class extends HTMLElement {
+      connectedCallback() {
+        const root = this.attachShadow({ mode: '${mode}' });
+        root.innerHTML = '<h2><slot name="title"></slot></h2>';
+      }
+    });
+  </script>`,
+    );
+    await page.getByRole('button', { name: 'Open' }).click();
+    await page.getByRole('dialog', { name: 'Component heading' }).waitFor();
+    await page.locator('[slot="title"]').evaluate((title) => {
+      title.textContent = 'Updated heading';
+    });
+    await page.getByRole('dialog', { name: 'Updated heading' }).waitFor();
+  },
+);
+
 it('preserves leading and trailing blank rows in a literal pre block (#1056)', async () => {
   await boot({ Start: '<pre>\n\n\nMAP\n\n</pre>' });
   expect(await page.evaluate(() => Story.observe().text)).toBe('\n\n\nMAP\n\n');

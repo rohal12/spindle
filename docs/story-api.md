@@ -120,6 +120,8 @@ Restart the story. Restores variable defaults, closes every open dialog (whether
 
 Register an edge-triggered watcher. Fires the callback or action when the condition transitions from false to true. Returns an unsubscribe function.
 
+Changes made by a watcher can trigger other watchers in the same update. If a chain exceeds the runtime action limit, Spindle stops the chain and shows an error.
+
 ```
 {do}
   // Callback style
@@ -280,7 +282,7 @@ Set a one-shot transition for the next navigation only. The navigation claims th
 
 ### `Story.save(slot?, custom?)`
 
-Perform a save. When `slot` is provided, saves to a named slot instead of the default autosave slot. Pass `custom` to attach metadata that can be retrieved later via `getSaveInfo()`. Metadata must contain JSON-compatible values so that it can round-trip through a save export. The save rejects before replacing the slot if its metadata cannot round-trip.
+Perform a save. When `slot` is provided, saves to a named slot instead of the default autosave slot. Pass `custom` to attach metadata that can be retrieved later via `getSaveInfo()`. The save snapshots the metadata after synchronous `beforesave` handlers run. Metadata must contain JSON-compatible values so that it can round-trip through a save export. The save rejects before replacing the slot if its metadata cannot round-trip.
 
 ```javascript
 Story.save(); // default slot

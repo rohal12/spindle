@@ -773,6 +773,34 @@ it('expands imports on shadow attachment and tracks later changes (#1040)', asyn
   }
 });
 
+it('dispatches one stylesheet load inside nested closed shadow roots (#1059)', async () => {
+  const session = await openPlaySession({
+    trusted: true,
+    html: storyHtml({ StoryVariables: '$loads = 0', Start: 'Ready' }).replace(
+      '<body>',
+      `<head><script>
+        window.addEventListener('load', () => {
+          const host = document.createElement('div');
+          const inner = document.createElement('div');
+          document.body.append(host);
+          host.attachShadow({ mode: 'closed' }).append(inner);
+          const root = inner.attachShadow({ mode: 'closed' });
+          const link = document.createElement('link');
+          link.rel = 'stylesheet';
+          link.href = '${base}/assets/theme.css';
+          link.addEventListener('load', () => Story.set('loads', Story.get('loads') + 1));
+          root.append(link);
+        });
+      </script></head><body>`,
+    ),
+  });
+  try {
+    expect(await session.get(['loads'])).toEqual({ loads: 1 });
+  } finally {
+    await session.close();
+  }
+});
+
 it.each([
   '<style>@import "missing.css"; @import "theme.css"; .fallback { display: none; }</style>',
   '<link rel="stylesheet" href="fallback.css">',

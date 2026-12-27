@@ -892,26 +892,33 @@ function toSaveInfo(record: SaveRecord, slot?: string): SaveInfo {
  * (settled by operations issued before this call), so the save takes its
  * place in the order of operations when it is called.
  */
-export function quickSave(
+export async function quickSave(
   ifid: string,
   playthroughId: string | PromiseLike<string>,
   payload: SavePayload,
   slot?: string,
   custom?: Record<string, unknown>,
 ): Promise<SaveRecord> {
+  const metadata =
+    custom === undefined ? undefined : portableCustom({ ...custom });
   return inOrder(async () => {
     const ptId = await playthroughId;
     const existingId = await slotSaveId(ifid, slot);
 
     if (existingId) {
-      const updated = await overwriteSaveNow(existingId, payload, custom, ptId);
+      const updated = await overwriteSaveNow(
+        existingId,
+        payload,
+        metadata,
+        ptId,
+      );
       if (updated) return updated;
     }
 
     // Create new save
     const record = await newSaveRecord(ifid, ptId, payload, {
       ...slotCustom(slot),
-      ...custom,
+      ...metadata,
     });
     await writeSlotSave(ifid, slot, record, existingId);
 

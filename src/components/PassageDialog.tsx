@@ -26,7 +26,16 @@ import {
   registerOpenDialog,
   type DialogRequest,
 } from '../triggers';
-import { composedParent, isReaderVisible } from '../utils/element-visibility';
+import {
+  composedElements,
+  composedParent,
+  isReaderVisible,
+} from '../utils/element-visibility';
+import {
+  attachedShadowRoot,
+  watchShadowAttachments,
+} from '../utils/shadow-attachments';
+import { observableText } from '../observe/observable-text';
 import { errorMessage } from '../utils/error-message';
 import { actionAttributes, useControlAction } from '../hooks/use-action';
 
@@ -171,59 +180,131 @@ export function PassageDialog({
     if (!panel || !body || label !== undefined) return;
     const generatedId = `${labelId}-heading`;
     let namedHeading: HTMLElement | undefined;
+    let shadowRoots = new Set<ShadowRoot>();
+    let queued = false;
+    let disposed = false;
     const clearGeneratedId = () => {
       if (namedHeading?.id === generatedId) namedHeading.removeAttribute('id');
       namedHeading = undefined;
     };
-    const sync = () => {
-      const nestedPanels = openDialogPanels().filter((other) =>
-        body.contains(other),
-      );
-      const heading = Array.from(
-        body.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6'),
-      ).find(
-        (candidate) =>
-          !nestedPanels.some((other) => other.contains(candidate)) &&
-          isReaderVisible(candidate),
-      );
-      if (heading !== namedHeading) clearGeneratedId();
-      if (heading) {
-        if (!heading.id) {
-          heading.id = generatedId;
-          namedHeading = heading;
-        }
-        panel.setAttribute('aria-labelledby', heading.id);
-      } else panel.removeAttribute('aria-labelledby');
+    const schedule = () => {
+      if (queued) return;
+      queued = true;
+      queueMicrotask(() => {
+        queued = false;
+        if (!disposed) sync();
+      });
     };
-    sync();
-    const observer = new MutationObserver(sync);
-    observer.observe(panel, {
+    const observer = new MutationObserver(schedule);
+    const subtree: MutationObserverInit = {
       subtree: true,
       childList: true,
+      characterData: true,
       attributeFilter: [
         'id',
         'hidden',
         'aria-hidden',
+        'aria-label',
         'inert',
         'class',
         'style',
         'open',
+        'slot',
+        'name',
       ],
-    });
-    // An ancestor's attributes can change which heading the dialog shows.
-    for (
-      let ancestor = composedParent(panel);
-      ancestor;
-      ancestor = composedParent(ancestor)
-    ) {
-      observer.observe(ancestor, { attributes: true });
-    }
-    return () => {
+    };
+    const controlEvents = ['input', 'change', 'slotchange'];
+    const watchControls = (root: EventTarget, add: boolean) => {
+      for (const type of controlEvents) {
+        if (add) root.addEventListener(type, schedule, true);
+        else root.removeEventListener(type, schedule, true);
+      }
+    };
+    const sync = () => {
       observer.disconnect();
+      const nestedPanels = new Set(openDialogPanels());
+      const roots = new Set<ShadowRoot>();
+      let heading: HTMLElement | undefined;
+      for (const candidate of composedElements(body)) {
+        const root = attachedShadowRoot(candidate);
+        if (root) roots.add(root);
+        if (heading || !candidate.matches('h1, h2, h3, h4, h5, h6')) continue;
+        let at: Element | null = candidate;
+        while (at && at !== body && !nestedPanels.has(at))
+          at = composedParent(at);
+        if (at === body && isReaderVisible(candidate)) heading = candidate;
+      }
+      if (heading !== namedHeading) clearGeneratedId();
+      const scope = panel.getRootNode() as Document | ShadowRoot;
+      const sameScope = heading?.getRootNode() === scope;
+      let name = passageName;
+      // An element reference preserves the authored ID even when it is reused
+      // in another passage. ID references cannot reach into a shadow root.
+      if (
+        heading &&
+        sameScope &&
+        heading.id &&
+        heading.id !== generatedId &&
+        'ariaLabelledByElements' in panel
+      ) {
+        if (panel.ariaLabelledByElements?.[0] !== heading)
+          panel.ariaLabelledByElements = [heading];
+      } else if (
+        heading &&
+        sameScope &&
+        (heading.id
+          ? scope.getElementById(heading.id) === heading
+          : !scope.getElementById(generatedId))
+      ) {
+        if (!heading.id) {
+          heading.id = generatedId;
+          namedHeading = heading;
+        }
+        if (panel.getAttribute('aria-labelledby') !== heading.id)
+          panel.setAttribute('aria-labelledby', heading.id);
+      } else {
+        panel.removeAttribute('aria-labelledby');
+        if (heading) {
+          name =
+            heading.getAttribute('aria-label')?.trim() ||
+            observableText(heading).replace(/\s+/g, ' ').trim() ||
+            name;
+        }
+      }
+      if (name === undefined) panel.removeAttribute('aria-label');
+      else if (panel.getAttribute('aria-label') !== name)
+        panel.setAttribute('aria-label', name);
+
+      observer.observe(panel, subtree);
+      for (const root of shadowRoots) {
+        if (!roots.has(root)) watchControls(root, false);
+      }
+      for (const root of roots) {
+        if (!shadowRoots.has(root)) watchControls(root, true);
+        observer.observe(root, subtree);
+      }
+      shadowRoots = roots;
+      // An ancestor's attributes can change which heading the dialog shows.
+      for (
+        let ancestor = composedParent(panel);
+        ancestor;
+        ancestor = composedParent(ancestor)
+      )
+        observer.observe(ancestor, { attributes: true });
+    };
+    sync();
+    watchControls(panel, true);
+    const stopWatchingAttachments = watchShadowAttachments(schedule);
+    return () => {
+      disposed = true;
+      observer.disconnect();
+      stopWatchingAttachments();
+      watchControls(panel, false);
+      for (const root of shadowRoots) watchControls(root, false);
       clearGeneratedId();
       panel.removeAttribute('aria-labelledby');
     };
-  }, [label, labelId]);
+  }, [label, labelId, passageName]);
 
   // Signal that the dialog's DOM is committed (once per open), and that the
   // dialog has closed (once for each dialogrender, with the same passage).

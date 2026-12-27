@@ -7,6 +7,7 @@ import { executeMutation, readState } from './execute-mutation';
 import { useStoryStore } from './store';
 import { getRenderedNavigationId } from './passage-render-state';
 import { createListeners } from './utils/listeners';
+import { showRuntimeError } from './runtime-errors';
 
 export interface WatchOptions {
   goto?: string;
@@ -39,7 +40,7 @@ interface Trigger {
 }
 
 let triggers: Trigger[] = [];
-let checking = false;
+let activeCheck: { remaining: number } | undefined;
 
 /** A condition's value in program order (see readState). */
 function evalCondition(condition: string): boolean {
@@ -382,23 +383,32 @@ function fireTrigger(trigger: Trigger): void {
   }
 }
 
-const MAX_RECHECK_DEPTH = 10;
+// Bound the work of a cycle, including watcher checks inside its navigation.
+const MAX_WATCHER_ACTIONS = 10_000;
 
-function runCheckLoop(): void {
-  for (let depth = 0; depth < MAX_RECHECK_DEPTH; depth++) {
+function runCheckLoop(check: { remaining: number }): void {
+  while (check.remaining >= 0) {
     let anyFired = false;
 
     // Snapshot triggers list — firing may remove `once` triggers
-    const current = [...triggers];
-    for (const trigger of current) {
+    const registered = triggers;
+    for (const trigger of [...registered]) {
       // Skip if removed during this cycle
-      if (!triggers.includes(trigger)) continue;
+      if (triggers !== registered && !triggers.includes(trigger)) continue;
 
       const result = evalCondition(trigger.condition);
       const wasFalse = !trigger.lastResult;
       trigger.lastResult = result;
 
       if (result && wasFalse) {
+        if (--check.remaining < 0) {
+          reinitTriggerState();
+          showRuntimeError(
+            'Watcher chain stopped',
+            `More than ${MAX_WATCHER_ACTIONS} watcher actions ran in one update. Check for a cycle.`,
+          );
+          return;
+        }
         anyFired = true;
 
         if (trigger.options?.once) {
@@ -407,6 +417,7 @@ function runCheckLoop(): void {
         }
 
         fireTrigger(trigger);
+        if (check.remaining < 0) return;
       }
     }
 
@@ -415,13 +426,16 @@ function runCheckLoop(): void {
 }
 
 export function checkTriggers(): void {
-  if (checking) return;
-  checking = true;
+  if (!activeCheck) checkWithBudget();
+}
 
+function checkWithBudget(): void {
+  const outer = activeCheck;
+  const check = (activeCheck ??= { remaining: MAX_WATCHER_ACTIONS });
   try {
-    runCheckLoop();
+    runCheckLoop(check);
   } finally {
-    checking = false;
+    activeCheck = outer;
   }
 }
 
@@ -436,15 +450,7 @@ let connections = 0;
  * before the navigation and cannot see it.
  */
 export function checkTriggersOnNavigation(): void {
-  if (connections === 0) return;
-  const wasChecking = checking;
-  checking = true;
-
-  try {
-    runCheckLoop();
-  } finally {
-    checking = wasChecking;
-  }
+  if (connections > 0) checkWithBudget();
 }
 
 /**

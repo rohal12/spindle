@@ -23,6 +23,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Packaged play fires one stylesheet load event per source in closed shadow roots (#1059).
+- Embedded Story JavaScript failures stop startup and appear in the browser’s startup error UI or reject packaged play (#1060).
+- Saves snapshot custom metadata after synchronous `beforesave` hooks (#1061).
+- Watchers follow cascading changes past ten scans and show a runtime error when the action limit is reached (#1063).
+- Dialogs refresh automatic accessible names after native control changes and resolve headings within the dialog, including in shadow DOM (#1062, #1064, #1065).
+
 - Packaged play waits for navigation and destination stylesheets triggered by stylesheet load handlers (#1051).
 - Quick-save and quick-load leave keystrokes alone in closed shadow editors created by head scripts (#1052).
 - Headless play applies stylesheet imports in closed shadow roots, and reader observations follow their rendered text and actions (#1053, #1057).

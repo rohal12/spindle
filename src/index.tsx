@@ -161,11 +161,7 @@ export function boot(storyData = parseStoryData()) {
 
   // Execute author JavaScript
   if (storyData.userScript) {
-    try {
-      new Function(storyData.userScript)();
-    } catch (err) {
-      console.error('spindle: Error in story JavaScript:', err);
-    }
+    orStop(() => new Function(storyData.userScript)(), 'Story JavaScript: ');
   }
 
   // Signal that Story API is ready and author JS has run.
