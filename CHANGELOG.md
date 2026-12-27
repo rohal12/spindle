@@ -23,6 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Dialogs honor cancelled Escape events, keep radio groups reachable by Tab, and refresh automatic names when authored attributes or CSS rule declarations change (#1081, #1082, #1084, #1085).
+- Save-title callbacks receive copies of the saved state so they can derive a title without modifying the stored save (#1083).
+- Packaged play updates computed styles after CSS rule declaration edits and exposes the story window through the top-level document's `defaultView` (#1084, #1086).
+
 - Packaged play removes window event listeners by phase, updates computed styles after CSSOM rule edits, and emits media query change events only when the match changes (#1075, #1076, #1079).
 - Dialogs use the accessible name referenced by their heading and refresh their automatic name after CSSOM rule edits (#1077, #1078).
 

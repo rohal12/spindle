@@ -673,6 +673,138 @@ it('refreshes a dialog name when existing stylesheet rules change (#1078)', asyn
   await first.waitFor({ timeout: 5000 });
 });
 
+it('keeps a dialog open when a control cancels Escape (#1081)', async () => {
+  await boot({
+    Start: '{dialog "Open"}Popup{/dialog}',
+    Popup: '<input id="search" type="search">',
+  });
+  await page.getByRole('button', { name: 'Open' }).click();
+  const dialog = page.getByRole('dialog');
+  const search = dialog.getByRole('searchbox');
+  await search.fill('query');
+  await search.evaluate((input: HTMLInputElement) => {
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && input.value) {
+        input.value = '';
+        event.preventDefault();
+      }
+    });
+  });
+  await search.press('Escape');
+  expect(await search.inputValue()).toBe('');
+  expect(await dialog.isVisible()).toBe(true);
+  await search.press('Escape');
+  await dialog.waitFor({ state: 'hidden', timeout: 5000 });
+});
+
+it('updates the dialog name for authored state inside and outside the panel (#1082)', async () => {
+  await boot(
+    {
+      Start: '<header id="state"></header>{dialog "Open"}Popup{/dialog}',
+      Popup:
+        '<div id="wrapper"><h1>First heading</h1></div><h2>Second heading</h2>',
+    },
+    `<style>
+      #wrapper[data-expanded="false"] h1,
+      body:has(header[data-compact="true"]) .dialog-panel h1 { display: none }
+    </style>`,
+  );
+  await page.getByRole('button', { name: 'Open' }).click();
+  const first = page.getByRole('dialog', { name: 'First heading' });
+  const second = page.getByRole('dialog', { name: 'Second heading' });
+  await first.waitFor({ timeout: 5000 });
+  await page.locator('#wrapper').evaluate((el) => {
+    el.setAttribute('data-expanded', 'false');
+  });
+  await second.waitFor({ timeout: 5000 });
+  await page.locator('#wrapper').evaluate((el) => {
+    el.removeAttribute('data-expanded');
+  });
+  await first.waitFor({ timeout: 5000 });
+  await page.locator('#state').evaluate((el) => {
+    el.setAttribute('data-compact', 'true');
+  });
+  await second.waitFor({ timeout: 5000 });
+});
+
+it('updates the dialog name when a rule declaration changes (#1084)', async () => {
+  await boot(
+    {
+      Start: '{dialog "Open"}Popup{/dialog}',
+      Popup: '<h2 id="first">First heading</h2><h2>Second heading</h2>',
+    },
+    `<style id="dialog-theme">#first { display: block }</style>
+    <script>
+      document.documentElement.dataset.ownInlineDisplay =
+        String(!!Object.getOwnPropertyDescriptor(document.createElement('div').style, 'display'));
+    </script>`,
+  );
+  const declarations = await page
+    .locator('#dialog-theme')
+    .evaluateHandle(
+      (el: HTMLStyleElement) => (el.sheet!.cssRules[0] as CSSStyleRule).style,
+    );
+  await page.getByRole('button', { name: 'Open' }).click();
+  const first = page.getByRole('dialog', { name: 'First heading' });
+  const second = page.getByRole('dialog', { name: 'Second heading' });
+  const edit = (kind: 'set' | 'remove' | 'assign' | 'replace') =>
+    declarations.evaluate((style, kind) => {
+      if (kind === 'set') style.setProperty('display', 'none');
+      if (kind === 'remove') style.removeProperty('display');
+      if (kind === 'assign') style.display = 'none';
+      if (kind === 'replace') style.cssText = 'display: block';
+    }, kind);
+  await first.waitFor({ timeout: 5000 });
+  expect(
+    await page.evaluate(
+      () =>
+        String(
+          !!Object.getOwnPropertyDescriptor(
+            document.createElement('div').style,
+            'display',
+          ),
+        ) === document.documentElement.dataset.ownInlineDisplay,
+    ),
+  ).toBe(true);
+  await edit('set');
+  await second.waitFor({ timeout: 5000 });
+  await edit('remove');
+  await first.waitFor({ timeout: 5000 });
+  await edit('assign');
+  await second.waitFor({ timeout: 5000 });
+  await edit('replace');
+  await first.waitFor({ timeout: 5000 });
+  await declarations.dispose();
+});
+
+it.each(['', ' form="choices"'])(
+  'tabs to a radio when its checked group member is outside the dialog (%j, #1085)',
+  async (form) => {
+    await boot({
+      Start:
+        '<form id="choices"></form>' +
+        `<input type="radio" name="choice" checked${form}>` +
+        '{dialog "Open"}Popup{/dialog}',
+      Popup:
+        '<button id="first">First</button>' +
+        `<input id="inside" type="radio" name="choice"${form}>` +
+        `<input id="other" type="radio" name="choice"${form}>` +
+        '<button id="last">Last</button>',
+    });
+    await page.getByRole('button', { name: 'Open' }).click();
+    const active = () => page.evaluate(() => document.activeElement?.id);
+    await page.locator('#first').focus();
+    await page.keyboard.press('Tab');
+    expect(await active()).toBe('inside');
+    await page.keyboard.press('Tab');
+    expect(await active()).toBe('last');
+    await page.locator('#other').check();
+    await page.locator('#last').focus();
+    await page.keyboard.press('Shift+Tab');
+    expect(await active()).toBe('other');
+  },
+);
+
 it('observes foreign slot elements and still moves focus into a dialog (#1071)', async () => {
   const map =
     '<svg width="100" height="30"><slot></slot><text x="0" y="15">Map</text></svg>';

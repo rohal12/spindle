@@ -13,6 +13,7 @@ import {
   parse,
   stringify,
   type AnyNode,
+  type Declaration,
   type Root,
 } from 'postcss';
 import safeParse from 'postcss-safe-parser';
@@ -21,14 +22,48 @@ import { readHeadAsset } from './headless-assets';
 import { errorMessage } from './utils/error-message';
 import { headlessEventListeners } from './utils/headless-event-listeners';
 
+/** Apply CSSOM edits without discarding authored fallback declarations. */
+export function updateRuleDeclarations(
+  authored: string,
+  previous: string,
+  current: string,
+): string {
+  if (previous === current) return authored;
+  const parseDeclarations = (text: string) => {
+    const declarations = new Map<string, Declaration>();
+    safeParse(text).walkDecls((declaration) => {
+      declarations.set(declaration.prop, declaration);
+    });
+    return declarations;
+  };
+  const before = parseDeclarations(previous);
+  const after = parseDeclarations(current);
+  const changed = new Set([...before.keys(), ...after.keys()]);
+  for (const name of changed) {
+    const old = before.get(name);
+    const next = after.get(name);
+    if (old?.value === next?.value && old?.important === next?.important)
+      changed.delete(name);
+  }
+  const root = safeParse(authored);
+  root.walkDecls((declaration) => {
+    if (changed.has(declaration.prop)) declaration.remove();
+  });
+  for (const [name, declaration] of after) {
+    if (changed.has(name)) root.append(declaration.clone());
+  }
+  root.raws.semicolon = true;
+  return root.toString();
+}
+
 const headlessMediaParsers = new WeakMap<
   Document,
-  typeof HappyDomMediaQueryParser
+  (media: string) => ReturnType<typeof parseMediaQueries>
 >();
 
 function parseMediaQueries(
   parser: typeof HappyDomMediaQueryParser,
-  view: WindowProxy,
+  view: NonNullable<Document['defaultView']>,
   media: string,
 ) {
   // Media queries use the initial font size. Asking Happy DOM for the
@@ -48,18 +83,16 @@ export function stylesheetMediaMatches(doc: Document, media: string): boolean {
   if (!media || !view) return true;
   const parser = headlessMediaParsers.get(doc);
   if (!parser) return view.matchMedia(media).matches;
-  return parseMediaQueries(parser, view, media).some((query) =>
-    query.matches(),
-  );
+  return parser(media).some((query) => query.matches());
 }
 
 export function installHeadlessMediaQueries(
   doc: Document,
+  view: NonNullable<Document['defaultView']>,
   parser: typeof HappyDomMediaQueryParser,
 ): void {
-  const view = doc.defaultView;
-  if (!view) return;
-  headlessMediaParsers.set(doc, parser);
+  const parse = (media: string) => parseMediaQueries(parser, view, media);
+  headlessMediaParsers.set(doc, parse);
   const native = view.matchMedia.bind(view);
   const matchMedia = function (media: string): MediaQueryList {
     if (arguments.length === 0)
@@ -70,7 +103,7 @@ export function installHeadlessMediaQueries(
     Object.defineProperty(list, 'matches', {
       configurable: true,
       get() {
-        queries ??= parseMediaQueries(parser, view, source);
+        queries ??= parse(source);
         return queries.some((query) => query.matches());
       },
     });
@@ -590,9 +623,11 @@ function supportsCondition(
   return evaluate(condition);
 }
 
-export function installHeadlessCSSSupports(doc: Document): void {
-  const view = doc.defaultView;
-  const css = view?.CSS;
+export function installHeadlessCSSSupports(
+  doc: Document,
+  view: NonNullable<Document['defaultView']>,
+): void {
+  const css = view.CSS;
   if (!css?.supports?.('(spindle-unknown-property: value)')) return;
   css.supports = function (condition: string, value?: string): boolean {
     if (arguments.length === 0)

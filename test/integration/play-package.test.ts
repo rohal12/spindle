@@ -748,6 +748,40 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
     }
   });
 
+  it('exposes the story window through the top-level document (#1086)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$view = window.viewResult',
+        Start: 'Start',
+      }).replace(
+        '<body>',
+        `<head><script>
+          window.formatScore = value => 'Score ' + value;
+          const view = document.createElement('div').ownerDocument.defaultView;
+          let eventUsesView = false;
+          view.addEventListener('probe', function (event) {
+            eventUsesView = this === view && event.currentTarget === view;
+          }, { once: true });
+          window.dispatchEvent(new Event('probe'));
+          window.viewResult = [
+            view === window, view === globalThis, view.formatScore?.(5),
+            view.requestIdleCallback === window.requestIdleCallback,
+            view.cancelIdleCallback === window.cancelIdleCallback,
+            eventUsesView,
+          ];
+        </script></head><body>`,
+      ),
+    });
+    try {
+      expect(await session.get(['view'])).toEqual({
+        view: [true, true, 'Score 5', true, true, true],
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
   it('removes only the requested window listener phase (#1075)', async () => {
     const session = await openPlaySession({
       trusted: true,

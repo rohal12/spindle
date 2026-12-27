@@ -1184,6 +1184,27 @@ describe('save-manager', () => {
       setTitleGenerator(null as any); // reset
     });
 
+    it('isolates SaveTitle passage mutations from the fallback and stored variables (#1083)', async () => {
+      setSaveTitlePassage('variables.hero.name = "Changed"; return "";');
+      setTitleGenerator(
+        ({ variables }) => (variables.hero as { name: string }).name,
+      );
+      try {
+        const record = await createSave(
+          IFID,
+          playthroughId,
+          makePayload({ variables: { hero: { name: 'Alice' } } }),
+        );
+        expect(record.meta.title).toBe('Alice');
+        expect((await loadSave(record.meta.id))?.variables).toEqual({
+          hero: { name: 'Alice' },
+        });
+      } finally {
+        setSaveTitlePassage(null as any);
+        setTitleGenerator(null as any);
+      }
+    });
+
     describe('on overwrite', () => {
       afterEach(() => {
         setTitleGenerator(null as any);
@@ -1204,6 +1225,24 @@ describe('save-manager', () => {
         const stored = await (await getBackend()).getSave(record.meta.id);
         expect(stored!.meta.title).toBe('Save at Room');
         expect(stored!.meta.passage).toBe('Room');
+      });
+
+      it('keeps history intact on create and overwrite when the title generator reverses it (#1083)', async () => {
+        setTitleGenerator(({ history }) => history.reverse()[0]!.passage);
+        const payload = makePayload({
+          passage: 'Room',
+          history: [
+            ...makePayload().history,
+            ...makePayload({ passage: 'Room' }).history,
+          ],
+          historyIndex: 1,
+        });
+        const record = await createSave(IFID, playthroughId, payload);
+        expect(record.meta.title).toBe('Room');
+        expect(await loadSave(record.meta.id)).toEqual(payload);
+        const updated = await overwriteSave(record.meta.id, payload);
+        expect(updated?.meta.title).toBe('Room');
+        expect(await loadSave(record.meta.id)).toEqual(payload);
       });
 
       it('regenerates the default title, which names the passage', async () => {

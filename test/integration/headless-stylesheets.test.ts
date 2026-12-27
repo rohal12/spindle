@@ -667,6 +667,59 @@ it('recomputes styles after inserting and deleting CSSOM rules (#1076)', async (
   }
 });
 
+it('recomputes styles after editing CSS rule declarations (#1084)', async () => {
+  const session = await openPlaySession({
+    trusted: true,
+    html: storyHtml({
+      StoryVariables: '$styles = window.styles',
+      Start: 'Start',
+    }).replace(
+      '<body>',
+      `<head>
+        <style>
+          .probe { display: block }
+          @media screen {
+            .probe { color: blue; color: var(--missing); display: inline }
+          }
+        </style>
+        <script>
+          const target = document.head.appendChild(document.createElement('span'));
+          target.className = 'probe';
+          const read = () => {
+            const { color, display } = getComputedStyle(target);
+            return [display, color];
+          };
+          window.styles = [read()];
+          const sheet = document.querySelector('style').sheet;
+          const declarations = sheet.cssRules[1].cssRules[0].style;
+          declarations.setProperty('display', 'none');
+          window.styles.push(read());
+          declarations.removeProperty('display');
+          window.styles.push(read());
+          declarations.cssText = 'color: red; color: var(--missing); display: flex';
+          window.styles.push(read());
+          declarations.display = 'grid';
+          window.styles.push(read());
+          target.remove();
+        </script>
+      </head><body>`,
+    ),
+  });
+  try {
+    expect(await session.get(['styles'])).toEqual({
+      styles: [
+        ['inline', 'blue'],
+        ['none', 'blue'],
+        ['block', 'blue'],
+        ['flex', 'red'],
+        ['grid', 'red'],
+      ],
+    });
+  } finally {
+    await session.close();
+  }
+});
+
 it('emits media-query change events once per crossing (#1079)', async () => {
   const session = await openPlaySession({
     trusted: true,
