@@ -39,6 +39,7 @@ import {
   installHeadlessMediaQueries,
   stylesheetMediaMatches,
   stylesheetSupportsMatches,
+  updateRuleDeclarations,
 } from './headless-css';
 import { readHeadAsset } from './headless-assets';
 import { installHappyDomFormReset } from './headless-form-reset';
@@ -380,18 +381,28 @@ function honorStylesheetProperties(
   };
   // Happy DOM shares some CSSOM prototypes across windows. Resolve the owning
   // document from the edited sheet and register the same callback on each.
-  invalidateEditedStylesheet ??= (sheet, declaration, assignedCssText) => {
+  invalidateEditedStylesheet ??= (sheet, change) => {
     const doc = (sheet as unknown as HappyDomStyleSheet)[symbols.window]
       ?.document;
     if (!doc || !stylesheetDocuments.has(doc as unknown as Document)) return;
     // Happy DOM's cascade reads the original declaration text on the rule
     // instead of reading the CSSStyleDeclaration edited by the author.
-    const rule = declaration?.parentRule as unknown as
+    const rule = change?.declaration.parentRule as unknown as
       import('happy-dom').CSSStyleRule | undefined;
-    if (declaration && rule && symbols.cssText in rule) {
+    if (change && rule && symbols.cssText in rule) {
+      const { assignedCssText, declaration, previousCssText } = change;
+      const authored = rule[symbols.cssText];
       // The rule initializes its declaration on first read with the raw text.
-      if (rule[symbols.cssText] === assignedCssText) return;
-      rule[symbols.cssText] = declaration.cssText;
+      if (authored === assignedCssText) return;
+      if (typeof assignedCssText === 'string') {
+        rule[symbols.cssText] = `${assignedCssText};`;
+      } else {
+        const current = declaration.cssText;
+        rule[symbols.cssText] =
+          previousCssText === undefined
+            ? current
+            : updateRuleDeclarations(authored, previousCssText, current);
+      }
     }
     invalidate(doc as unknown as Document);
   };

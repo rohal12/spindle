@@ -733,20 +733,39 @@ it('updates the dialog name when a rule declaration changes (#1084)', async () =
       Start: '{dialog "Open"}Popup{/dialog}',
       Popup: '<h2 id="first">First heading</h2><h2>Second heading</h2>',
     },
-    '<style id="dialog-theme">#first { display: block }</style>',
+    `<style id="dialog-theme">#first { display: block }</style>
+    <script>
+      document.documentElement.dataset.ownInlineDisplay =
+        String(!!Object.getOwnPropertyDescriptor(document.createElement('div').style, 'display'));
+    </script>`,
   );
+  const declarations = await page
+    .locator('#dialog-theme')
+    .evaluateHandle(
+      (el: HTMLStyleElement) => (el.sheet!.cssRules[0] as CSSStyleRule).style,
+    );
   await page.getByRole('button', { name: 'Open' }).click();
   const first = page.getByRole('dialog', { name: 'First heading' });
   const second = page.getByRole('dialog', { name: 'Second heading' });
   const edit = (kind: 'set' | 'remove' | 'assign' | 'replace') =>
-    page.locator('#dialog-theme').evaluate((el: HTMLStyleElement, kind) => {
-      const { style } = el.sheet!.cssRules[0] as CSSStyleRule;
+    declarations.evaluate((style, kind) => {
       if (kind === 'set') style.setProperty('display', 'none');
       if (kind === 'remove') style.removeProperty('display');
       if (kind === 'assign') style.display = 'none';
       if (kind === 'replace') style.cssText = 'display: block';
     }, kind);
   await first.waitFor({ timeout: 5000 });
+  expect(
+    await page.evaluate(
+      () =>
+        String(
+          !!Object.getOwnPropertyDescriptor(
+            document.createElement('div').style,
+            'display',
+          ),
+        ) === document.documentElement.dataset.ownInlineDisplay,
+    ),
+  ).toBe(true);
   await edit('set');
   await second.waitFor({ timeout: 5000 });
   await edit('remove');
@@ -755,6 +774,7 @@ it('updates the dialog name when a rule declaration changes (#1084)', async () =
   await second.waitFor({ timeout: 5000 });
   await edit('replace');
   await first.waitFor({ timeout: 5000 });
+  await declarations.dispose();
 });
 
 it.each(['', ' form="choices"'])(

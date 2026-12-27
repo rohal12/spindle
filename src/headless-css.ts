@@ -13,6 +13,7 @@ import {
   parse,
   stringify,
   type AnyNode,
+  type Declaration,
   type Root,
 } from 'postcss';
 import safeParse from 'postcss-safe-parser';
@@ -20,6 +21,40 @@ import valueParser, { type Node } from 'postcss-value-parser';
 import { readHeadAsset } from './headless-assets';
 import { errorMessage } from './utils/error-message';
 import { headlessEventListeners } from './utils/headless-event-listeners';
+
+/** Apply CSSOM edits without discarding authored fallback declarations. */
+export function updateRuleDeclarations(
+  authored: string,
+  previous: string,
+  current: string,
+): string {
+  if (previous === current) return authored;
+  const parseDeclarations = (text: string) => {
+    const declarations = new Map<string, Declaration>();
+    safeParse(text).walkDecls((declaration) => {
+      declarations.set(declaration.prop, declaration);
+    });
+    return declarations;
+  };
+  const before = parseDeclarations(previous);
+  const after = parseDeclarations(current);
+  const changed = new Set([...before.keys(), ...after.keys()]);
+  for (const name of changed) {
+    const old = before.get(name);
+    const next = after.get(name);
+    if (old?.value === next?.value && old?.important === next?.important)
+      changed.delete(name);
+  }
+  const root = safeParse(authored);
+  root.walkDecls((declaration) => {
+    if (changed.has(declaration.prop)) declaration.remove();
+  });
+  for (const [name, declaration] of after) {
+    if (changed.has(name)) root.append(declaration.clone());
+  }
+  root.raws.semicolon = true;
+  return root.toString();
+}
 
 const headlessMediaParsers = new WeakMap<
   Document,

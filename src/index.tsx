@@ -30,6 +30,7 @@ import type { ASTNode } from './markup/ast';
 import { passageShown } from './passage-render-state';
 import { usesPassageMacro } from './components/StoryInterface';
 import { watchShadowFormResets } from './components/macros/input-macro';
+import { prepareStylesheetRuleDeclarations } from './utils/stylesheet-rule-changes';
 import './macros/register-builtins';
 import builtinCSS from './styles.css?inline';
 
@@ -143,6 +144,9 @@ function markupErrors(
  */
 export function boot(storyData = parseStoryData()) {
   watchShadowFormResets();
+  // Author code can keep a rule's declaration before opening a dialog.
+  if (document.defaultView)
+    prepareStylesheetRuleDeclarations(document.defaultView);
   // Inject built-in styles with an id so they can be disabled at runtime
   const builtinStyle = document.createElement('style');
   builtinStyle.id = 'spindle-styles';

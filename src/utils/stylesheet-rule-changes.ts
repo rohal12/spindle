@@ -1,10 +1,14 @@
 export type RuleChangeListener = (
   sheet: CSSStyleSheet,
-  declaration?: CSSStyleDeclaration,
-  assignedCssText?: unknown,
+  change?: {
+    declaration: CSSStyleDeclaration;
+    previousCssText?: string;
+    assignedCssText?: unknown;
+  },
 ) => void;
 
 const listenersByPrototype = new WeakMap<object, Set<RuleChangeListener>>();
+const namedRulePrototypes = new WeakSet<object>();
 
 function subscribe(
   prototype: object,
@@ -16,9 +20,8 @@ function subscribe(
     const callbacks = new Set<RuleChangeListener>();
     listenersByPrototype.set(prototype, callbacks);
     listeners = callbacks;
-    install((sheet, declaration, assignedCssText) => {
-      for (const callback of callbacks)
-        callback(sheet, declaration, assignedCssText);
+    install((sheet, change) => {
+      for (const callback of callbacks) callback(sheet, change);
     });
   }
   listeners.add(listener);
@@ -26,32 +29,63 @@ function subscribe(
 }
 
 /** Chromium also exposes CSS properties as Web IDL named properties. */
-function watchNamedProperties(
-  prototype: CSSStyleDeclaration,
-  sample: CSSStyleDeclaration,
+export function prepareStylesheetRuleDeclarations(
+  view: Window & typeof globalThis,
 ): void {
-  const { getPropertyValue, setProperty } = prototype;
+  const declarations = view.CSSStyleDeclaration?.prototype;
+  if (
+    view.CSSStyleProperties ||
+    !declarations ||
+    !Object.getOwnPropertyDescriptor(declarations, 'parentRule')?.get
+  )
+    return;
+
+  const rulePrototype = view.CSSStyleRule?.prototype;
+  if (!rulePrototype || namedRulePrototypes.has(rulePrototype)) return;
+  const descriptor = Object.getOwnPropertyDescriptor(rulePrototype, 'style');
+  if (!descriptor?.configurable || !descriptor.get) return;
+
+  const getStyle = descriptor.get;
+  const sample = view.document.createElement('div').style;
+  const { getPropertyValue } = declarations;
+  const properties: PropertyDescriptorMap = {};
   for (const name of Object.getOwnPropertyNames(sample)) {
-    if (name in prototype) continue;
+    if (name in declarations) continue;
     const kebab = name.replace(
       /[A-Z]/g,
       (letter) => `-${letter.toLowerCase()}`,
     );
     const property = `-${kebab}` in sample ? `-${kebab}` : kebab;
     for (const alias of new Set([name, property])) {
-      if (!(alias in sample) || alias in prototype) continue;
-      Object.defineProperty(prototype, alias, {
+      const native = Object.getOwnPropertyDescriptor(sample, alias);
+      if (!native?.configurable || alias in declarations) continue;
+      properties[alias] = {
         configurable: true,
-        enumerable: true,
+        enumerable: native.enumerable,
         get(this: CSSStyleDeclaration) {
           return getPropertyValue.call(this, property);
         },
         set(this: CSSStyleDeclaration, value: string) {
-          setProperty.call(this, property, value);
+          declarations.setProperty.call(this, property, value);
         },
-      });
+      };
     }
   }
+  const watched = new WeakSet<CSSStyleDeclaration>();
+  Object.defineProperty(rulePrototype, 'style', {
+    ...descriptor,
+    get(this: CSSStyleRule) {
+      const style: CSSStyleDeclaration = getStyle.call(this);
+      if (!watched.has(style) && Object.isExtensible(style)) {
+        // Leave Chromium's native named properties on inline and computed
+        // styles alone. Defining aliases on the shared prototype masks them.
+        Object.defineProperties(style, properties);
+        watched.add(style);
+      }
+      return style;
+    },
+  });
+  namedRulePrototypes.add(rulePrototype);
 }
 
 /** CSSOM rule changes do not produce DOM mutation records. */
@@ -117,11 +151,17 @@ export function watchStylesheetRuleChanges(
       subscribe(prototype, listener, (notify) => {
         const changed = (
           declaration: CSSStyleDeclaration,
+          previousCssText?: string,
           assignedCssText?: unknown,
         ) => {
           const sheet = declaration.parentRule?.parentStyleSheet;
-          if (sheet) notify(sheet, declaration, assignedCssText);
+          if (sheet)
+            notify(sheet, { declaration, previousCssText, assignedCssText });
         };
+        const previousText = (style: CSSStyleDeclaration) =>
+          'happyDOM' in view && style.parentRule?.parentStyleSheet
+            ? style.cssText
+            : undefined;
         for (const [name, descriptor] of Object.entries(
           Object.getOwnPropertyDescriptors(prototype),
         )) {
@@ -131,7 +171,11 @@ export function watchStylesheetRuleChanges(
               ...descriptor,
               set(this: CSSStyleDeclaration, value: unknown) {
                 setter.call(this, value);
-                changed(this, name === 'cssText' ? value : undefined);
+                changed(
+                  this,
+                  undefined,
+                  name === 'cssText' ? value : undefined,
+                );
               },
             });
           } else if (name === 'setProperty' || name === 'removeProperty') {
@@ -139,26 +183,18 @@ export function watchStylesheetRuleChanges(
             Object.defineProperty(prototype, name, {
               ...descriptor,
               value(this: CSSStyleDeclaration, ...args: unknown[]) {
+                const before = previousText(this);
                 const result: unknown = Reflect.apply(method, this, args);
-                changed(this);
+                changed(this, before);
                 return result;
               },
             });
           }
         }
-        if (
-          !properties &&
-          declarations &&
-          Object.getOwnPropertyDescriptor(declarations, 'parentRule')?.get
-        ) {
-          watchNamedProperties(
-            declarations,
-            view.document.createElement('div').style,
-          );
-        }
       }),
     );
   }
+  prepareStylesheetRuleDeclarations(view);
 
   return () => {
     for (const listeners of subscriptions) listeners.delete(listener);

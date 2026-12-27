@@ -671,38 +671,49 @@ it('recomputes styles after editing CSS rule declarations (#1084)', async () => 
   const session = await openPlaySession({
     trusted: true,
     html: storyHtml({
-      StoryVariables: '$displays = window.displays',
+      StoryVariables: '$styles = window.styles',
       Start: 'Start',
     }).replace(
       '<body>',
       `<head>
         <style>
           .probe { display: block }
-          @media screen { .probe { display: inline } }
+          @media screen {
+            .probe { color: blue; color: var(--missing); display: inline }
+          }
         </style>
         <script>
           const target = document.head.appendChild(document.createElement('span'));
           target.className = 'probe';
-          const display = () => getComputedStyle(target).display;
-          window.displays = [display()];
+          const read = () => {
+            const { color, display } = getComputedStyle(target);
+            return [display, color];
+          };
+          window.styles = [read()];
           const sheet = document.querySelector('style').sheet;
           const declarations = sheet.cssRules[1].cssRules[0].style;
           declarations.setProperty('display', 'none');
-          window.displays.push(display());
+          window.styles.push(read());
           declarations.removeProperty('display');
-          window.displays.push(display());
-          declarations.cssText = 'display: flex';
-          window.displays.push(display());
+          window.styles.push(read());
+          declarations.cssText = 'color: red; color: var(--missing); display: flex';
+          window.styles.push(read());
           declarations.display = 'grid';
-          window.displays.push(display());
+          window.styles.push(read());
           target.remove();
         </script>
       </head><body>`,
     ),
   });
   try {
-    expect(await session.get(['displays'])).toEqual({
-      displays: ['inline', 'none', 'block', 'flex', 'grid'],
+    expect(await session.get(['styles'])).toEqual({
+      styles: [
+        ['inline', 'blue'],
+        ['none', 'blue'],
+        ['block', 'blue'],
+        ['flex', 'red'],
+        ['grid', 'red'],
+      ],
     });
   } finally {
     await session.close();
