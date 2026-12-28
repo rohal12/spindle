@@ -393,6 +393,32 @@ it('keeps select type-ahead when printable shortcuts are rebound (#1111)', async
   expect(await page.locator('body').getAttribute('data-loaded')).toBeNull();
 });
 
+it('preserves select navigation while unrelated save shortcuts still work (#1133)', async () => {
+  await boot({
+    Start:
+      '<select id="flavor" size="2"><option selected>Vanilla</option><option>Chocolate</option></select>',
+  });
+  await page.evaluate(async () => {
+    await Story.save();
+    Story.config.quickSaveKey = 'ArrowDown';
+    Story.config.quickLoadKey = 'ArrowUp';
+    Story.on('beforesave', () => (document.body.dataset.saved = 'true'));
+    Story.on('beforeload', () => (document.body.dataset.loaded = 'true'));
+  });
+  const select = page.locator('#flavor');
+  await select.press('ArrowDown');
+  expect(await select.inputValue()).toBe('Chocolate');
+  await select.press('ArrowUp');
+  expect(await select.inputValue()).toBe('Vanilla');
+  expect(await page.locator('body').getAttribute('data-saved')).toBeNull();
+  expect(await page.locator('body').getAttribute('data-loaded')).toBeNull();
+  await page.evaluate(() => {
+    Story.config.quickSaveKey = 'F6';
+  });
+  await select.press('F6');
+  expect(await page.locator('body').getAttribute('data-saved')).toBe('true');
+});
+
 it('preserves shortcut keystrokes in a closed editor attached by a head script (#1052)', async () => {
   await boot(
     { Start: 'Ready' },

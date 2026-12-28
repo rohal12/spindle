@@ -2,6 +2,7 @@
 // JavaScript so source checkouts and the published package can both load it
 // directly, without a transpiler or experimental VM-module flags.
 import { readFile } from 'node:fs/promises';
+import { MIMEType } from 'node:util';
 import { parse } from 'acorn';
 
 /** @type {Map<string, { source: string, base: string }>} */
@@ -142,7 +143,45 @@ function mappedSpecifier(name, base, allowPrefix) {
   return remap(imports, name, allowPrefix);
 }
 
-/** @type {Map<string, Promise<{ url: string, source: string }>>} */
+// JavaScript MIME type essences accepted for browser modules.
+const javascriptMimes = new Set([
+  'application/ecmascript',
+  'application/javascript',
+  'application/x-ecmascript',
+  'application/x-javascript',
+  'text/ecmascript',
+  'text/javascript',
+  'text/javascript1.0',
+  'text/javascript1.1',
+  'text/javascript1.2',
+  'text/javascript1.3',
+  'text/javascript1.4',
+  'text/javascript1.5',
+  'text/jscript',
+  'text/livescript',
+  'text/x-ecmascript',
+  'text/x-javascript',
+]);
+
+/** @param {string | null} contentType */
+function moduleFormat(contentType) {
+  if (!contentType) return undefined;
+  let mime;
+  try {
+    mime = new MIMEType(contentType);
+  } catch {
+    return undefined;
+  }
+  if (javascriptMimes.has(mime.essence)) return 'javascript';
+  if (
+    mime.essence === 'application/json' ||
+    mime.essence === 'text/json' ||
+    mime.subtype.endsWith('+json')
+  )
+    return 'json';
+}
+
+/** @type {Map<string, Promise<{ url: string, source: string, contentType: string | null }>>} */
 const fetched = new Map();
 
 /** @param {string} url */
@@ -158,7 +197,11 @@ function fetchModule(url) {
       // A redirected module's imports are relative to its final URL.
       const finalUrl = new URL(response.url);
       if (!finalUrl.hash) finalUrl.hash = new URL(url).hash;
-      const result = { url: finalUrl.href, source: await response.text() };
+      const result = {
+        url: finalUrl.href,
+        source: await response.text(),
+        contentType: response.headers.get('content-type'),
+      };
       fetched.set(result.url, Promise.resolve(result));
       return result;
     })();
@@ -192,6 +235,7 @@ async function prepareGraph(url, seen) {
   if (source === undefined) {
     if (/^https?:/i.test(url)) {
       const module = await fetchModule(url);
+      if (moduleFormat(module.contentType) !== 'javascript') return;
       source = module.source;
       url = module.url;
     } else if (url.startsWith('file:'))
@@ -215,7 +259,18 @@ async function prepareGraph(url, seen) {
         node.source
       ) {
         const entry = storySpecifier(node.source.value, url);
-        if (entry.browserDependency) return prepareGraph(entry.url, seen);
+        if (!entry.browserDependency) return;
+        const json = node.attributes?.some(
+          ({ key, value }) =>
+            (key.type === 'Identifier' ? key.name : key.value) === 'type' &&
+            value.value === 'json',
+        );
+        if (json) {
+          // Cache HTTP JSON for the loader without parsing it as JavaScript.
+          if (/^https?:/i.test(entry.url)) return fetchModule(entry.url);
+          return;
+        }
+        return prepareGraph(entry.url, seen);
       }
     }),
   );
@@ -265,10 +320,13 @@ export async function load(url, context, nextLoad) {
   }
   if (authored.has(url) && /^https?:/i.test(url)) {
     const module = await fetchModule(url);
-    const mime =
-      context.importAttributes.type === 'json'
-        ? 'application/json'
-        : 'text/javascript';
+    const type =
+      context.importAttributes.type === 'json' ? 'json' : 'javascript';
+    if (moduleFormat(module.contentType) !== type)
+      throw new TypeError(
+        `spindle: Invalid MIME type for ${type} module ${url}: ${module.contentType ?? '(missing)'}`,
+      );
+    const mime = type === 'json' ? 'application/json' : 'text/javascript';
     // Use Node's loader to validate import attributes and select the native
     // translator. Keep the HTTP URL for import.meta.url and diagnostics.
     const loaded = await nextLoad(

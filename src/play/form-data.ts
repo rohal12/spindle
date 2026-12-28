@@ -213,6 +213,20 @@ export function installFormData(
 ) {
   const NativeFormData = FormData;
   const constructing = new WeakSet<HappyDom.HTMLFormElement>();
+  const isConstructing = (form: HappyDom.HTMLFormElement) =>
+    constructing.has(form[symbols.proxy] ?? form);
+  const imageCoordinates = new WeakMap<Submitter, readonly [number, number]>();
+
+  // Story code and Node's multipart APIs share the same File constructor.
+  // Let Happy DOM carry those files without converting their contents.
+  const { DataTransferItem, DataTransferItemList } = view;
+  const { add } = DataTransferItemList.prototype;
+  DataTransferItemList.prototype.add = function (item, type) {
+    if (!(item instanceof File)) return add.call(this, item, type);
+    const entry = new DataTransferItem(item as unknown as HappyDom.File);
+    this.push(entry);
+    return entry;
+  };
   const FormDataEvent = class FormDataEvent extends Event {
     #data: FormData;
 
@@ -254,8 +268,9 @@ export function installFormData(
         ) {
           if (control === submitter) {
             const prefix = name ? `${name}.` : '';
-            entries.append(`${prefix}x`, '0');
-            entries.append(`${prefix}y`, '0');
+            const [x, y] = imageCoordinates.get(submitter) ?? [0, 0];
+            entries.append(`${prefix}x`, String(x));
+            entries.append(`${prefix}y`, String(y));
           }
           continue;
         }
@@ -283,10 +298,12 @@ export function installFormData(
           for (const file of control.files) {
             entries.append(
               name,
-              new File([new Uint8Array(file[symbols.buffer])], file.name, {
-                type: file.type,
-                lastModified: file.lastModified,
-              }),
+              file instanceof File
+                ? file
+                : new File([new Uint8Array(file[symbols.buffer])], file.name, {
+                    type: file.type,
+                    lastModified: file.lastModified,
+                  }),
             );
           }
         } else if (
@@ -350,12 +367,12 @@ export function installFormData(
   });
   globalThis.FormData = StoryFormData;
 
-  return function submissionData(
+  function submissionData(
     element: HappyDom.HTMLFormElement,
     submitter?: Submitter | null,
   ): FormData | undefined {
     const form = element[symbols.proxy] ?? element;
-    if (constructing.has(form)) return undefined;
+    if (isConstructing(form)) return undefined;
     // A submit listener can move or remove the original button. Its
     // ownership was checked before dispatch and entries reflect the new tree.
     return collectEntries(
@@ -364,7 +381,9 @@ export function installFormData(
       submitter,
       new NativeFormData(),
     );
-  };
+  }
+
+  return { submissionData, isConstructing, imageCoordinates };
 }
 
 const formLineBreaks = (value: string) => value.replace(/\r\n|\r|\n/g, '\r\n');

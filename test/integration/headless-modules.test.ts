@@ -35,6 +35,9 @@ const sources: Record<string, string> = {
   '/assets/suspended.js': `await new Promise(resolve => { window.resumeModule = resolve; });`,
   '/assets/classic.js': `globalThis.headValue = 10;`,
   '/assets/classic-import.js': `globalThis.classicImport = import('./value.js').then(m => m.value);`,
+  '/assets/plain.js': 'globalThis.headValue = 17;',
+  '/assets/typed.js': 'globalThis.headValue = 17;',
+  '/assets/with-dependency.js': `import './missing-child.js';`,
   '/assets/config.json': '{"score":7}',
   '/assets/json.js': `import config from './config.json' with { type: 'json' };
     globalThis.headValue = config.score;`,
@@ -93,10 +96,16 @@ const server = createServer((req, res) => {
     return;
   }
   const source = sources[url];
+  const contentType =
+    url === '/assets/plain.js'
+      ? 'text/plain'
+      : url === '/assets/typed.js'
+        ? 'Application/JavaScript; charset=utf-8'
+        : url.endsWith('.json')
+          ? 'application/json'
+          : 'text/javascript';
   res.writeHead(source === undefined ? 404 : 200, {
-    'Content-Type': url.endsWith('.json')
-      ? 'application/json'
-      : 'text/javascript',
+    'Content-Type': contentType,
   });
   res.end(source ?? 'Missing module');
 });
@@ -375,6 +384,56 @@ it.each([
     }
   },
 );
+
+it('loads HTTP modules with JavaScript MIME parameters (#1134)', async () => {
+  const session = await openPlaySession({
+    trusted: true,
+    html: html('<script type="module" src="typed.js"></script>'),
+  });
+  try {
+    expect((await session.observe()).text).toBe('Health: 17');
+  } finally {
+    await session.close();
+  }
+});
+
+it.each([
+  '<script type="module" src="plain.js"></script>',
+  '<script type="module">import "./plain.js";</script>',
+  '<script type="module">await import("./plain.js");</script>',
+  '<script type="module">import "./plain.js" with { type: "json" };</script>',
+])('rejects HTTP modules served as plain text (#1134): %s', async (head) => {
+  await expect(
+    openPlaySession({ trusted: true, html: html(head) }),
+  ).rejects.toThrow(/Invalid MIME type.*plain\.js: text\/plain/);
+});
+
+it('checks the requested JSON MIME type before traversing dependencies (#1134)', async () => {
+  await expect(
+    openPlaySession({
+      trusted: true,
+      html: html(
+        `<script type="module" async>import './with-dependency.js' with { 'type': 'json' };</script>`,
+      ),
+    }),
+  ).rejects.toThrow(/Invalid MIME type for json module.*with-dependency\.js/);
+  expect(requests).not.toContain('/assets/missing-child.js');
+});
+
+it('preloads JSON dependencies of async modules (#1134)', async () => {
+  const session = await openPlaySession({
+    trusted: true,
+    html: html(`
+      <script>window.addEventListener('load', () => Story.set('health', window.headValue));</script>
+      <script type="module" async src="json.js"></script>
+    `),
+  });
+  try {
+    expect((await session.observe()).text).toBe('Health: 7');
+  } finally {
+    await session.close();
+  }
+});
 
 it.each([
   [

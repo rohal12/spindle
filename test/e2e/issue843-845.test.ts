@@ -179,3 +179,52 @@ it('saves the game loaded through the Saves dialog when both actions are queued 
     }),
   ).toEqual({ loaded: 'Hall', saved: 'Hall', playthrough: loadedPlaythrough });
 });
+
+it.each(['+ New Save', 'Save Here'])(
+  'captures the loaded game when %s is queued behind a load (#1127)',
+  async (label) => {
+    await boot({ Start: 'Ready', Hall: 'The hall' });
+    await page.evaluate(async () => {
+      Story.goto('Hall');
+      await Story.waitForActions();
+      await Story.save('hall');
+      Story.restart();
+      await Story.waitForActions();
+      await Story.save('outgoing');
+      Story.on('beforesave', () => {
+        document.body.dataset.savedPassage = Story.passage;
+      });
+    });
+    await page.getByRole('button', { name: 'Saves', exact: true }).click();
+    const manager = page.locator('.save-manager');
+    await manager.getByRole('button', { name: 'Save', exact: true }).click();
+    await manager
+      .getByRole('button', { name: label, exact: true })
+      .evaluate(async (button: HTMLButtonElement) => {
+        const loading = Story.load('hall');
+        button.click();
+        await loading;
+      });
+    const current = manager.locator('.playthrough-group').filter({
+      has: page.getByText('(current)', { exact: false }),
+    });
+    await expect
+      .poll(() =>
+        current.locator('.save-slot-meta span:first-child').allTextContents(),
+      )
+      .toEqual(['Hall', 'Hall']);
+    expect(await page.locator('body').getAttribute('data-saved-passage')).toBe(
+      'Hall',
+    );
+    if (label === 'Save Here') {
+      expect(
+        await page.evaluate(async () => ({
+          passage: (await Story.getSaveInfo('outgoing'))?.passage,
+          samePlaythrough:
+            (await Story.exportSave('outgoing'))?.save.meta.playthroughId ===
+            (await Story.exportSave('hall'))?.save.meta.playthroughId,
+        })),
+      ).toEqual({ passage: 'Hall', samePlaythrough: true });
+    }
+  },
+);

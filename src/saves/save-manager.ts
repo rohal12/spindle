@@ -25,6 +25,8 @@ import { deepClone } from '../structural';
 import { emit } from '../event-emitter';
 import { withoutDraws } from '../prng';
 
+export type SavePayloadSource = SavePayload | (() => Promise<SavePayload>);
+
 type TitleGenerator = (payload: SavePayload) => string;
 
 let titleGenerator: TitleGenerator | null = null;
@@ -401,10 +403,16 @@ export const createSave = queued(createSaveNow);
 async function createSaveNow(
   ifid: string,
   playthroughPromise: string | PromiseLike<string>,
-  payload: SavePayload,
+  payload: SavePayloadSource,
   custom: Record<string, unknown> = {},
 ): Promise<SaveRecord> {
-  const record = await newSaveRecord(ifid, playthroughPromise, payload, custom);
+  const captured = typeof payload === 'function' ? await payload() : payload;
+  const record = await newSaveRecord(
+    ifid,
+    playthroughPromise,
+    captured,
+    custom,
+  );
   await (await getBackend()).putSave(record);
   // Save dialogs open in other tabs list it (#445)
   announceSlots(ifid);
@@ -458,10 +466,11 @@ export const overwriteSave = queued(overwriteSaveNow);
 
 async function overwriteSaveNow(
   saveId: string,
-  payload: SavePayload,
+  payload: SavePayloadSource,
   custom?: Record<string, unknown>,
   playthroughPromise?: string | PromiseLike<string>,
 ): Promise<SaveRecord | undefined> {
+  const captured = typeof payload === 'function' ? await payload() : payload;
   const requested = await playthroughPromise;
   const backend = await getBackend();
   const existing = await backend.getSave(saveId);
@@ -478,11 +487,11 @@ async function overwriteSaveNow(
       title:
         existing.meta.userTitle === true
           ? existing.meta.title
-          : generateTitle(payload),
-      passage: payload.passage,
+          : generateTitle(captured),
+      passage: captured.passage,
       custom: { ...legacyCustom(existing.meta.custom), ...custom },
     },
-    payload,
+    captured,
   );
   await backend.putSave(updated);
   // The saves listed elsewhere (open dialogs) are out of date (#428)
@@ -903,7 +912,7 @@ function toSaveInfo(record: SaveRecord, slot?: string): SaveInfo {
 export async function quickSave(
   ifid: string,
   playthroughId: string | PromiseLike<string>,
-  payload: SavePayload | (() => Promise<SavePayload>),
+  payload: SavePayloadSource,
   slot?: string,
   custom?: Record<string, unknown>,
 ): Promise<SaveRecord> {

@@ -53,9 +53,8 @@ async function boot(
 // time laying out tens of thousands of offscreen lines.
 const skipLayout = `document.head.appendChild(Object.assign(document.createElement('style'), {textContent: '.passage { display: none; }'}));`;
 
-// Each of these takes 13-18 s alone, so the 30 s defaults fail them when the
-// runner is busy (#848's CI, a local full e2e run). Nearly all of that time
-// is the page load, which has its own 30 s default in Playwright.
+// On busy runners both navigation and initial rendering can exceed
+// Playwright's 30 s default. Let both use the test's timeout.
 const WIDE_TIMEOUT = 90_000;
 
 it.each([false, true])(
@@ -70,7 +69,10 @@ it.each([false, true])(
       skipLayout,
       WIDE_TIMEOUT,
     );
-    await page.waitForSelector('.passage em', { state: 'attached' });
+    await page.waitForSelector('.passage em', {
+      state: 'attached',
+      timeout: WIDE_TIMEOUT,
+    });
     expect(await page.locator('.passage em').count()).toBe(70_000);
     expect(await page.locator('.error').count()).toBe(0);
   },
@@ -89,7 +91,10 @@ it.each([false, true])(
       skipLayout,
       WIDE_TIMEOUT,
     );
-    await page.waitForSelector('.passage br', { state: 'attached' });
+    await page.waitForSelector('.passage br', {
+      state: 'attached',
+      timeout: WIDE_TIMEOUT,
+    });
     expect(await page.locator('.passage br').count()).toBe(150_000);
     expect(await page.locator('.error').count()).toBe(0);
   },

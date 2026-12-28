@@ -23,6 +23,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- New Save and Save Here capture the loaded passage and playthrough when queued behind a load (#1127).
+- Packaged forms validate associated radio groups, suppress disabled submit-button activation, and honor explicit form owners (#1128, #1129, #1135).
+- Packaged `requestSubmit()` skips detached forms and ignores reentrant requests during validation, `submit`, and `formdata` (#1130, #1131).
+- Packaged play accepts authored files in `DataTransfer` and preserves image submit click coordinates (#1132, #1136).
+- Focused selects keep native navigation keys when they overlap with Quick Save or Quick Load shortcuts (#1133).
+- Packaged play enforces HTTP module MIME types (#1134).
+
 - Slot saves queued after a load from the Saves dialog capture the loaded passage and playthrough (#1123).
 - Packaged play normalizes form methods, resolves actions against the live document base, and submits to named iframes (#1118, #1119, #1125).
 - Packaged form submission checks explicit submitter ownership, skips fieldset-disabled controls during validation, and activates image submit buttons. Edits to a retained `formdata` event after dispatch no longer change the constructed `FormData` (#1120, #1121, #1122, #1124).
