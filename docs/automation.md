@@ -223,7 +223,11 @@ The optional compiler integration uses twee-ts 2.x. `happy-dom` provides the DOM
 
 In packaged play, relative `fetch()` URLs resolve against the current document base, including any authored `<base href>`. HTTP(S) requests use Node's fetch implementation.
 
-Native form submissions resolve relative actions against that same base. An omitted or empty action uses the story document URL. A form can submit to a named iframe, whose document loads independently of the story.
+`import.meta.resolve()` computes a module URL using the module's base and the story's import map without fetching the target.
+
+Native form submissions resolve relative actions against the document base. An omitted or empty action uses the story document URL. A form can submit to a named iframe, whose document loads independently of the story. A successful native `form.reset()` restores the default selections of multi-selects and clears file inputs.
+
+Stories can look up child iframes by index or name through `window.frames`. A same-origin child can use `parent` to access the story window.
 
 | Input                       | What happens                                                                                                             |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------ |

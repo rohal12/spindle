@@ -419,6 +419,32 @@ it('preserves select navigation while unrelated save shortcuts still work (#1133
   expect(await page.locator('body').getAttribute('data-saved')).toBe('true');
 });
 
+it('preserves native range and checkbox keys when save shortcuts overlap (#1140)', async () => {
+  await boot({
+    Start: '<input type="range" value="5" max="10"><input type="checkbox">',
+  });
+  await page.evaluate(async () => {
+    await Story.save();
+    Story.config.quickSaveKey = 'ArrowRight';
+    Story.config.quickLoadKey = ' ';
+    Story.on('beforesave', () => (document.body.dataset.saved = 'true'));
+    Story.on('beforeload', () => (document.body.dataset.loaded = 'true'));
+  });
+  const range = page.locator('input[type="range"]');
+  await range.press('ArrowRight');
+  expect(await range.inputValue()).toBe('6');
+  const checkbox = page.locator('input[type="checkbox"]');
+  await checkbox.press('Space');
+  expect(await checkbox.isChecked()).toBe(true);
+  expect(await page.locator('body').getAttribute('data-saved')).toBeNull();
+  expect(await page.locator('body').getAttribute('data-loaded')).toBeNull();
+  await page.evaluate(() => {
+    Story.config.quickSaveKey = 'F6';
+  });
+  await range.press('F6');
+  expect(await page.locator('body').getAttribute('data-saved')).toBe('true');
+});
+
 it('preserves shortcut keystrokes in a closed editor attached by a head script (#1052)', async () => {
   await boot(
     { Start: 'Ready' },

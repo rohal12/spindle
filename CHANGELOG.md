@@ -23,6 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- In packaged play, `import.meta.resolve()` resolves optional module URLs through the import map without requesting them (#1138).
+- Packaged form resets restore all default selections in multi-selects and clear file inputs (#1139, #1141).
+- Focused sliders and checkboxes keep their native keyboard controls when keys overlap with Quick Save or Quick Load shortcuts (#1140).
+- Packaged stories can find child iframes by index or name through `window.frames`, and same-origin child frames can access the story window through `parent` (#1142).
+
 - New Save and Save Here capture the loaded passage and playthrough when queued behind a load (#1127).
 - Packaged forms validate associated radio groups, suppress disabled submit-button activation, and honor explicit form owners (#1128, #1129, #1135).
 - Packaged `requestSubmit()` skips detached forms and ignores reentrant requests during validation, `submit`, and `formdata` (#1130, #1131).
