@@ -37,6 +37,7 @@ const sources: Record<string, string> = {
   '/assets/classic-import.js': `globalThis.classicImport = import('./value.js').then(m => m.value);`,
   '/assets/plain.js': 'globalThis.headValue = 17;',
   '/assets/typed.js': 'globalThis.headValue = 17;',
+  '/assets/with-dependency.js': `import './missing-child.js';`,
   '/assets/config.json': '{"score":7}',
   '/assets/json.js': `import config from './config.json' with { type: 'json' };
     globalThis.headValue = config.score;`,
@@ -405,6 +406,33 @@ it.each([
   await expect(
     openPlaySession({ trusted: true, html: html(head) }),
   ).rejects.toThrow(/Invalid MIME type.*plain\.js: text\/plain/);
+});
+
+it('checks the requested JSON MIME type before traversing dependencies (#1134)', async () => {
+  await expect(
+    openPlaySession({
+      trusted: true,
+      html: html(
+        `<script type="module" async>import './with-dependency.js' with { 'type': 'json' };</script>`,
+      ),
+    }),
+  ).rejects.toThrow(/Invalid MIME type for json module.*with-dependency\.js/);
+  expect(requests).not.toContain('/assets/missing-child.js');
+});
+
+it('preloads JSON dependencies of async modules (#1134)', async () => {
+  const session = await openPlaySession({
+    trusted: true,
+    html: html(`
+      <script>window.addEventListener('load', () => Story.set('health', window.headValue));</script>
+      <script type="module" async src="json.js"></script>
+    `),
+  });
+  try {
+    expect((await session.observe()).text).toBe('Health: 7');
+  } finally {
+    await session.close();
+  }
 });
 
 it.each([

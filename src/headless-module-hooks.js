@@ -259,7 +259,18 @@ async function prepareGraph(url, seen) {
         node.source
       ) {
         const entry = storySpecifier(node.source.value, url);
-        if (entry.browserDependency) return prepareGraph(entry.url, seen);
+        if (!entry.browserDependency) return;
+        const json = node.attributes?.some(
+          ({ key, value }) =>
+            (key.type === 'Identifier' ? key.name : key.value) === 'type' &&
+            value.value === 'json',
+        );
+        if (json) {
+          // Cache HTTP JSON for the loader without parsing it as JavaScript.
+          if (/^https?:/i.test(entry.url)) return fetchModule(entry.url);
+          return;
+        }
+        return prepareGraph(entry.url, seen);
       }
     }),
   );
