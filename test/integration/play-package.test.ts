@@ -107,11 +107,16 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
         }, { once: true });
         document.addEventListener('DOMContentLoaded', () => {
           window.addEventListener('load', () => {
+            document.body.dispatchEvent(new Event('load'));
             observed.push(['after']);
             Story.set('result', observed);
-            window.onload = null;
+            const original = document.body.onload;
+            document.body.setAttribute('onload', 'window.replacementRan = true;');
+            observed.push(['replacement', document.body.onload === window.onload, window.onload !== original]);
+            document.body.dispatchEvent(new Event('load'));
+            document.body.removeAttribute('onload');
             window.addEventListener('load', event => {
-              Story.set('result', [...observed, ['synthetic', event.target === window]]);
+              Story.set('result', [...observed, ['synthetic', event.target === window, window.replacementRan === undefined]]);
             }, { once: true });
             queueMicrotask(() => window.dispatchEvent(new Event('load')));
           }, { once: true });
@@ -126,7 +131,8 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           ['head', true, true],
           ['body', true, true],
           ['after'],
-          ['synthetic', true],
+          ['replacement', true, true],
+          ['synthetic', true, true],
         ],
       });
     } finally {

@@ -221,6 +221,22 @@ describe('loading a save switches to its playthrough', () => {
       expect((await Story.getSaveInfo('b'))?.passage).toBe('Start');
     });
 
+    it('keeps the call-time random state when a pending slot is empty', async () => {
+      Story.prng.init('empty-slot', false);
+
+      const loaded = Story.load('empty');
+      const saved = Story.save('copy');
+      Story.random();
+      await Promise.all([loaded, saved]);
+
+      const { save } = (await Story.exportSave('copy'))!;
+      expect(decodeSavePayload(save.payload).prng).toEqual({
+        seed: 'empty-slot',
+        pull: 0,
+      });
+      expect(Story.prng.pull).toBe(1);
+    });
+
     it('a load issued right after a restart ends in the loaded playthrough', async () => {
       const first = state().playthroughId;
       Story.goto('Room');
@@ -261,7 +277,14 @@ describe('loading a save switches to its playthrough', () => {
     });
 
     it('a restart issued after a load wins over it', async () => {
-      const [first] = await saveThenRestart('a');
+      const first = state().playthroughId;
+      Story.prng.init('loaded-slot', false);
+      Story.set('hp', 42);
+      Story.goto('Room');
+      Story.random();
+      await Story.save('a');
+      Story.restart();
+      await resolvePlaythroughId();
       const afterload = vi.fn();
       Story.on('afterload', afterload);
 
@@ -278,6 +301,11 @@ describe('loading a save switches to its playthrough', () => {
       expect(Story.get('hp')).toBe(100);
       expect(afterload).not.toHaveBeenCalled();
       expect((await Story.getSaveInfo('b'))?.passage).toBe('Room');
+      const { save } = (await Story.exportSave('b'))!;
+      expect(decodeSavePayload(save.payload).prng).toEqual({
+        seed: 'loaded-slot',
+        pull: 0,
+      });
       expect(await groupOf(first)).toEqual([
         first,
         'Playthrough 1',

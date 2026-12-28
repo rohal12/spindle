@@ -199,11 +199,34 @@ function installResourceHandlers(
 /** Happy DOM calls IDL handlers after all listeners. Give load its own slot. */
 function orderWindowLoadHandler(
   view: HappyDomWindow,
+  body: HappyDomElement,
   symbols: typeof import('happy-dom').PropertySymbol,
 ): void {
-  // Suppress Happy DOM's own call, including its fallback to the IDL getter.
-  view[symbols.propertyEventListeners].set('onload', () => {});
+  // Suppress Happy DOM's IDL dispatch on both targets. The body's accessor
+  // reflects the window handler, which runs only on the window.
+  const ignoreLoad = () => {};
+  view[symbols.propertyEventListeners].set('onload', ignoreLoad);
+  body[symbols.propertyEventListeners].set('onload', ignoreLoad);
   Object.defineProperty(window, 'onload', orderedEventHandler(window, 'load'));
+
+  const onSetAttribute = body[symbols.onSetAttribute];
+  body[symbols.onSetAttribute] = (attribute, replaced) => {
+    onSetAttribute.call(body, attribute, replaced);
+    if (attribute.name === 'onload' && !attribute.namespaceURI) {
+      body[symbols.propertyEventListeners].set('onload', ignoreLoad);
+      window.onload = compileEventHandler(
+        'onload',
+        attribute.value ?? '',
+        document.baseURI,
+      );
+    }
+  };
+  const onRemoveAttribute = body[symbols.onRemoveAttribute];
+  body[symbols.onRemoveAttribute] = (attribute) => {
+    onRemoveAttribute.call(body, attribute);
+    if (attribute.name === 'onload' && !attribute.namespaceURI)
+      window.onload = null;
+  };
 }
 
 function happyDomSettings() {
@@ -1206,6 +1229,7 @@ export async function bootStory(options: BootStoryOptions): Promise<StoryAPI> {
       if (body.hasAttribute('onload'))
         orderWindowLoadHandler(
           view as unknown as HappyDomWindow,
+          body as unknown as HappyDomElement,
           PropertySymbol,
         );
       installHappyDomFormReset(view);

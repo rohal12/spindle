@@ -1857,6 +1857,7 @@ export const useStoryStore = create<StoryState>()(
       };
       const outgoing = get();
       const fallback = waitForLoad && snapshotBeforePendingLoad(get);
+      const outgoingPRNG = waitForLoad && snapshotPRNG();
       const save =
         waitForLoad && fallback
           ? write(async () => {
@@ -1868,22 +1869,25 @@ export const useStoryStore = create<StoryState>()(
                 // A later replacement can prevent the load from becoming live.
                 // Save the state the load would restore, without running hooks
                 // against the replacement game.
-                return superseded
-                  ? {
-                      ...loaded,
-                      variables:
-                        loadedEntryMoment(loaded)?.variables ??
-                        loaded.variables,
-                    }
-                  : captureSave(slot, custom, get().beginSave);
+                if (!superseded)
+                  return captureSave(slot, custom, get().beginSave);
+                const entry = loadedEntryMoment(loaded);
+                return {
+                  ...loaded,
+                  variables: entry?.variables ?? loaded.variables,
+                  prng: entry?.prng !== undefined ? entry.prng : loaded.prng,
+                };
               }
               // An empty or rejected load leaves the save with its original
               // snapshot if later author code has moved the game on.
               const current = get();
+              const currentPRNG = snapshotPRNG();
               return superseded ||
                 current.navigationId !== outgoing.navigationId ||
                 current.history !== outgoing.history ||
-                current.variables !== outgoing.variables
+                current.variables !== outgoing.variables ||
+                currentPRNG?.seed !== outgoingPRNG?.seed ||
+                currentPRNG?.pull !== outgoingPRNG?.pull
                 ? fallback()
                 : captureSave(slot, custom, current.beginSave);
             }).then(() => emitAfterSave(slot))
