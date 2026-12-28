@@ -8,7 +8,7 @@ import { readFile } from 'node:fs/promises';
 import type * as HappyDom from 'happy-dom';
 import type * as Headless from '../headless';
 import { errorMessage } from '../utils/error-message';
-import { installFormData } from './form-data';
+import { installFormData, prepareFormSubmission } from './form-data';
 import { loadOptional } from './optional';
 import { installWindowEvents } from './window-events';
 import type { Op, Ready, Reply, Request, WorkerData } from './protocol';
@@ -28,17 +28,17 @@ const data = workerData as WorkerData;
 
 /** Install happy-dom's DOM in the global environment Spindle runs in. */
 async function installDom(): Promise<void> {
-  const { Window, PropertySymbol } = await loadOptional<typeof HappyDom>(
-    'happy-dom',
-    'play sessions',
-  );
+  const { BrowserWindow, Window, PropertySymbol } = await loadOptional<
+    typeof HappyDom
+  >('happy-dom', 'play sessions');
   const window = new Window({
     url: data.documentUrl ?? 'http://localhost/',
     settings: {
       fetch: {
-        // Happy DOM's native stylesheet loader uses its own fetch.
         interceptor: {
           async beforeAsyncRequest({ request, window }) {
+            await prepareFormSubmission(request, window, PropertySymbol);
+            // Happy DOM's native stylesheet loader uses its own fetch.
             const url = new URL(request.url);
             if (url.protocol !== 'file:') return;
             try {
@@ -51,6 +51,9 @@ async function installDom(): Promise<void> {
       },
     },
   });
+  // Native navigation constructs the destination window from this reference.
+  // It must reuse the destination frame instead of creating a detached browser.
+  Object.defineProperty(window, 'constructor', { value: BrowserWindow });
   installWindowEvents(window);
   const global = globalThis as Record<string, unknown>;
   const source = window as unknown as Record<string, unknown>;

@@ -23,6 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Saves queued behind an empty or rejected load keep the original checkpoint and include changes from `beforesave` (#1110).
+- Rebound Quick Save and Quick Load keys preserve native select type-ahead (#1111).
+- Packaged forms report a null submitter for argumentless `requestSubmit()`, fire `formdata` on native submissions, and include generated direction and encoding entries (#1112, #1113, #1114).
+
 - Pending gameplay continues when a `beforeload` hook rejects a load (#1104).
 - Saves queued behind a load snapshot their custom metadata when called and let `beforesave` edit each save's copy (#1105).
 - Packaged play keeps programmatic window and body `load` handlers in registration order, including on a plain body (#1106).

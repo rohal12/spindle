@@ -119,6 +119,7 @@
     "@types/node": "^26.6.5",
     "@types/postcss-safe-parser": "5.0.4",
     "@types/react": "^19.3.0",
+    "@unicode/unicode-17.0.0": "2.1.1",
     "@vitest/coverage-v8": "^5.0.3",
     "codemirror": "^5.65.21",
     "fake-indexeddb": "^6.2.5",

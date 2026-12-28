@@ -368,6 +368,31 @@ it('types rebound shortcuts in an editor inside a closed shadow root (#1048)', a
   expect(await page.evaluate(() => Story.hasSave())).toBe(false);
 });
 
+it('keeps select type-ahead when printable shortcuts are rebound (#1111)', async () => {
+  await boot({
+    StoryVariables: '$fruit = "Apple"',
+    Start: [
+      '{#fruit listbox $fruit}{option "Apple"}{option "Banana"}{/listbox}',
+      '<select id="raw"><option>Apple</option><option>Cherry</option></select>',
+    ].join('\n'),
+  });
+  await page.evaluate(async () => {
+    await Story.save();
+    Story.config.quickSaveKey = 'b';
+    Story.config.quickLoadKey = 'c';
+    Story.on('beforesave', () => (document.body.dataset.saved = 'true'));
+    Story.on('beforeload', () => (document.body.dataset.loaded = 'true'));
+  });
+  await page.locator('#fruit').press('b');
+  await expect
+    .poll(() => page.evaluate(() => Story.get('fruit')))
+    .toBe('Banana');
+  await page.locator('#raw').press('c');
+  expect(await page.locator('#raw').inputValue()).toBe('Cherry');
+  expect(await page.locator('body').getAttribute('data-saved')).toBeNull();
+  expect(await page.locator('body').getAttribute('data-loaded')).toBeNull();
+});
+
 it('preserves shortcut keystrokes in a closed editor attached by a head script (#1052)', async () => {
   await boot(
     { Start: 'Ready' },

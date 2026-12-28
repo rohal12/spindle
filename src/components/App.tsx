@@ -46,6 +46,7 @@ export function App() {
           : origin;
       if (
         target instanceof HTMLTextAreaElement ||
+        (target instanceof HTMLSelectElement && [...e.key].length === 1) ||
         (target instanceof HTMLInputElement &&
           !nonTextInputs.has(target.type)) ||
         (target instanceof HTMLElement && target.isContentEditable)

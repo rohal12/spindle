@@ -124,6 +124,42 @@ describe('awaitable Story.save / deleteSave / load', () => {
     });
   });
 
+  it('includes queued save hooks in the original passage after an empty load (#1110)', async () => {
+    const before = vi.fn(() => Story.set('hp', 55));
+    Story.on('beforesave', before);
+    const load = Story.load('empty');
+    const save = Story.save('checkpoint');
+    Story.goto('Room');
+    await Promise.all([load, save]);
+
+    expect(before).toHaveBeenCalledExactlyOnceWith('checkpoint', undefined);
+    expect(Story.passage).toBe('Room');
+    await Story.load('checkpoint');
+    expect(Story.passage).toBe('Start');
+    expect(Story.get('hp')).toBe(55);
+  });
+
+  it('captures save hook writes after rejecting a load that changed a variable (#1110)', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await Story.save('other');
+    Story.set('hp', 80);
+    Story.goto('Room');
+    const off = Story.on('beforeload', () => {
+      Story.set('hp', 20);
+      throw new Error('load rejected');
+    });
+    Story.on('beforesave', () => Story.set('hp', 20));
+    const load = Story.load('other');
+    const save = Story.save('checkpoint');
+    await expect(load).rejects.toThrow('load rejected');
+    await save;
+    off();
+
+    await Story.load('checkpoint');
+    expect(Story.passage).toBe('Room');
+    expect(Story.get('hp')).toBe(20);
+  });
+
   it('rejects queued metadata that cannot round-trip through JSON', async () => {
     class Chapter {
       name = 'Home';
