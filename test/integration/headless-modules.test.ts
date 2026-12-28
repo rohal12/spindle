@@ -45,6 +45,10 @@ const sources: Record<string, string> = {
   '/selected/value.js': `export const value = 91;`,
   '/mapped/entry.js': `export { value } from 'feature';`,
   '/assets/async-entry.js': `import './async-module.js';`,
+  '/assets/resolve.js': `
+    const resolve = import.meta.resolve;
+    globalThis.resolvedUrls = [resolve('./optional.js'), resolve('optional'), resolve('../redirect.js')];
+  `,
 };
 const server = createServer((req, res) => {
   const url = req.url!;
@@ -470,6 +474,37 @@ it.each(['main.js', '../redirect.js'])(
     }
   },
 );
+
+it('resolves module URLs and import maps without requesting the resources (#1138)', async () => {
+  const start = requests.length;
+  const session = await openPlaySession({
+    trusted: true,
+    html: storyHtml({
+      StoryVariables: '$urls = window.resolvedUrls',
+      Start: 'Ready',
+    }).replace(
+      '<body>',
+      `<head><base href="${base}/assets/">
+        <script type="importmap">{"imports":{"optional":"./elsewhere.js"},"scopes":{"./resolve.js":{"optional":"./mapped-optional.js"}}}</script>
+        <script type="module" src="resolve.js"></script>
+        <script type="module">window.resolvedUrls.push(import.meta.resolve('./inline-optional.js'));</script>
+      </head><body>`,
+    ),
+  });
+  try {
+    expect(await session.get(['urls'])).toEqual({
+      urls: [
+        `${base}/assets/optional.js`,
+        `${base}/assets/mapped-optional.js`,
+        `${base}/redirect.js`,
+        `${base}/assets/inline-optional.js`,
+      ],
+    });
+    expect(requests.slice(start)).toEqual(['/assets/resolve.js']);
+  } finally {
+    await session.close();
+  }
+});
 
 it('resolves inline, dynamic and cyclic imports against their original URLs (#815)', async () => {
   const start = requests.length;

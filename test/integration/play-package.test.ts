@@ -1213,6 +1213,92 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
     }
   });
 
+  it('restores multi-select defaults and clears files only on a successful reset (#1139, #1141)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$states = []',
+        Start: `<form id="controls">
+          <select name="choices" multiple>
+            <option value="c">C</option>
+            <optgroup label="Defaults"><option value="a" selected>A</option><option value="b" selected>B</option></optgroup>
+          </select>
+          <select name="empty" multiple><option value="d">D</option></select>
+          <select name="elsewhere" form="other" multiple>
+            <option value="e" selected>E</option><option value="f">F</option>
+          </select>
+        </form>
+        <form id="other"></form>
+        <input name="attachment" type="file" form="controls">`,
+        StoryInit: `{do}Story.on('passagerender', () => {
+          const form = document.getElementById('controls');
+          const choices = form.querySelector('[name="choices"]');
+          const empty = form.querySelector('[name="empty"]');
+          const elsewhere = form.querySelector('[name="elsewhere"]');
+          const file = document.querySelector('input[type=file]');
+          const transfer = new DataTransfer();
+          transfer.items.add(new File(['contents'], 'fixture.txt', { type: 'text/plain' }));
+          file.files = transfer.files;
+          choices.selectedIndex = 0;
+          empty.selectedIndex = 0;
+          elsewhere.selectedIndex = 1;
+          const snapshot = () => {
+            const data = new FormData(form);
+            const attachment = data.get('attachment');
+            return [Array.from(choices.selectedOptions, option => option.value), choices.selectedIndex,
+              data.getAll('choices'), data.getAll('empty'), Array.from(file.files, item => item.name),
+              attachment.name, attachment.size, attachment.type,
+              new FormData(document.getElementById('other')).getAll('elsewhere')];
+          };
+          let notifications = 0;
+          form.addEventListener('reset', () => notifications++);
+          form.addEventListener('reset', event => event.preventDefault(), { once: true });
+          form.reset();
+          const cancelled = snapshot();
+          form.reset();
+          const restored = snapshot();
+          choices.options[1].removeAttribute('selected');
+          document.getElementById('other').reset();
+          Story.set('states', [cancelled, restored, notifications, choices.options[1].selected,
+            Array.from(elsewhere.selectedOptions, option => option.value)]);
+        });{/do}`,
+      }),
+    });
+    try {
+      expect(await session.get(['states'])).toEqual({
+        states: [
+          [
+            ['c'],
+            0,
+            ['c'],
+            ['d'],
+            ['fixture.txt'],
+            'fixture.txt',
+            8,
+            'text/plain',
+            ['f'],
+          ],
+          [
+            ['a', 'b'],
+            1,
+            ['a', 'b'],
+            [],
+            [],
+            '',
+            0,
+            'application/octet-stream',
+            ['f'],
+          ],
+          2,
+          false,
+          ['e'],
+        ],
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
   it('honors cancelled and uncancelled native form resets in packaged play (#1022)', async () => {
     const session = await openPlaySession({
       trusted: true,
@@ -1645,6 +1731,53 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
       expect((await s.observe()).text).toContain('Greeting: hi');
     } finally {
       await s.close();
+    }
+  });
+
+  it('exposes live iframe references and the same-origin story parent (#1142)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$frames = []',
+        Start: `<iframe name="preview" srcdoc="<p>Preview</p>"></iframe>`,
+        StoryInit: `{do}Story.on('passagerender', () => {
+            const iframe = document.querySelector('iframe');
+            const child = iframe.contentWindow;
+            window.storyMarker = 'Spindle';
+            const initial = [window.frames === window, window.frames.length,
+              window.frames[0] === child, window.frames.preview === child,
+              child.parent === window, child.top === window, child.parent.storyMarker];
+            const second = document.createElement('iframe');
+            second.name = 'second';
+            iframe.before(second);
+            child.name = 'renamed';
+            const updated = [window.frames.length, window.frames[0] === child,
+              window.frames[1] === second.contentWindow,
+              window.frames.renamed === child, window.frames.preview === undefined];
+            iframe.srcdoc = '<p>Changed</p>';
+            const navigated = [window.frames[0] === iframe.contentWindow,
+              window.frames[1] === second.contentWindow,
+              window.frames.renamed === iframe.contentWindow, iframe.contentWindow.parent === window];
+            iframe.remove();
+            const removed = [window.frames.length, window.frames[0] === second.contentWindow,
+              window.frames.renamed === undefined];
+            window.length = 42;
+            Story.set('frames', [initial, updated, navigated, removed, window.frames.length]);
+        });{/do}`,
+      }),
+    });
+    try {
+      expect(await session.get(['frames'])).toEqual({
+        frames: [
+          [true, 1, true, true, true, true, 'Spindle'],
+          [2, true, true, true, true],
+          [true, true, true, true],
+          [1, true, true],
+          42,
+        ],
+      });
+    } finally {
+      await session.close();
     }
   });
 

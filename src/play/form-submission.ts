@@ -39,6 +39,9 @@ export async function installFormSubmission(
     new WindowBrowserContext(window).getBrowserFrame();
   const frameElements = new WeakMap<Frame, Iframe>();
   const iframeFrames = new WeakMap<Iframe, Frame>();
+  // Happy DOM replaces the frame on srcdoc navigation. Keep the original
+  // attachment order until the iframe itself is disconnected.
+  const storyIframes = new Set<Iframe>();
 
   const iframe = view.HTMLIFrameElement.prototype;
   function trackFrame<Args extends (HappyDom.Attr | null)[]>(
@@ -57,6 +60,7 @@ export async function installFormSubmission(
       if (child) {
         frameElements.set(child, this);
         iframeFrames.set(this, child);
+        if (this[symbols.window] === view) storyIframes.add(this);
       }
       const frame = child ?? previousFrame;
       if (!frame || frame.closed) return;
@@ -74,6 +78,11 @@ export async function installFormSubmission(
   iframe[symbols.onRemoveAttribute] = trackFrame(
     iframe[symbols.onRemoveAttribute],
   );
+  const disconnect = iframe[symbols.disconnectedFromDocument];
+  iframe[symbols.disconnectedFromDocument] = function (this: Iframe) {
+    storyIframes.delete(this);
+    disconnect.call(this);
+  };
 
   // Happy DOM caches the Window exposed by an iframe's initial load. Form
   // navigation keeps the frame but replaces its Window and Document.
@@ -119,6 +128,82 @@ export async function installFormSubmission(
       },
     },
   });
+
+  function storyFrames() {
+    return Array.from(storyIframes).filter(
+      (element) =>
+        view.document.contains(element) && !iframeFrames.get(element)?.closed,
+    );
+  }
+
+  function frameWindow(key: PropertyKey) {
+    if (typeof key !== 'string' || !key) return undefined;
+    const children = storyFrames();
+    const element = /^(?:0|[1-9]\d*)$/.test(key)
+      ? children[Number(key)]
+      : children.find((element) => {
+          const window = element.contentWindow;
+          return (
+            key ===
+            (window instanceof BrowserWindow ? window.name : element.name)
+          );
+        });
+    return element?.contentWindow;
+  }
+
+  // Keep frames === window and expose live frame lookups behind existing
+  // window properties, including story globals with the same name.
+  Object.setPrototypeOf(
+    globalThis,
+    new Proxy(Object.getPrototypeOf(globalThis), {
+      get(target, key, receiver) {
+        return Reflect.has(target, key)
+          ? Reflect.get(target, key, receiver)
+          : frameWindow(key);
+      },
+      has(target, key) {
+        return Reflect.has(target, key) || !!frameWindow(key);
+      },
+    }),
+  );
+  Object.defineProperty(globalThis, 'length', {
+    configurable: true,
+    enumerable: true,
+    get: () => storyFrames().length,
+    set(value: unknown) {
+      Object.defineProperty(globalThis, 'length', {
+        configurable: true,
+        enumerable: true,
+        writable: true,
+        value,
+      });
+    },
+  });
+
+  // Keep Happy DOM's browsing contexts intact while making references back
+  // to the root resolve to the story global for same-origin descendants.
+  for (const key of ['parent', 'top'] as const) {
+    const descriptor = Object.getOwnPropertyDescriptor(
+      BrowserWindow.prototype,
+      key,
+    )!;
+    Object.defineProperty(BrowserWindow.prototype, key, {
+      ...descriptor,
+      get(this: HappyDom.BrowserWindow) {
+        const related = descriptor.get!.call(this);
+        if (related !== view || this === view) return related;
+        for (
+          let frame = frameFor(this);
+          frame?.parentFrame;
+          frame = frame.parentFrame
+        ) {
+          if (frameElements.get(frame)?.contentWindow !== frame.window)
+            return related;
+        }
+        return globalThis;
+      },
+    });
+  }
 
   function findNamedFrame(frame: Frame, name: string): Frame | undefined {
     if (frame.window.name === name) return frame;

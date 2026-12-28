@@ -5,6 +5,24 @@ import { readFile } from 'node:fs/promises';
 import { MIMEType } from 'node:util';
 import { parse } from 'acorn';
 
+// Node uses the same hook for import.meta.resolve() and an actual import.
+// Tag URL-only requests so they share the import map without loading modules.
+// Encode the loader instance URL as hex before embedding it in module source.
+const loaderInstance = Buffer.from(import.meta.url).toString('hex');
+const resolveOnlyPrefix = `spindle:resolve:${loaderInstance}:`;
+const installMetaResolve = `import.meta.resolve = ((resolve) => (specifier) => resolve("${resolveOnlyPrefix}" + \`\${specifier}\`))(import.meta.resolve);`;
+
+/** @param {string} source @param {string} [base] */
+function initializeMeta(source, base) {
+  const hashbang = /^#![^\r\n\u2028\u2029]*(?:\r\n|[\r\n\u2028\u2029]|$)/.exec(
+    source,
+  )?.[0];
+  const assignment = base ? `import.meta.url = ${JSON.stringify(base)};` : '';
+  const start = hashbang?.length ?? 0;
+  const separator = hashbang && start === source.length ? '\n' : '';
+  return `${source.slice(0, start)}${separator}${assignment}${installMetaResolve}${source.slice(start)}`;
+}
+
 /** @type {Map<string, { source: string, base: string }>} */
 const inline = new Map();
 /** @type {Set<string>} */
@@ -284,6 +302,14 @@ async function prepareGraph(url, seen) {
 export async function resolve(specifier, context, nextResolve) {
   const parent = context.parentURL;
   const fromStory = parent !== undefined && authored.has(parent);
+  if (fromStory && specifier.startsWith(resolveOnlyPrefix)) {
+    const { url, browserDependency } = storySpecifier(
+      specifier.slice(resolveOnlyPrefix.length),
+      parent,
+    );
+    if (browserDependency) return { url, shortCircuit: true };
+    return nextResolve(url, context);
+  }
   const { url, browserDependency } = fromStory
     ? storySpecifier(specifier, parent)
     : { url: specifier, browserDependency: false };
@@ -305,16 +331,9 @@ export async function resolve(specifier, context, nextResolve) {
 export async function load(url, context, nextLoad) {
   const entry = inline.get(url);
   if (entry) {
-    const hashbang =
-      /^#![^\r\n\u2028\u2029]*(?:\r\n|[\r\n\u2028\u2029]|$)/.exec(
-        entry.source,
-      )?.[0];
-    const assignment = `import.meta.url = ${JSON.stringify(entry.base)};\n`;
     return {
       format: 'module',
-      source: hashbang
-        ? `${hashbang}${hashbang.length === entry.source.length ? '\n' : ''}${assignment}${entry.source.slice(hashbang.length)}`
-        : assignment + entry.source,
+      source: initializeMeta(entry.source, entry.base),
       shortCircuit: true,
     };
   }
@@ -330,7 +349,7 @@ export async function load(url, context, nextLoad) {
     // Use Node's loader to validate import attributes and select the native
     // translator. Keep the HTTP URL for import.meta.url and diagnostics.
     const loaded = await nextLoad(
-      `data:${mime},${encodeURIComponent(module.source)}`,
+      `data:${mime},${encodeURIComponent(type === 'javascript' ? initializeMeta(module.source) : module.source)}`,
       context,
     );
     return {
@@ -338,5 +357,17 @@ export async function load(url, context, nextLoad) {
       responseURL: url,
     };
   }
-  return nextLoad(url, context);
+  const loaded = await nextLoad(url, context);
+  if (
+    authored.has(url) &&
+    loaded.format === 'module' &&
+    loaded.source != null
+  ) {
+    const source =
+      typeof loaded.source === 'string'
+        ? loaded.source
+        : Buffer.from(loaded.source).toString('utf8');
+    return { ...loaded, source: initializeMeta(source) };
+  }
+  return loaded;
 }

@@ -8,32 +8,43 @@ import { RuntimeErrors } from './RuntimeErrors';
 import { quickLoad, quickSave } from '../quick-actions';
 import { shadowActiveElement } from '../utils/shadow-attachments';
 
-const nonTextInputs = new Set([
-  'button',
-  'checkbox',
-  'color',
-  'file',
-  'hidden',
-  'image',
-  'radio',
-  'range',
-  'reset',
-  'submit',
-]);
+const arrowKeys = new Set(['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight']);
+const rangeKeys = new Set([...arrowKeys, 'Home', 'End', 'PageDown', 'PageUp']);
+const selectNavigationKeys = new Set([...rangeKeys, 'Enter', 'Escape', 'F4']);
 
-const selectNavigationKeys = new Set([
-  'ArrowDown',
-  'ArrowUp',
-  'ArrowLeft',
-  'ArrowRight',
-  'End',
-  'Home',
-  'PageDown',
-  'PageUp',
-  'Enter',
-  'Escape',
-  'F4',
-]);
+function usesNativeControlKey(target: EventTarget | null, key: string) {
+  const activates = key === ' ' || key === 'Enter';
+  if (target instanceof HTMLInputElement) {
+    switch (target.type) {
+      case 'range':
+        return rangeKeys.has(key);
+      case 'radio':
+        return key === ' ' || arrowKeys.has(key);
+      case 'checkbox':
+        return key === ' ';
+      case 'button':
+      case 'color':
+      case 'file':
+      case 'image':
+      case 'reset':
+      case 'submit':
+        return activates;
+      case 'hidden':
+        return false;
+      default:
+        return true;
+    }
+  }
+  return (
+    target instanceof HTMLTextAreaElement ||
+    (target instanceof HTMLSelectElement &&
+      ([...key].length === 1 || selectNavigationKeys.has(key))) ||
+    (target instanceof HTMLElement && target.isContentEditable) ||
+    (target instanceof Element &&
+      ((target.matches('button, summary') && activates) ||
+        (target.matches('a[href], area[href]') && key === 'Enter')))
+  );
+}
 
 export function App() {
   const { storyData, currentPassage, nobr } = useStoryFields(
@@ -58,15 +69,7 @@ export function App() {
         origin instanceof Element
           ? (shadowActiveElement(origin) ?? origin)
           : origin;
-      if (
-        target instanceof HTMLTextAreaElement ||
-        (target instanceof HTMLSelectElement &&
-          ([...e.key].length === 1 || selectNavigationKeys.has(e.key))) ||
-        (target instanceof HTMLInputElement &&
-          !nonTextInputs.has(target.type)) ||
-        (target instanceof HTMLElement && target.isContentEditable)
-      )
-        return;
+      if (usesNativeControlKey(target, e.key)) return;
       e.preventDefault();
       action().catch(() => {});
     };

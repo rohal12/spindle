@@ -1228,14 +1228,14 @@ export async function bootStory(options: BootStoryOptions): Promise<StoryAPI> {
       const { PropertySymbol } = happyDom;
       const doc = document as unknown as HappyDomWindow['document'];
       // Happy DOM needs its own window to resolve the browsing context.
-      const view = doc[PropertySymbol.defaultView] as unknown as Window &
-        typeof globalThis;
+      const domWindow = doc[PropertySymbol.defaultView]!;
+      const view = domWindow as unknown as Window & typeof globalThis;
       orderWindowLoadHandler(
-        view as unknown as HappyDomWindow,
+        domWindow as HappyDomWindow,
         body as unknown as HappyDomElement,
         PropertySymbol,
       );
-      installHappyDomFormReset(view);
+      installHappyDomFormReset(domWindow, PropertySymbol);
       invalidate = () => doc[PropertySymbol.clearComputedStyleCache]();
       await honorStylesheetCascade(document, view);
       honorStylesheetProperties(happyDom);
