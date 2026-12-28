@@ -43,6 +43,7 @@ import {
   captureSave,
   emitAfterSave,
   type SaveCapture,
+  type SavePayloadSource,
   loadSlotSave,
   loadSaveRecord,
   adoptPlaythrough,
@@ -1154,6 +1155,81 @@ function snapshotBeforePendingLoad(get: StoreGet): () => SavePayload {
   }
 }
 
+/** Capture and queue a player save, including any earlier pending load. */
+export async function saveCurrentGame(
+  write: (
+    playthrough: Promise<string>,
+    payload: SavePayloadSource,
+    metadata?: Record<string, unknown>,
+  ) => Promise<SaveRecord>,
+  {
+    slot,
+    custom,
+    onSaved,
+  }: {
+    slot?: string;
+    custom?: Record<string, unknown>;
+    onSaved?: () => void;
+  } = {},
+): Promise<void> {
+  const get = useStoryStore.getState;
+  // The playthrough current now, not when the write runs
+  const playthrough = resolvePlaythroughId();
+  const pending = pendingStoredLoad;
+  const waitForLoad =
+    pending &&
+    pending.replacement >= Math.max(latestStateApplied, preparingLoad ?? 0) &&
+    leavingPlaythrough?.generation !== playthroughGeneration
+      ? pending
+      : null;
+  const store = async (payload: SavePayloadSource, metadata = custom) => {
+    const saved = await write(playthrough, payload, metadata);
+    await followSavedPlaythrough(playthrough, saved);
+    onSaved?.();
+  };
+  const outgoing = get();
+  if (!waitForLoad)
+    return saveWithHooks(slot, custom, outgoing.beginSave, store);
+
+  const fallback = snapshotBeforePendingLoad(get);
+  const outgoingPRNG = snapshotPRNG();
+  // Deferred hooks get this save's copy of the caller's metadata.
+  // Keep unsupported types intact for the storage validation.
+  const metadata =
+    custom && deepClone({ ...custom }, { keepUnregistered: true });
+  await store(async () => {
+    const loaded = await waitForLoad.done;
+    const superseded = isStateReplacementSuperseded(waitForLoad.replacement);
+    if (loaded) {
+      // A later replacement can prevent the load from becoming live.
+      // Save the state the load would restore, without running hooks
+      // against the replacement game.
+      if (!superseded) return captureSave(slot, metadata, get().beginSave);
+      const entry = loadedEntryMoment(loaded);
+      return {
+        ...loaded,
+        variables: entry?.variables ?? loaded.variables,
+        prng: entry?.prng !== undefined ? entry.prng : loaded.prng,
+      };
+    }
+    // An empty or rejected load leaves the save with its original
+    // snapshot if later author code has moved the game on.
+    if (superseded) return fallback();
+    const current = get();
+    const currentPRNG = snapshotPRNG();
+    const movedOn =
+      current.navigationId !== outgoing.navigationId ||
+      current.history !== outgoing.history ||
+      current.variables !== outgoing.variables ||
+      currentPRNG?.seed !== outgoingPRNG?.seed ||
+      currentPRNG?.pull !== outgoingPRNG?.pull;
+    return captureSave(slot, metadata, () =>
+      current.beginSave(movedOn ? fallback : undefined),
+    );
+  }, metadata);
+  emitAfterSave(slot);
+}
+
 /**
  * A save whose `beforesave` hooks are running: the variables the hooks
  * started from, and the variable paths `Story.set` has written since.
@@ -1887,80 +1963,19 @@ export const useStoryStore = create<StoryState>()(
     save: (slot?: string, custom?: Record<string, unknown>) => {
       const { storyData } = get();
       if (!storyData) return Promise.resolve();
-      // The playthrough current now, not when the write runs
-      const playthrough = resolvePlaythroughId();
-      const pending = pendingStoredLoad;
-      const waitForLoad =
-        pending &&
-        pending.replacement >=
-          Math.max(latestStateApplied, preparingLoad ?? 0) &&
-        leavingPlaythrough?.generation !== playthroughGeneration
-          ? pending
-          : null;
-      const write = async (
-        payload: Parameters<typeof quickSave>[2],
-        metadata = custom,
-      ) => {
-        set((state) => {
-          state.saveError = null;
-        });
-        // Queued now, in call order with other storage operations.
-        const saved = await quickSave(
-          storyData.ifid,
-          playthrough,
-          payload,
-          slot,
-          metadata,
-        );
-        await followSavedPlaythrough(playthrough, saved);
-        recordKnownSave(set, slot, true);
-      };
-      const outgoing = get();
-      const fallback = waitForLoad && snapshotBeforePendingLoad(get);
-      const outgoingPRNG = waitForLoad && snapshotPRNG();
-      const save =
-        waitForLoad && fallback
-          ? (async () => {
-              // Deferred hooks get this save's copy of the caller's metadata.
-              // Keep unsupported types intact for the storage validation.
-              const metadata =
-                custom && deepClone({ ...custom }, { keepUnregistered: true });
-              await write(async () => {
-                const loaded = await waitForLoad.done;
-                const superseded = isStateReplacementSuperseded(
-                  waitForLoad.replacement,
-                );
-                if (loaded) {
-                  // A later replacement can prevent the load from becoming live.
-                  // Save the state the load would restore, without running hooks
-                  // against the replacement game.
-                  if (!superseded)
-                    return captureSave(slot, metadata, get().beginSave);
-                  const entry = loadedEntryMoment(loaded);
-                  return {
-                    ...loaded,
-                    variables: entry?.variables ?? loaded.variables,
-                    prng: entry?.prng !== undefined ? entry.prng : loaded.prng,
-                  };
-                }
-                // An empty or rejected load leaves the save with its original
-                // snapshot if later author code has moved the game on.
-                if (superseded) return fallback();
-                const current = get();
-                const currentPRNG = snapshotPRNG();
-                const movedOn =
-                  current.navigationId !== outgoing.navigationId ||
-                  current.history !== outgoing.history ||
-                  current.variables !== outgoing.variables ||
-                  currentPRNG?.seed !== outgoingPRNG?.seed ||
-                  currentPRNG?.pull !== outgoingPRNG?.pull;
-                return captureSave(slot, metadata, () =>
-                  current.beginSave(movedOn ? fallback : undefined),
-                );
-              }, metadata);
-              emitAfterSave(slot);
-            })()
-          : saveWithHooks(slot, custom, outgoing.beginSave, write);
+      const save = saveCurrentGame(
+        (playthrough, payload, metadata) => {
+          set({ saveError: null });
+          return quickSave(
+            storyData.ifid,
+            playthrough,
+            payload,
+            slot,
+            metadata,
+          );
+        },
+        { slot, custom, onSaved: () => recordKnownSave(set, slot, true) },
+      );
 
       return reported(save, 'spindle: failed to save', (err) =>
         set({ saveError: errorMessage(err, 'Failed to save') }),

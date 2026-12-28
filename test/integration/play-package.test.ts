@@ -71,6 +71,47 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
     }
   });
 
+  it('accepts authored files from DataTransfer in multipart requests (#1132)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        StoryInit: `{do}Story.on('passagerender', async (name, element) => {
+          const form = element.querySelector('form');
+          const transfer = new DataTransfer();
+          const file = new File([new Blob([new Uint8Array([0, 128, 255])])], 'photo.bin', {
+            type: 'application/x-photo',
+          });
+          const item = transfer.items.add(file);
+          form.querySelector('input').files = transfer.files;
+          const data = new FormData(form);
+          const request = new Request('/submit', { method: 'POST', body: data });
+          const decoded = (await request.formData()).get('upload');
+          Story.set('result', [
+            item.getAsFile() === file, data.get('upload') instanceof File,
+            decoded.name, decoded.type, [...new Uint8Array(await decoded.arrayBuffer())],
+          ]);
+        });{/do}`,
+        Start: '<form><input name="upload" type="file"></form>',
+      }),
+    });
+    try {
+      await vi.waitFor(async () => {
+        expect(await session.get(['result'])).toEqual({
+          result: [
+            true,
+            true,
+            'photo.bin',
+            'application/x-photo',
+            [0, 128, 255],
+          ],
+        });
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
   it('uses the DOM CloseEvent constructor and delivers its fields (#1101)', async () => {
     const session = await openPlaySession({
       trusted: true,
@@ -299,7 +340,172 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
     }
   });
 
-  it('activates image submitters and includes their coordinate entries (#1124)', async () => {
+  it('validates required radio groups across the form owner (#1128)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        StoryInit: `{do}Story.on('passagerender', (name, element) => {
+          const form = element.querySelector('form');
+          const external = element.querySelector('#external');
+          const result = [];
+          element.addEventListener('invalid', event => {
+            result.push([event.target.id, event.bubbles]);
+          }, true);
+          form.addEventListener('submit', event => {
+            event.preventDefault();
+            result.push([...new FormData(form)]);
+          });
+          form.requestSubmit();
+          external.checked = true;
+          form.requestSubmit();
+          form.querySelector('#first').setCustomValidity('Choose again');
+          form.requestSubmit();
+          Story.set('result', result);
+        });{/do}`,
+        Start: `<form id="owner">
+          <input id="first" type="radio" name="score" value="1">
+          <input id="required" type="radio" name="score" value="2" required>
+        </form>
+        <input id="external" type="radio" name="score" value="3" form="owner">
+        <input type="radio" name="score" value="4" checked>`,
+      }),
+    });
+    try {
+      expect(await session.get(['result'])).toEqual({
+        result: [
+          ['first', false],
+          ['required', false],
+          ['external', false],
+          [['score', '3']],
+          ['first', false],
+        ],
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('honors disabled fieldsets and explicit owners during submit clicks (#1129, #1135)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        StoryInit: `{do}Story.on('passagerender', (name, element) => {
+          const result = [];
+          for (const form of element.querySelectorAll('form')) {
+            form.addEventListener('submit', event => {
+              event.preventDefault();
+              result.push([form.id, event.submitter.id]);
+            });
+          }
+          for (const control of element.querySelectorAll('button, input')) {
+            control.addEventListener('click', () => result.push(control.id));
+            control.click();
+          }
+          result.push(element.querySelector('#foreign').form.id);
+          element.querySelector('#second').requestSubmit(element.querySelector('#disabled'));
+          Story.set('result', result);
+        });{/do}`,
+        Start: `<form id="first">
+          <fieldset disabled>
+            <legend><button id="legend" form="second">Send</button></legend>
+            <legend><input type="submit" id="later" form="second"></legend>
+            <button id="disabled" form="second">Disabled</button>
+            <input type="submit" id="disabled-input">
+          </fieldset>
+          <button id="foreign" form="second">Send to second form</button>
+          <input type="submit" id="foreign-input" form="second">
+        </form><form id="second"></form>`,
+      }),
+    });
+    try {
+      expect(await session.get(['result'])).toEqual({
+        result: [
+          'legend',
+          ['second', 'legend'],
+          'foreign',
+          ['second', 'foreign'],
+          'foreign-input',
+          ['second', 'foreign-input'],
+          'second',
+          ['second', 'disabled'],
+        ],
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('guards validation, submit and formdata against reentrant requests (#1130, #1131)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        StoryInit: `{do}Story.on('passagerender', (name, element) => {
+          const form = element.querySelector('#main');
+          const other = element.querySelector('#other');
+          const input = form.querySelector('input');
+          const button = form.querySelector('button');
+          const result = [];
+          input.addEventListener('invalid', () => {
+            result.push('invalid');
+            form.requestSubmit();
+          }, { once: true });
+          other.addEventListener('submit', event => {
+            event.preventDefault();
+            result.push('other');
+          });
+          form.addEventListener('submit', event => {
+            event.preventDefault();
+            result.push('submit');
+          });
+          form.addEventListener('submit', () => {
+            form.requestSubmit();
+            other.requestSubmit();
+            form.submit();
+          }, { once: true });
+          form.addEventListener('formdata', () => {
+            result.push('formdata');
+            form.requestSubmit();
+          }, { once: true });
+          form.requestSubmit();
+          input.value = 'yes';
+          form.requestSubmit();
+          form.addEventListener('formdata', () => form.requestSubmit(), { once: true });
+          new FormData(form);
+          form.requestSubmit(); // The canceled request must not retain the guard.
+          form.remove();
+          form.requestSubmit(button);
+          try {
+            form.requestSubmit(input);
+          } catch (error) {
+            result.push(error.name);
+          }
+          Story.set('result', result);
+        });{/do}`,
+        Start: `<form id="main" target="_blank" action="about:blank">
+          <input required><button>Send</button>
+        </form><form id="other"></form>`,
+      }),
+    });
+    try {
+      expect(await session.get(['result'])).toEqual({
+        result: [
+          'invalid',
+          'submit',
+          'other',
+          'formdata',
+          'submit',
+          'TypeError',
+        ],
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('activates image submitters and includes their coordinate entries (#1124, #1136)', async () => {
     const session = await openPlaySession({
       trusted: true,
       html: storyHtml({
@@ -315,6 +521,13 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           image.addEventListener('click', event => event.preventDefault(), { once: true });
           image.click();
           image.click();
+          image.dispatchEvent(new MouseEvent('click', {
+            bubbles: true, cancelable: true, clientX: 23, clientY: 34,
+          }));
+          image.dispatchEvent(new MouseEvent('click', {
+            bubbles: true, cancelable: true, offsetX: 7, offsetY: 9,
+          }));
+          form.requestSubmit(image);
           form.querySelector('#disabled').click();
           Story.set('result', result);
         });{/do}`,
@@ -328,15 +541,18 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
     try {
       expect(await session.get(['result'])).toEqual({
         result: [
+          ['0', '0'],
+          ['23', '34'],
+          ['7', '9'],
+          ['0', '0'],
+        ].map(([x, y]) => [
+          true,
           [
-            true,
-            [
-              ['place', 'Hall'],
-              ['map.x', '0'],
-              ['map.y', '0'],
-            ],
+            ['place', 'Hall'],
+            ['map.x', x],
+            ['map.y', y],
           ],
-        ],
+        ]),
       });
     } finally {
       await session.close();

@@ -8,8 +8,7 @@ import {
 } from 'preact/hooks';
 import {
   useStoryStore,
-  resolvePlaythroughId,
-  followSavedPlaythrough,
+  saveCurrentGame,
   loadFromSaveRecord,
   assertPassagesExist,
 } from '../../store';
@@ -25,7 +24,6 @@ import {
   exportSave,
   importSave,
   watchSlotChanges,
-  saveWithHooks,
   type PlaythroughGroup,
 } from '../../saves/save-manager';
 import { getBackendType } from '../../saves/storage';
@@ -84,10 +82,9 @@ export function SaveManagerContent({
 
   const closeDialog = useContext(DialogCloseContext);
 
-  const { storyData, playthroughId, beginSave } = useStoryFields(
+  const { storyData, playthroughId } = useStoryFields(
     'storyData',
     'playthroughId',
-    'beginSave',
   );
   const ifid = storyData?.ifid ?? '';
   // Saves held in memory only (no browser storage is available) are lost
@@ -185,15 +182,10 @@ export function SaveManagerContent({
   // Dialog saves are not slot saves, so the save hooks get no slot.
   const handleNewSave = async () => {
     if (!ifid) return;
-    // The playthrough current at the click, which a restart may have
-    // switched since this render
-    const playthrough = resolvePlaythroughId();
     try {
-      await saveWithHooks(undefined, undefined, beginSave, async (payload) => {
-        // Queued now, in call order with other storage operations
-        const saved = await createSave(ifid, playthrough, payload);
-        await followSavedPlaythrough(playthrough, saved);
-      });
+      await saveCurrentGame((playthrough, payload) =>
+        createSave(ifid, playthrough, payload),
+      );
       showStatus(temporary ? 'Save created (temporary)' : 'Save created');
       await refresh();
     } catch {
@@ -202,10 +194,8 @@ export function SaveManagerContent({
   };
 
   const handleOverwrite = async (saveId: string) => {
-    const playthrough = resolvePlaythroughId();
     try {
-      await saveWithHooks(undefined, undefined, beginSave, async (payload) => {
-        // Only the current playthrough's saves offer "Save Here"
+      await saveCurrentGame(async (playthrough, payload) => {
         const saved = await overwriteSave(
           saveId,
           payload,
@@ -213,7 +203,7 @@ export function SaveManagerContent({
           playthrough,
         );
         if (!saved) throw new Error('Save not found');
-        await followSavedPlaythrough(playthrough, saved);
+        return saved;
       });
       showStatus('Save overwritten');
       await refresh();

@@ -16,7 +16,11 @@ type Iframe = HappyDom.HTMLIFrameElement;
 export async function installFormSubmission(
   view: HappyDom.Window,
   { BrowserWindow, EventPhaseEnum, PropertySymbol: symbols }: typeof HappyDom,
-  submissionData: ReturnType<typeof installFormData>,
+  {
+    submissionData,
+    isConstructing,
+    imageCoordinates,
+  }: ReturnType<typeof installFormData>,
 ): Promise<void> {
   // The public frame.goto() only supports GET. Use the same navigator as
   // HTMLFormElement so POST bodies, redirects and history follow the frame.
@@ -155,7 +159,7 @@ export async function installFormSubmission(
     submitter?: Submitter | null,
   ) {
     const source = frameFor(form[symbols.window]);
-    if (!source || !form.isConnected) return;
+    if (!source || !form.isConnected || isConstructing(form)) return;
     const keyword = (
       submitter?.getAttribute('formmethod') ?? form.getAttribute('method')
     )?.toLowerCase();
@@ -218,59 +222,144 @@ export async function installFormSubmission(
 
   const prototype = view.HTMLFormElement.prototype;
   prototype.checkValidity = function () {
+    const controls = formControls(this, symbols).owned();
+    const radios = new Map<string, { required: boolean; checked: boolean }>();
+    const isRadio = (
+      control: (typeof controls)[number],
+    ): control is HappyDom.HTMLInputElement & { type: 'radio' } =>
+      control instanceof view.HTMLInputElement && control.type === 'radio';
+    for (const control of controls) {
+      if (!isRadio(control) || !control.name) continue;
+      const group = radios.get(control.name) ?? {
+        required: false,
+        checked: false,
+      };
+      group.required ||= control.required;
+      group.checked ||= control.checked;
+      radios.set(control.name, group);
+    }
+
     let valid = true;
-    const radios = new Set<string>();
-    for (const control of formControls(this, symbols).owned()) {
+    for (const control of controls) {
       if (isDisabledControl(control) || control.closest('datalist')) continue;
-      if (
-        control instanceof view.HTMLInputElement &&
-        control.type === 'radio' &&
-        control.name
-      ) {
-        if (radios.has(control.name)) continue;
-        radios.add(control.name);
+      if (isRadio(control)) {
+        if (control.readOnly) continue;
+        const { required, checked } = radios.get(control.name) ?? control;
+        if ((required && !checked) || control.validity.customError) {
+          control.dispatchEvent(
+            new view.Event('invalid', { cancelable: true }),
+          );
+          valid = false;
+        }
+      } else if (!control.checkValidity()) {
+        valid = false;
       }
-      if (!control.checkValidity()) valid = false;
     }
     return valid;
   };
 
+  const firingSubmissionEvents = new WeakSet<HappyDom.HTMLFormElement>();
   prototype.requestSubmit = function (submitter?: Submitter | null) {
-    validateSubmitter(view, submitter, formControls(this, symbols).owns);
-    if (!submitter?.formNoValidate && !this.noValidate && !this.checkValidity())
+    const form = this[symbols.proxy] ?? this;
+    validateSubmitter(view, submitter, formControls(form, symbols).owns);
+    if (
+      !form.isConnected ||
+      firingSubmissionEvents.has(form) ||
+      isConstructing(form)
+    )
       return;
-    const allowed = this.dispatchEvent(
-      new view.SubmitEvent('submit', {
-        bubbles: true,
-        cancelable: true,
-        submitter: submitter ?? undefined,
-      }),
-    );
-    if (allowed) submit(this, submitter);
+
+    firingSubmissionEvents.add(form);
+    try {
+      if (
+        !submitter?.formNoValidate &&
+        !form.noValidate &&
+        !form.checkValidity()
+      )
+        return;
+      const allowed = form.dispatchEvent(
+        new view.SubmitEvent('submit', {
+          bubbles: true,
+          cancelable: true,
+          submitter: submitter ?? undefined,
+        }),
+      );
+      if (!allowed) return;
+    } finally {
+      firingSubmissionEvents.delete(form);
+    }
+    submit(form, submitter);
   };
   prototype.submit = function () {
     submit(this);
   };
 
-  const input = view.HTMLInputElement.prototype;
-  const { dispatchEvent } = input;
-  input.dispatchEvent = function (event) {
-    const imageClick =
-      event.type === 'click' &&
-      event.eventPhase === EventPhaseEnum.none &&
-      event instanceof view.MouseEvent &&
-      this.type === 'image';
-    const allowed = dispatchEvent.call(this, event);
-    if (
-      imageClick &&
-      allowed &&
-      this.isConnected &&
-      this.type === 'image' &&
-      !isDisabledControl(this)
-    ) {
-      const form = formOwner(this, symbols);
-      if (form instanceof view.HTMLFormElement) form.requestSubmit(this);
-    }
-    return allowed;
-  };
+  const element = view.HTMLElement.prototype;
+  for (const control of [
+    view.HTMLButtonElement.prototype,
+    view.HTMLInputElement.prototype,
+  ]) {
+    Object.defineProperty(control, 'form', {
+      configurable: true,
+      get(this: Submitter) {
+        const form = formOwner(this, symbols);
+        return form instanceof view.HTMLFormElement ? form : null;
+      },
+    });
+
+    control.click = function (this: Submitter) {
+      if (!isDisabledControl(this)) element.click.call(this);
+    };
+
+    const { dispatchEvent } = control;
+    control.dispatchEvent = function (this: Submitter, event) {
+      if (
+        event.type !== 'click' ||
+        event.eventPhase !== EventPhaseEnum.none ||
+        !(event instanceof view.MouseEvent)
+      )
+        return dispatchEvent.call(this, event);
+
+      // Synthetic dispatch still delivers the event to disabled controls.
+      // Handle the submit controls' activation ourselves, after listeners.
+      if (isDisabledControl(this))
+        return element.dispatchEvent.call(this, event);
+      if (this.type !== 'submit' && this.type !== 'image')
+        return dispatchEvent.call(this, event);
+
+      const allowed = element.dispatchEvent.call(this, event);
+      if (!allowed || !this.isConnected || isDisabledControl(this))
+        return allowed;
+      const form = this.form;
+      if (!form) return allowed;
+      const type = this.type; // A click listener can change the control type.
+      if (type === 'submit') {
+        form.requestSubmit(this);
+      } else if (type === 'image') {
+        const { left, top } = this.getBoundingClientRect();
+        const { offsetX, offsetY, clientX, clientY } = event;
+        const hasClientPosition = clientX !== 0 || clientY !== 0;
+        const previous = imageCoordinates.get(this);
+        imageCoordinates.set(this, [
+          Math.max(
+            0,
+            Math.trunc(offsetX || (hasClientPosition ? clientX - left : 0)),
+          ),
+          Math.max(
+            0,
+            Math.trunc(offsetY || (hasClientPosition ? clientY - top : 0)),
+          ),
+        ]);
+        try {
+          form.requestSubmit(this);
+        } finally {
+          if (previous) imageCoordinates.set(this, previous);
+          else imageCoordinates.delete(this);
+        }
+      } else if (type === 'reset') {
+        form.reset();
+      }
+      return allowed;
+    };
+  }
 }

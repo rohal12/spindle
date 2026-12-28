@@ -21,6 +21,20 @@ const nonTextInputs = new Set([
   'submit',
 ]);
 
+const selectNavigationKeys = new Set([
+  'ArrowDown',
+  'ArrowUp',
+  'ArrowLeft',
+  'ArrowRight',
+  'End',
+  'Home',
+  'PageDown',
+  'PageUp',
+  'Enter',
+  'Escape',
+  'F4',
+]);
+
 export function App() {
   const { storyData, currentPassage, nobr } = useStoryFields(
     'storyData',
@@ -46,7 +60,8 @@ export function App() {
           : origin;
       if (
         target instanceof HTMLTextAreaElement ||
-        (target instanceof HTMLSelectElement && [...e.key].length === 1) ||
+        (target instanceof HTMLSelectElement &&
+          ([...e.key].length === 1 || selectNavigationKeys.has(e.key))) ||
         (target instanceof HTMLInputElement &&
           !nonTextInputs.has(target.type)) ||
         (target instanceof HTMLElement && target.isContentEditable)
