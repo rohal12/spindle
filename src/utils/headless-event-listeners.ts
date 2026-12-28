@@ -1,5 +1,25 @@
 type Listener = EventListenerOrEventListenerObject;
 
+/** Give an IDL event handler a regular listener's registration order. */
+export function orderedEventHandler(
+  target: EventTarget,
+  type: string,
+): PropertyDescriptor {
+  let handler: EventListener | null = null;
+  const invoke: EventListener = (event) => handler?.call(target, event);
+  return {
+    configurable: true,
+    enumerable: true,
+    get: () => handler,
+    set(next: EventListener | null) {
+      const hadHandler = handler !== null;
+      handler = typeof next === 'function' ? next : null;
+      if (handler && !hadHandler) target.addEventListener(type, invoke);
+      else if (!handler && hadHandler) target.removeEventListener(type, invoke);
+    },
+  };
+}
+
 /** Keep Happy DOM listener identity scoped to the event type and phase. */
 export function headlessEventListeners(
   target: EventTarget,

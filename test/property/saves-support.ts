@@ -127,6 +127,7 @@ export function modelSave(
   m: SavesModel,
   existing?: SaveRec,
   init: { slot?: Slot; custom?: Record<string, unknown> } = {},
+  game = m.game,
 ): SaveRec {
   const custom = existing
     ? { ...existing.custom, ...init.custom }
@@ -137,10 +138,10 @@ export function modelSave(
     custom,
     key: existing?.key ?? ++m.keyCounter,
     pt: m.current,
-    game: cloneVars(m.game),
+    game: cloneVars(game),
     title: existing?.userTitle
       ? existing.title
-      : titleOf(currentPassage(m.game), m.game.live),
+      : titleOf(currentPassage(game), game.live),
     userTitle: existing?.userTitle ?? false,
   };
 }

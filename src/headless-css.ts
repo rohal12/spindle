@@ -20,7 +20,10 @@ import safeParse from 'postcss-safe-parser';
 import valueParser, { type Node } from 'postcss-value-parser';
 import { readHeadAsset } from './headless-assets';
 import { errorMessage } from './utils/error-message';
-import { headlessEventListeners } from './utils/headless-event-listeners';
+import {
+  headlessEventListeners,
+  orderedEventHandler,
+} from './utils/headless-event-listeners';
 
 /** Apply CSSOM edits without discarding authored fallback declarations. */
 export function updateRuleDeclarations(
@@ -110,7 +113,6 @@ export function installHeadlessMediaQueries(
 
     // Use one baseline per list. Happy DOM installs a resize callback with
     // its own initial false baseline for every change listener.
-    let onchange: MediaQueryList['onchange'] = null;
     let previousMatch: boolean | undefined;
     const onResize = () => {
       const matches = list.matches;
@@ -139,25 +141,15 @@ export function installHeadlessMediaQueries(
     });
     list.addEventListener = listeners.addEventListener;
     list.removeEventListener = listeners.removeEventListener;
-    const handleChange: EventListener = (event) =>
-      onchange?.call(list, event as MediaQueryListEvent);
     // Happy DOM invokes own on* properties after dispatching listeners.
     // Inherit the accessor so the registered listener delivers it exactly once.
     Reflect.deleteProperty(list, 'onchange');
     const prototype = Object.create(Object.getPrototypeOf(list));
-    Object.defineProperty(prototype, 'onchange', {
-      configurable: true,
-      enumerable: true,
-      get: () => onchange,
-      set(next: MediaQueryList['onchange']) {
-        const hadHandler = onchange !== null;
-        onchange = typeof next === 'function' ? next : null;
-        if (onchange && !hadHandler)
-          listeners.addEventListener('change', handleChange);
-        else if (!onchange && hadHandler)
-          listeners.removeEventListener('change', handleChange);
-      },
-    });
+    Object.defineProperty(
+      prototype,
+      'onchange',
+      orderedEventHandler(list, 'change'),
+    );
     Object.setPrototypeOf(list, prototype);
     return list;
   };
