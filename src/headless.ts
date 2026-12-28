@@ -396,7 +396,6 @@ function honorStylesheetProperties({
     });
     watchedSheets.add(sheet);
   };
-  const trackedLists = new WeakSet<HappyDomStyleSheet[]>();
   for (const prototype of [
     HappyDocument.prototype,
     HappyShadowRoot.prototype,
@@ -407,33 +406,59 @@ function honorStylesheetProperties({
       'adoptedStyleSheets',
     )!;
     const read = adopted.get!;
+    const write = adopted.set!;
+    const lists = new WeakMap<
+      typeof prototype,
+      {
+        sheets: HappyDomStyleSheet[];
+        backing: HappyDomStyleSheet[];
+        list: HappyDomStyleSheet[];
+      }
+    >();
     adopted.get = function (this: typeof prototype) {
       const doc = (this.ownerDocument ?? this) as unknown as Document;
-      if (stylesheetDocuments.has(doc)) {
-        const sheets = this[symbols.adoptedStyleSheets];
-        if (!trackedLists.has(sheets)) {
-          // Track the backing array so native push/unshift and indexed writes
-          // all invalidate the cache while keeping Happy DOM's validation.
-          const changed = (success: boolean) => {
-            if (success) invalidate(doc);
-            return success;
-          };
-          const live = new Proxy(sheets.slice(), {
-            set: (target, key, value) =>
-              changed(Reflect.set(target, key, value)),
-            deleteProperty: (target, key) =>
-              changed(Reflect.deleteProperty(target, key)),
-            defineProperty: (target, key, descriptor) =>
-              changed(Reflect.defineProperty(target, key, descriptor)),
-          });
-          this[symbols.adoptedStyleSheets] = live;
-          trackedLists.add(live);
-        }
-        this[symbols.adoptedStyleSheets].forEach((sheet) =>
-          watchDisabled(sheet as unknown as CSSStyleSheet, doc),
-        );
+      if (!stylesheetDocuments.has(doc)) return read.call(this);
+      let state = lists.get(this);
+      if (!state || state.backing !== this[symbols.adoptedStyleSheets]) {
+        const sheets = this[symbols.adoptedStyleSheets].slice();
+        // Keep Happy DOM's validation and observe writes to its backing array.
+        const changed = (success: boolean) => {
+          if (success) invalidate(doc);
+          return success;
+        };
+        const backing = new Proxy(sheets, {
+          set: (target, key, value) => changed(Reflect.set(target, key, value)),
+          deleteProperty: (target, key) =>
+            changed(Reflect.deleteProperty(target, key)),
+          defineProperty: (target, key, descriptor) =>
+            changed(Reflect.defineProperty(target, key, descriptor)),
+        });
+        this[symbols.adoptedStyleSheets] = backing;
+        state = { sheets, backing, list: read.call(this) };
+        lists.set(this, state);
       }
-      return read.call(this);
+      state.sheets.forEach((sheet) =>
+        watchDisabled(sheet as unknown as CSSStyleSheet, doc),
+      );
+      return state.list;
+    };
+    adopted.set = function (
+      this: typeof prototype,
+      next: HappyDomStyleSheet[],
+    ) {
+      write.call(this, next);
+      const doc = (this.ownerDocument ?? this) as unknown as Document;
+      if (!stylesheetDocuments.has(doc)) return;
+      const sheets = this[symbols.adoptedStyleSheets].slice();
+      const state = lists.get(this);
+      if (state) {
+        // Assignment replaces the contents of the list held by callers.
+        state.sheets.length = 0;
+        for (const sheet of sheets) state.sheets.push(sheet);
+        this[symbols.adoptedStyleSheets] = state.backing;
+      } else {
+        this[symbols.adoptedStyleSheets] = sheets;
+      }
     };
     Object.defineProperty(prototype, 'adoptedStyleSheets', adopted);
     patchedStylesheetPrototypes.add(prototype);

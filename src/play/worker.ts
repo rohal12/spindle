@@ -79,7 +79,7 @@ async function installDom(): Promise<void> {
     return fetch(
       arguments.length === 0 || input instanceof Request
         ? input
-        : new URL(String(input), window.document.baseURI),
+        : new URL(input, window.document.baseURI),
       init,
     );
   };

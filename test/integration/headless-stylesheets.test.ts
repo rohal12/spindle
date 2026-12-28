@@ -99,8 +99,14 @@ it('resolves authored fetch against the current document base (#1090)', async ()
         document.querySelector('base').href = '/alternate/';
         const second = window.fetch('./data.json');
         const request = new Request('${base}/assets/data.json', { method: 'POST' });
-        Promise.all([first, second, fetch(request)])
-          .then(responses => Promise.all(responses.map(response => response.json())))
+        const invalid = fetch(Symbol('invalid')).then(
+          () => false,
+          error => error instanceof TypeError,
+        );
+        Promise.all([
+          ...[first, second, fetch(request)].map(response => response.then(r => r.json())),
+          invalid,
+        ])
           .then(result => Story.set('result', result))
           .catch(error => Story.set('result', error.message));
       </script></tw-storydata>`,
@@ -114,6 +120,7 @@ it('resolves authored fetch against the current document base (#1090)', async ()
           { url: '/assets/data.json', method: 'GET' },
           { url: '/alternate/data.json', method: 'GET' },
           { url: '/assets/data.json', method: 'POST' },
+          true,
         ],
       });
     });
@@ -140,19 +147,27 @@ it('refreshes cached document and shadow styles after adopted sheet changes (#10
           getComputedStyle(document.documentElement).getPropertyValue('--doc'),
           getComputedStyle(child).getPropertyValue('--shadow'),
         ]);
-        document.adoptedStyleSheets = [sheet];
-        shadow.adoptedStyleSheets.push(sheet);
+        const documentSheets = document.adoptedStyleSheets;
+        const shadowSheets = shadow.adoptedStyleSheets;
+        const assigned = [sheet];
+        document.adoptedStyleSheets = assigned;
+        shadow.adoptedStyleSheets = assigned;
+        assigned.length = 0;
         read();
         sheet.disabled = true;
         read();
         sheet.disabled = false;
         read();
-        document.adoptedStyleSheets.splice(0, 1);
-        shadow.adoptedStyleSheets.length = 0;
+        documentSheets.splice(0, 1);
+        shadowSheets.length = 0;
         read();
-        document.adoptedStyleSheets.unshift(sheet);
-        shadow.adoptedStyleSheets[0] = sheet;
+        documentSheets.unshift(sheet);
+        shadowSheets[0] = sheet;
         read();
+        values.push([
+          documentSheets === document.adoptedStyleSheets,
+          shadowSheets === shadow.adoptedStyleSheets,
+        ]);
         Story.set('values', values);
       {/do}`,
     }),
@@ -165,6 +180,7 @@ it('refreshes cached document and shadow styles after adopted sheet changes (#10
         ['red', 'blue'],
         ['', ''],
         ['red', 'blue'],
+        [true, true],
       ],
     });
   } finally {
