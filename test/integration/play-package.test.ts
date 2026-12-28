@@ -91,6 +91,97 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
     }
   });
 
+  it('serializes successful controls in document order (#1107)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        StoryInit: `{do}Story.on('passagerender', (name, element) => {
+          const form = element.querySelector('form');
+          const submitter = form.querySelector('button');
+          const connected = [...new FormData(form, submitter)];
+          form.remove();
+          const detached = [...new FormData(form, submitter)];
+          Story.set('result', [connected, detached]);
+        });{/do}`,
+        Start: `<input form="123" name="sizes" value="external">
+        <form id="123">
+          <select name="sizes" multiple>
+            <option selected>Small</option>
+            <option selected disabled>Disabled option</option>
+            <optgroup disabled><option selected>Disabled group</option></optgroup>
+            <option selected>Large</option>
+          </select>
+          <select name="skip" disabled><option selected>Disabled select</option></select>
+          <fieldset disabled>
+            <legend><input name="included" value="First legend"></legend>
+            <legend><input name="skip" value="Second legend"></legend>
+            <input name="skip" value="Disabled fieldset">
+          </fieldset>
+          <textarea name="skip" disabled>Disabled textarea</textarea>
+          <button form="123" name="action">Send</button>
+        </form>`,
+      }),
+    });
+    try {
+      const formEntries = [
+        ['sizes', 'Small'],
+        ['sizes', 'Large'],
+        ['included', 'First legend'],
+        ['action', ''],
+      ];
+      expect(await session.get(['result'])).toEqual({
+        result: [[['sizes', 'external'], ...formEntries], formEntries],
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('dispatches a synchronous formdata event with mutable multipart data (#1108)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        StoryInit: `{do}Story.on('passagerender', (name, element) => {
+          const form = element.querySelector('form');
+          let eventData;
+          let observed;
+          form.addEventListener('formdata', event => {
+            eventData = event.formData;
+            eventData.set('chapter', 'intro');
+          });
+          element.addEventListener('formdata', event => {
+            observed = [event instanceof FormDataEvent, event.target === form, event.cancelable];
+            event.formData.append('scene', 'opening');
+          });
+          const data = new FormData(form);
+          const request = new Request('/submit', { method: 'POST', body: data });
+          request.formData().then(decoded => Story.set('result', [
+            observed, eventData === data, [...decoded],
+          ]));
+        });{/do}`,
+        Start: '<form><input name="chapter" value="placeholder"></form>',
+      }),
+    });
+    try {
+      await vi.waitFor(async () => {
+        expect(await session.get(['result'])).toEqual({
+          result: [
+            [true, true, false],
+            true,
+            [
+              ['chapter', 'intro'],
+              ['scene', 'opening'],
+            ],
+          ],
+        });
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
   it('runs the authored body load handler in window registration order (#1100, #1102)', async () => {
     const session = await openPlaySession({
       trusted: true,
@@ -133,6 +224,52 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           ['after'],
           ['replacement', true, true],
           ['synthetic', true, true],
+        ],
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('reflects programmatic load handlers on a plain body (#1106)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        StoryInit: '{do}Story.deferRender();{/do}',
+        Start: 'Ready',
+      }).replace(
+        '<body>',
+        `<head><script>
+        const observed = [];
+        window.addEventListener('load', () => observed.push('first'));
+        window.onload = () => observed.push('programmatic');
+        window.addEventListener('load', () => {
+          observed.push('last');
+          Story.set('result', observed);
+        });
+        document.addEventListener('DOMContentLoaded', () => {
+          observed.push(document.body.onload === window.onload);
+          window.dispatchEvent(new Event('load'));
+          const bodyHandler = () => observed.push('body property');
+          document.body.onload = bodyHandler;
+          observed.push(window.onload === bodyHandler);
+          document.body.setAttribute('onload', 'observed.push("body attribute"); Story.ready();');
+        });
+        </script></head><body>`,
+      ),
+    });
+    try {
+      expect(await session.get(['result'])).toEqual({
+        result: [
+          true,
+          'first',
+          'programmatic',
+          'last',
+          true,
+          'first',
+          'body attribute',
+          'last',
         ],
       });
     } finally {

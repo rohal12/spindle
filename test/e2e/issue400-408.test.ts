@@ -244,6 +244,25 @@ describe('a {for} body writing its own item (#400)', () => {
 });
 
 describe('a pending interface click body (#401)', () => {
+  it('survives a rejected load and is cancelled by a committed load (#1104)', async () => {
+    await open('interfaceClick');
+    await page.evaluate('Story.save("slot")');
+    await page.evaluate(`window.rejectLoad = Story.on('beforeload', () => {
+      throw new Error('load aborted');
+    })`);
+    await page.getByText('Schedule', { exact: true }).click();
+    await expect(page.evaluate('Story.load("slot")')).rejects.toThrow(
+      'load aborted',
+    );
+    await expect.poll(() => page.evaluate('Story.get("n")')).toBe(1);
+
+    await page.evaluate('window.rejectLoad()');
+    await page.getByText('Schedule', { exact: true }).click();
+    await page.evaluate('Story.load("slot")');
+    await page.waitForTimeout(800);
+    expect(await page.evaluate('Story.get("n")')).toBe(0);
+  });
+
   it('is cancelled by a restart', async () => {
     await open('interfaceClick');
     await page.click('button:has-text("Schedule")');

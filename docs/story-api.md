@@ -284,6 +284,8 @@ Set a one-shot transition for the next navigation only. The navigation claims th
 
 Perform a save. When `slot` is provided, saves to a named slot instead of the default autosave slot. Pass `custom` to attach metadata that can be retrieved later via `getSaveInfo()`. The save snapshots the metadata after synchronous `beforesave` handlers run. Metadata must contain JSON-compatible values so that it can round-trip through a save export. The save rejects before replacing the slot if its metadata cannot round-trip.
 
+A save queued behind a pending slot load copies its metadata when `Story.save()` is called. When the queued save runs `beforesave`, the handlers receive that save's copy and can update it before it is stored.
+
 ```javascript
 Story.save(); // default slot
 Story.save('my-slot'); // named slot

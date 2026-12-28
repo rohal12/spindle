@@ -8,6 +8,9 @@ it('delivers load after complete, including listeners registered by lifecycle ca
     await new Promise<void>((resolve) =>
       window.addEventListener('load', () => resolve(), { once: true }),
     );
+  window.onload = () => {
+    window.Story.set('score', 1);
+  };
   const Story = await bootStory({
     html: storyHtml({
       StoryVariables: '$score = 0',
@@ -20,7 +23,7 @@ it('delivers load after complete, including listeners registered by lifecycle ca
           globalThis.loadOrder = [];
           window.addEventListener('load', () => {
             globalThis.loadOrder.push('head:' + document.readyState);
-            Story.set('score', Number(getComputedStyle(document.documentElement).getPropertyValue('--load-score')));
+            Story.set('score', Story.get('score') + Number(getComputedStyle(document.documentElement).getPropertyValue('--load-score')));
           });
           document.addEventListener('DOMContentLoaded', () => {
             window.addEventListener('load', () => {
@@ -40,7 +43,7 @@ it('delivers load after complete, including listeners registered by lifecycle ca
       </head><body>`,
     ),
   });
-  expect(Story.observe().text).toBe('Score 9');
+  expect(Story.observe().text).toBe('Score 10');
   expect((globalThis as Record<string, unknown>).loadOrder).toEqual([
     'head:complete',
     'dom-ready:complete',

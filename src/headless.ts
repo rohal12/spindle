@@ -204,10 +204,20 @@ function orderWindowLoadHandler(
 ): void {
   // Suppress Happy DOM's IDL dispatch on both targets. The body's accessor
   // reflects the window handler, which runs only on the window.
+  const existing = window.onload;
   const ignoreLoad = () => {};
   view[symbols.propertyEventListeners].set('onload', ignoreLoad);
   body[symbols.propertyEventListeners].set('onload', ignoreLoad);
   Object.defineProperty(window, 'onload', orderedEventHandler(window, 'load'));
+  window.onload = existing;
+  // A body's load handler reflects the window slot even without an attribute.
+  Object.defineProperty(body, 'onload', {
+    configurable: true,
+    get: () => window.onload,
+    set: (handler: Window['onload']) => {
+      window.onload = handler;
+    },
+  });
 
   const onSetAttribute = body[symbols.onSetAttribute];
   body[symbols.onSetAttribute] = (attribute, replaced) => {
@@ -224,8 +234,10 @@ function orderWindowLoadHandler(
   const onRemoveAttribute = body[symbols.onRemoveAttribute];
   body[symbols.onRemoveAttribute] = (attribute) => {
     onRemoveAttribute.call(body, attribute);
-    if (attribute.name === 'onload' && !attribute.namespaceURI)
+    if (attribute.name === 'onload' && !attribute.namespaceURI) {
+      body[symbols.propertyEventListeners].set('onload', ignoreLoad);
       window.onload = null;
+    }
   };
 }
 
@@ -1080,14 +1092,6 @@ async function initializeHead(
   const bodyLoad = document.body.getAttribute('onload');
   if (bodyLoad !== null) {
     const base = document.baseURI;
-    // The body's handler is the same slot as window.onload.
-    Object.defineProperty(document.body, 'onload', {
-      configurable: true,
-      get: () => window.onload,
-      set: (handler: Window['onload']) => {
-        window.onload = handler;
-      },
-    });
     window.onload = compileEventHandler('onload', bodyLoad, base);
     await update({ url: base });
   }
@@ -1226,12 +1230,11 @@ export async function bootStory(options: BootStoryOptions): Promise<StoryAPI> {
       // Happy DOM needs its own window to resolve the browsing context.
       const view = doc[PropertySymbol.defaultView] as unknown as Window &
         typeof globalThis;
-      if (body.hasAttribute('onload'))
-        orderWindowLoadHandler(
-          view as unknown as HappyDomWindow,
-          body as unknown as HappyDomElement,
-          PropertySymbol,
-        );
+      orderWindowLoadHandler(
+        view as unknown as HappyDomWindow,
+        body as unknown as HappyDomElement,
+        PropertySymbol,
+      );
       installHappyDomFormReset(view);
       invalidate = () => doc[PropertySymbol.clearComputedStyleCache]();
       await honorStylesheetCascade(document, view);

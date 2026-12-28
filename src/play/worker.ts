@@ -8,6 +8,7 @@ import { readFile } from 'node:fs/promises';
 import type * as HappyDom from 'happy-dom';
 import type * as Headless from '../headless';
 import { errorMessage } from '../utils/error-message';
+import { installFormData } from './form-data';
 import { loadOptional } from './optional';
 import { installWindowEvents } from './window-events';
 import type { Op, Ready, Reply, Request, WorkerData } from './protocol';
@@ -89,29 +90,7 @@ async function installDom(): Promise<void> {
       return Reflect.construct(target, args, newTarget);
     },
   });
-  // Keep Node's FormData brand so fetch and Request encode it as multipart.
-  globalThis.FormData = new Proxy(FormData, {
-    construct(target, [form, submitter], newTarget) {
-      const data: FormData = Reflect.construct(target, [], newTarget);
-      if (form === undefined) return data;
-      for (const [name, value] of new window.FormData(form, submitter)) {
-        data.append(
-          name,
-          typeof value === 'string'
-            ? value
-            : new File(
-                [new Uint8Array(value[PropertySymbol.buffer])],
-                value.name,
-                {
-                  type: value.type,
-                  lastModified: value.lastModified,
-                },
-              ),
-        );
-      }
-      return data;
-    },
-  });
+  installFormData(window, PropertySymbol);
   // Story JavaScript and expressions run through Function in this realm.
   // Use that realm's global object for browser aliases too, so assignments,
   // property descriptors and deletions on window have browser semantics.
