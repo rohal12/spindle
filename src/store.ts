@@ -1127,14 +1127,12 @@ export function recordHookWrite(path: string[]): void {
  * live history keeps the recorded snapshot (#159).
  */
 function keepHookWrites(
-  payload: SavePayload,
+  snapshot: Record<string, unknown>,
   before: Record<string, unknown>,
   after: Record<string, unknown>,
   written: readonly string[][],
-): void {
-  const moment = payload.history[payload.historyIndex];
-  if (!moment) return;
-  const changes = changesBetween(before, after, true, moment.variables);
+): Record<string, unknown> {
+  const changes = changesBetween(before, after, true, snapshot);
   const keys = new Set(changes.map((c) => pathKey(c.path)));
   // A write of the live value is no change to the live store, but the
   // snapshot can still hold another one: an earlier save's hooks wrote the
@@ -1143,17 +1141,17 @@ function keepHookWrites(
     if (underChange(path, keys)) continue;
     keys.add(pathKey(path));
     const value = getByPath(after, path);
-    if (deepEqual(getByPath(moment.variables, path), value)) continue;
+    if (deepEqual(getByPath(snapshot, path), value)) continue;
     changes.push({ path, deleted: false, value, absolute: true });
   }
-  if (changes.length === 0) return;
+  if (changes.length === 0) return snapshot;
   // A copy of its own, so the writes keep the snapshot's references (which
   // the history shares with other moments) as they are
-  const work = deepClone(moment.variables);
+  const work = deepClone(snapshot);
   const seen = existingObjects(locateObjects(after, changes), work);
   const own = <T>(value: T): T => deepClone(value, { seen });
   for (const change of changes) writeHookChange(work, after, change, own);
-  moment.variables = shareEqual(moment.variables, work);
+  return shareEqual(snapshot, work);
 }
 
 /**
@@ -1358,7 +1356,7 @@ export interface StoryState {
    * function builds the payload after them, and keeps the variables the
    * hooks changed in the saved moment's snapshot, so a load restores them.
    */
-  beginSave: () => SaveCapture;
+  beginSave: (snapshot?: () => SavePayload) => SaveCapture;
   /**
    * Replace the game state with a live (deserialized) payload. `slot` is
    * passed to the `beforeload`/`afterload` events. Pass the save's
@@ -1893,16 +1891,18 @@ export const useStoryStore = create<StoryState>()(
                 }
                 // An empty or rejected load leaves the save with its original
                 // snapshot if later author code has moved the game on.
+                if (superseded) return fallback();
                 const current = get();
                 const currentPRNG = snapshotPRNG();
-                return superseded ||
+                const movedOn =
                   current.navigationId !== outgoing.navigationId ||
                   current.history !== outgoing.history ||
                   current.variables !== outgoing.variables ||
                   currentPRNG?.seed !== outgoingPRNG?.seed ||
-                  currentPRNG?.pull !== outgoingPRNG?.pull
-                  ? fallback()
-                  : captureSave(slot, metadata, current.beginSave);
+                  currentPRNG?.pull !== outgoingPRNG?.pull;
+                return captureSave(slot, metadata, () =>
+                  current.beginSave(movedOn ? fallback : undefined),
+                );
               }, metadata);
               emitAfterSave(slot);
             })()
@@ -2130,7 +2130,7 @@ export const useStoryStore = create<StoryState>()(
       };
     },
 
-    beginSave: () => {
+    beginSave: (snapshot) => {
       const capture: HookCapture = {
         before: get().variables,
         writes: new Map(),
@@ -2150,10 +2150,26 @@ export const useStoryStore = create<StoryState>()(
               'spindle: a beforesave handler restarted or loaded the game, so the save was not made',
             );
           }
-          const payload = get().getSavePayload();
-          keepHookWrites(payload, capture.before, get().variables, [
-            ...capture.writes.values(),
-          ]);
+          const payload = snapshot ? snapshot() : get().getSavePayload();
+          const after = get().variables;
+          const written = [...capture.writes.values()];
+          const moment = payload.history[payload.historyIndex];
+          if (snapshot) {
+            payload.variables = keepHookWrites(
+              payload.variables,
+              capture.before,
+              after,
+              written,
+            );
+          }
+          if (moment) {
+            moment.variables = keepHookWrites(
+              moment.variables,
+              capture.before,
+              after,
+              written,
+            );
+          }
           return payload;
         },
         { dispose },

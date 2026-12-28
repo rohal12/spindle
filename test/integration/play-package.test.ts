@@ -6,6 +6,9 @@
 import { describe, it, expect, vi } from 'vitest';
 import { spawnSync } from 'child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'os';
 import { join, resolve } from 'path';
 import { pathToFileURL } from 'url';
@@ -176,6 +179,172 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
             ],
           ],
         });
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('exposes the requestSubmit submitter to FormData and respects cancellation (#1112)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        StoryInit: `{do}Story.on('passagerender', (name, element) => {
+          const form = element.querySelector('form');
+          const field = form.querySelector('input');
+          const button = form.querySelector('button');
+          const result = [];
+          form.addEventListener('formdata', () => result.push('formdata'));
+          form.addEventListener('submit', event => {
+            event.preventDefault();
+            result.push(event.submitter === null ? 'null' : event.submitter === button);
+            result.push([...new FormData(form, event.submitter)]);
+          });
+          form.requestSubmit(); // Invalid: no submit or formdata event.
+          field.value = 'Ada';
+          form.requestSubmit();
+          form.requestSubmit(null);
+          form.requestSubmit(button);
+          Story.set('result', result);
+        });{/do}`,
+        Start:
+          '<form><input required name="name"><button name="action" value="send">Send</button></form>',
+      }),
+    });
+    try {
+      expect(await session.get(['result'])).toEqual({
+        result: [
+          'null',
+          'formdata',
+          [['name', 'Ada']],
+          'null',
+          'formdata',
+          [['name', 'Ada']],
+          true,
+          'formdata',
+          [
+            ['name', 'Ada'],
+            ['action', 'send'],
+          ],
+        ],
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('sends mutations from native submission formdata listeners (#1113)', async () => {
+    const received: unknown[] = [];
+    await using server = createServer(async (request, response) => {
+      try {
+        if (request.method === 'GET') {
+          received.push([
+            ...new URL(request.url!, 'http://localhost').searchParams,
+          ]);
+        } else {
+          const chunks: Buffer[] = [];
+          for await (const chunk of request) chunks.push(chunk);
+          const body = new Response(Buffer.concat(chunks), {
+            headers: { 'content-type': request.headers['content-type']! },
+          });
+          const entries = [];
+          for (const [key, value] of await body.formData()) {
+            entries.push([
+              key,
+              typeof value === 'string'
+                ? value
+                : [value.name, await value.text()],
+            ]);
+          }
+          received.push(entries);
+        }
+        response.writeHead(204).end();
+      } catch (error) {
+        received.push(String(error));
+        response.writeHead(400).end();
+      }
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const { port } = server.address() as AddressInfo;
+    const session = await openPlaySession({
+      trusted: true,
+      documentUrl: `http://127.0.0.1:${port}/story`,
+      html: storyHtml({
+        StoryVariables: '',
+        StoryInit: `{do}Story.on('passagerender', (name, element) => {
+          const get = element.querySelector('#get');
+          const post = element.querySelector('#post');
+          element.addEventListener('formdata', event => {
+            event.formData.set('name', 'Grace');
+            if (event.target === post)
+              event.formData.append('upload', new File(['notes'], 'notes.txt'));
+          });
+          get.requestSubmit();
+          post.querySelector('button').click();
+        });{/do}`,
+        Start: `<form id="get" action="/get" target="_blank">
+          <input name="name" value="Ada">
+        </form>
+        <form id="post" action="/post" method="post" enctype="multipart/form-data" target="_blank">
+          <input name="name" value="Ada"><input name="ignored" disabled>
+          <button name="action" value="send">Send</button>
+        </form>`,
+      }),
+    });
+    try {
+      await vi.waitFor(() => {
+        expect(received).toHaveLength(2);
+        expect(received).toContainEqual([['name', 'Grace']]);
+        expect(received).toContainEqual([
+          ['name', 'Grace'],
+          ['action', 'send'],
+          ['upload', ['notes.txt', 'notes']],
+        ]);
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('generates ordered direction and encoding entries before formdata (#1114)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        StoryInit: `{do}Story.on('passagerender', (name, element) => {
+          const form = element.querySelector('form');
+          form.addEventListener('formdata', ({ formData }) => Story.set('result', [...formData]));
+          new FormData(form);
+        });{/do}`,
+        Start: `<form>
+          <input type="hidden" name="_CHARSET_" value="authored">
+          <input name="_charset_" value="ordinary input">
+          <div dir="rtl"><input name="note" dirname="note.dir" value="text"></div>
+          <textarea name="summary" dirname="summary.dir">hello</textarea>
+          <textarea dir="auto" name="auto" dirname="auto.dir">123 שלום</textarea>
+          <input dir="auto" name="latin" dirname="latin.dir" value="hello שלום">
+          <input disabled name="disabled" dirname="disabled.dir">
+          <input type="number" name="number" value="123" dirname="number.dir">
+        </form>`,
+      }),
+    });
+    try {
+      expect(await session.get(['result'])).toEqual({
+        result: [
+          ['_CHARSET_', 'UTF-8'],
+          ['_charset_', 'ordinary input'],
+          ['note', 'text'],
+          ['note.dir', 'rtl'],
+          ['summary', 'hello'],
+          ['summary.dir', 'ltr'],
+          ['auto', '123 שלום'],
+          ['auto.dir', 'rtl'],
+          ['latin', 'hello שלום'],
+          ['latin.dir', 'ltr'],
+          ['number', '123'],
+        ],
       });
     } finally {
       await session.close();
