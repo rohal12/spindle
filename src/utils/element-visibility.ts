@@ -9,11 +9,12 @@ function isHTMLSlot(node: ParentNode | null): node is HTMLSlotElement {
   );
 }
 
-/** The platform hides assignedSlot for light DOM distributed to closed roots. */
+/** Closed roots hide assignedSlot, and some DOM shims omit the property. */
 function renderedSlot(node: Element | Text): HTMLSlotElement | null {
-  if (node.assignedSlot) return node.assignedSlot;
+  const assigned = node.assignedSlot;
+  if (assigned) return assigned;
   const host = node.parentElement;
-  if (!host || host.shadowRoot) return null;
+  if (!host || (host.shadowRoot && assigned === null)) return null;
   const root = attachedShadowRoot(host);
   for (const slot of root?.querySelectorAll('slot') ?? []) {
     if (isHTMLSlot(slot) && slot.assignedNodes().includes(node)) return slot;
@@ -314,6 +315,21 @@ export function isRendered(
 const typewriterInert = new WeakMap<Element, number>();
 const TYPEWRITER_INERT_VALUE = 'spindle-typewriter';
 
+function isAuthoredInert(el: Element): boolean {
+  const inert = el.getAttribute('inert');
+  return (
+    inert !== null &&
+    (inert !== TYPEWRITER_INERT_VALUE || !typewriterInert.has(el))
+  );
+}
+
+export function hasInertAncestor(el: Element): boolean {
+  for (let at: Element | null = el; at; at = composedParent(at)) {
+    if (isAuthoredInert(at)) return true;
+  }
+  return false;
+}
+
 /** Keep the control inert if the author has not already set the attribute. */
 export function applyTypewriterInert(control: Element): void {
   if (!control.hasAttribute('inert'))
@@ -344,13 +360,7 @@ export function isReaderVisible(
     return false;
   for (let at: Element | null = el; at; at = composedParent(at)) {
     // Action visibility checks the typewriter's reveal separately.
-    const inert = at.getAttribute('inert');
-    if (
-      isHidden(at, false, summaries) ||
-      (inert !== null &&
-        (inert !== TYPEWRITER_INERT_VALUE || !typewriterInert.has(at)))
-    )
-      return false;
+    if (isHidden(at, false, summaries) || isAuthoredInert(at)) return false;
   }
   return true;
 }

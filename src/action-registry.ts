@@ -1,4 +1,5 @@
 import {
+  hasInertAncestor,
   isReaderVisible,
   type DetailsSummaries,
 } from './utils/element-visibility';
@@ -242,10 +243,11 @@ function actionElements(id: string): Element[] {
   );
 }
 
-/** Effective native disability, including disabled fieldsets and legends. */
+/** Honor native disabled and inert states on the associated controls. */
 function effectiveAction(action: StoryAction): StoryAction {
   const controls = actionElements(action.id);
-  return !action.disabled && controls.some((el) => el.matches(':disabled'))
+  return !action.disabled &&
+    controls.some((el) => el.matches(':disabled') || hasInertAncestor(el))
     ? { ...action, disabled: true }
     : action;
 }

@@ -221,6 +221,8 @@ The optional compiler integration uses twee-ts 2.x. `happy-dom` provides the DOM
 
 `resolveStoryHtml(input)` resolves with `html` and `notes`. For path inputs it also returns a file URL as `documentUrl`. Pass that URL to `openPlaySession()` so relative scripts and stylesheets resolve from the story's location. For a Twee project, the URL uses its configured output path, or `story.html` in the project directory if the output is omitted or set to `-`. A single Twee file uses its containing directory, and a glob uses the working directory. Twee compilation for play runs in memory.
 
+In packaged play, relative `fetch()` URLs resolve against the current document base, including any authored `<base href>`. HTTP(S) requests use Node's fetch implementation.
+
 | Input                       | What happens                                                                                                             |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
 | `{ html }`                  | Used as given.                                                                                                           |

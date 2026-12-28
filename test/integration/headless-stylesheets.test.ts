@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { afterAll, beforeAll, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -15,6 +15,11 @@ const malformedCss =
   '@import "theme.css"; :root { --initial-score: 11; color: red --initial-score: 19; }';
 const server = createServer((req, res) => {
   requests.push(req.url!);
+  if (req.url === '/assets/data.json' || req.url === '/alternate/data.json') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ url: req.url, method: req.method }));
+    return;
+  }
   if (req.url === '/assets/imports.css') {
     res.writeHead(302, { Location: '/theme/main.css' }).end();
     return;
@@ -78,6 +83,152 @@ beforeAll(async () => {
   base = `http://127.0.0.1:${address.port}`;
 });
 afterAll(() => new Promise<void>((done) => server.close(() => done())));
+
+it('resolves authored fetch against the current document base (#1090)', async () => {
+  const session = await openPlaySession({
+    trusted: true,
+    documentUrl: `${base}/story/index.html`,
+    html: storyHtml({
+      StoryVariables: '$result = []',
+      Start: 'Ready',
+    })
+      .replace(
+        '</tw-storydata>',
+        `<script type="text/twine-javascript">
+        const first = fetch('./data.json');
+        document.querySelector('base').href = '/alternate/';
+        const second = window.fetch('./data.json');
+        const request = new Request('${base}/assets/data.json', { method: 'POST' });
+        const invalid = fetch(Symbol('invalid')).then(
+          () => false,
+          error => error instanceof TypeError,
+        );
+        Promise.all([
+          ...[first, second, fetch(request)].map(response => response.then(r => r.json())),
+          invalid,
+        ])
+          .then(result => Story.set('result', result))
+          .catch(error => Story.set('result', error.message));
+      </script></tw-storydata>`,
+      )
+      .replace('<body>', '<head><base href="/assets/"></head><body>'),
+  });
+  try {
+    await vi.waitFor(async () => {
+      expect(await session.get(['result'])).toEqual({
+        result: [
+          { url: '/assets/data.json', method: 'GET' },
+          { url: '/alternate/data.json', method: 'GET' },
+          { url: '/assets/data.json', method: 'POST' },
+          true,
+        ],
+      });
+    });
+  } finally {
+    await session.close();
+  }
+});
+
+it('refreshes cached document and shadow styles after adopted sheet changes (#1092, #1093)', async () => {
+  const session = await openPlaySession({
+    trusted: true,
+    html: storyHtml({
+      StoryVariables: '$values = []',
+      Start: `{do}
+        const host = document.createElement('div');
+        document.body.append(host);
+        const shadow = host.attachShadow({ mode: 'open' });
+        shadow.innerHTML = '<span>Shadow</span>';
+        const child = shadow.querySelector('span');
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync(':root { --doc: red } span { --shadow: blue }');
+        const values = [];
+        const read = () => values.push([
+          getComputedStyle(document.documentElement).getPropertyValue('--doc'),
+          getComputedStyle(child).getPropertyValue('--shadow'),
+        ]);
+        const documentSheets = document.adoptedStyleSheets;
+        const shadowSheets = shadow.adoptedStyleSheets;
+        const assigned = [sheet];
+        document.adoptedStyleSheets = assigned;
+        shadow.adoptedStyleSheets = assigned;
+        assigned.length = 0;
+        read();
+        sheet.disabled = true;
+        read();
+        sheet.disabled = false;
+        read();
+        documentSheets.splice(0, 1);
+        shadowSheets.length = 0;
+        read();
+        documentSheets.unshift(sheet);
+        shadowSheets[0] = sheet;
+        read();
+        values.push([
+          documentSheets === document.adoptedStyleSheets,
+          shadowSheets === shadow.adoptedStyleSheets,
+        ]);
+        Story.set('values', values);
+      {/do}`,
+    }),
+  });
+  try {
+    expect(await session.get(['values'])).toEqual({
+      values: [
+        ['red', 'blue'],
+        ['', ''],
+        ['red', 'blue'],
+        ['', ''],
+        ['red', 'blue'],
+        [true, true],
+      ],
+    });
+  } finally {
+    await session.close();
+  }
+});
+
+it('keeps media-query onchange in registration order across replacements (#1094)', async () => {
+  const session = await openPlaySession({
+    trusted: true,
+    html: storyHtml({
+      StoryVariables: '$order = []',
+      Start: `{do}
+        const setWidth = width => window.happyDOM.setViewport({ width });
+        setWidth(900);
+        const query = matchMedia('(min-width: 600px)');
+        const order = [];
+        query.addEventListener('change', () => order.push('first'));
+        query.onchange = () => order.push('original');
+        query.addEventListener('change', () => order.push('last'));
+        setWidth(500);
+        query.onchange = function () { order.push(this === query ? 'replaced' : 'wrong receiver'); };
+        setWidth(900);
+        query.onchange = null;
+        query.onchange = () => order.push('re-added');
+        setWidth(500);
+        Story.set('order', order);
+      {/do}`,
+    }),
+  });
+  try {
+    expect(await session.get(['order'])).toEqual({
+      order: [
+        'first',
+        'original',
+        'last',
+        'first',
+        'replaced',
+        'last',
+        'first',
+        'last',
+        're-added',
+      ],
+    });
+  } finally {
+    await session.close();
+  }
+});
 
 function html(head: string): string {
   return storyHtml({

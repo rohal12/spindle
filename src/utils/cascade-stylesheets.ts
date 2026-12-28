@@ -18,6 +18,6 @@ export function cascadeStylesheets(root: StylesheetRoot): CSSStyleSheet[] {
   );
   return [
     ...(collect ? collect(root) : (root.styleSheets ?? [])),
-    ...(root.adoptedStyleSheets ?? []),
+    ...(root.adoptedStyleSheets ?? []).filter((sheet) => !sheet.disabled),
   ];
 }

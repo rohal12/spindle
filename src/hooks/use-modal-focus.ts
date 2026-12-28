@@ -427,10 +427,10 @@ export function useModalFocus(
     // is the frame element of an embedded `doc`.
     const keyHandler = (doc: Document, frame: HTMLElement | null) => {
       return (e: KeyboardEvent) => {
-        if (!top()) return;
+        if (!top() || e.defaultPrevented) return;
 
         if (e.key === 'Escape') {
-          if (!dismissible || e.defaultPrevented) return;
+          if (!dismissible) return;
           e.preventDefault();
           e.stopPropagation();
           onClose();
