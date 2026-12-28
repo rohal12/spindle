@@ -235,33 +235,42 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
   });
 
   it('sends mutations from native submission formdata listeners (#1113)', async () => {
-    const received: unknown[] = [];
+    const received = new Map<string, unknown>();
     await using server = createServer(async (request, response) => {
+      const url = new URL(request.url!, 'http://localhost');
       try {
+        let entries;
         if (request.method === 'GET') {
-          received.push([
-            ...new URL(request.url!, 'http://localhost').searchParams,
-          ]);
+          entries = [...url.searchParams];
         } else {
           const chunks: Buffer[] = [];
           for await (const chunk of request) chunks.push(chunk);
           const body = new Response(Buffer.concat(chunks), {
             headers: { 'content-type': request.headers['content-type']! },
           });
-          const entries = [];
-          for (const [key, value] of await body.formData()) {
-            entries.push([
-              key,
-              typeof value === 'string'
-                ? value
-                : [value.name, await value.text()],
-            ]);
-          }
-          received.push(entries);
+          const type = body.headers.get('content-type')?.split(';')[0];
+          entries = [
+            type,
+            type === 'text/plain'
+              ? await body.text()
+              : await Promise.all(
+                  [...(await body.formData())].map(async ([key, value]) => [
+                    key,
+                    typeof value === 'string'
+                      ? value
+                      : [value.name, await value.text()],
+                  ]),
+                ),
+          ];
         }
-        response.writeHead(204).end();
+        received.set(url.pathname, entries);
+        if (url.pathname === '/post') {
+          response.writeHead(307, { location: '/redirected' }).end();
+        } else {
+          response.writeHead(204).end();
+        }
       } catch (error) {
-        received.push(String(error));
+        received.set(url.pathname, String(error));
         response.writeHead(400).end();
       }
     });
@@ -283,6 +292,8 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           });
           get.requestSubmit();
           post.querySelector('button').click();
+          element.querySelector('#default-post').requestSubmit();
+          element.querySelector('#plain button').click();
         });{/do}`,
         Start: `<form id="get" action="/get" target="_blank">
           <input name="name" value="Ada">
@@ -290,17 +301,35 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
         <form id="post" action="/post" method="post" enctype="multipart/form-data" target="_blank">
           <input name="name" value="Ada"><input name="ignored" disabled>
           <button name="action" value="send">Send</button>
+        </form>
+        <form id="default-post" action="/default-post" method="post" target="_blank">
+          <input name="name" value="Ada">
+        </form>
+        <form id="plain" action="/plain" method="post" enctype="multipart/form-data" target="_blank">
+          <input name="name" value="Ada"><button formenctype="text/plain">Send</button>
         </form>`,
       }),
     });
     try {
       await vi.waitFor(() => {
-        expect(received).toHaveLength(2);
-        expect(received).toContainEqual([['name', 'Grace']]);
-        expect(received).toContainEqual([
-          ['name', 'Grace'],
-          ['action', 'send'],
-          ['upload', ['notes.txt', 'notes']],
+        expect(received.get('/get')).toEqual([['name', 'Grace']]);
+        const multipart = [
+          'multipart/form-data',
+          [
+            ['name', 'Grace'],
+            ['action', 'send'],
+            ['upload', ['notes.txt', 'notes']],
+          ],
+        ];
+        expect(received.get('/post')).toEqual(multipart);
+        expect(received.get('/redirected')).toEqual(multipart);
+        expect(received.get('/default-post')).toEqual([
+          'application/x-www-form-urlencoded',
+          [['name', 'Grace']],
+        ]);
+        expect(received.get('/plain')).toEqual([
+          'text/plain',
+          'name=Grace\r\n',
         ]);
       });
     } finally {

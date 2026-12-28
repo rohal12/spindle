@@ -1,3 +1,4 @@
+import { buffer as streamBuffer } from 'node:stream/consumers';
 import type * as HappyDom from 'happy-dom';
 import arabicLetter from '@unicode/unicode-17.0.0/Bidi_Class/Arabic_Letter/regex.mjs';
 import leftToRight from '@unicode/unicode-17.0.0/Bidi_Class/Left_To_Right/regex.mjs';
@@ -101,15 +102,34 @@ function disabled(control: Control): boolean {
   return false;
 }
 
-// Happy DOM accepts a stream for the body of a native submission. Its fetch
-// interceptor supplies the multipart header generated with that same stream.
-const submissionContentTypes = new WeakMap<object, string>();
+// Encode listener-added Node Files with Node's multipart serializer. Happy
+// DOM requires a buffered request body to resend it across a 307 or 308.
+const multipartSubmissions = new WeakMap<
+  object,
+  { contentType: string; buffer?: Promise<Buffer> }
+>();
 
-export function setFormSubmissionContentType(request: HappyDom.Request): void {
-  const body = request.body;
-  const type = body && submissionContentTypes.get(body);
-  if (type) request.headers.set('content-type', type);
+export async function prepareFormSubmission(
+  request: HappyDom.Request,
+  view: HappyDom.BrowserWindow,
+  symbols: typeof HappyDom.PropertySymbol,
+): Promise<void> {
+  const stream = request.body;
+  const submission = stream && multipartSubmissions.get(stream);
+  if (!submission) return;
+  const buffer = await (submission.buffer ??= streamBuffer(stream));
+  const encoded = new view.Request(request.url, {
+    method: request.method,
+    body: buffer,
+  });
+  request[symbols.body] = encoded[symbols.body];
+  request[symbols.bodyBuffer] = buffer;
+  request[symbols.contentLength] = buffer.length;
+  request[symbols.contentType] = submission.contentType;
+  request.headers.set('content-type', submission.contentType);
 }
+
+const formLineBreaks = (value: string) => value.replace(/\r\n|\r|\n/g, '\r\n');
 
 /** Construct browser form entries with Node's multipart-compatible FormData. */
 export function installFormData(
@@ -311,20 +331,33 @@ export function installFormData(
         if (form === undefined) return Reflect.construct(target, [], newTarget);
         const method = submitter?.formMethod || form.method;
         const data = new StoryFormData(form, submitter);
-        if (method === 'get') {
-          return new URLSearchParams(
-            [...data].map(([name, value]) => [
-              name,
-              typeof value === 'string' ? value : value.name,
-            ]),
+        const encoding = (
+          submitter?.getAttribute('formenctype') ?? form.enctype
+        ).toLowerCase();
+        if (method === 'get' || encoding !== 'multipart/form-data') {
+          const entries = Array.from(
+            data,
+            ([name, value]): [string, string] => [
+              formLineBreaks(name),
+              formLineBreaks(typeof value === 'string' ? value : value.name),
+            ],
           );
+          if (method !== 'get' && encoding === 'text/plain') {
+            return new view.Blob(
+              [entries.map(([name, value]) => `${name}=${value}\r\n`).join('')],
+              { type: 'text/plain' },
+            );
+          }
+          return new URLSearchParams(entries);
         }
         const request = new Request('http://localhost/', {
           method: 'POST',
           body: data,
         });
         const body = request.body!;
-        submissionContentTypes.set(body, request.headers.get('content-type')!);
+        multipartSubmissions.set(body, {
+          contentType: request.headers.get('content-type')!,
+        });
         return body;
       },
     }),

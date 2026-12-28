@@ -8,7 +8,7 @@ import { readFile } from 'node:fs/promises';
 import type * as HappyDom from 'happy-dom';
 import type * as Headless from '../headless';
 import { errorMessage } from '../utils/error-message';
-import { installFormData, setFormSubmissionContentType } from './form-data';
+import { installFormData, prepareFormSubmission } from './form-data';
 import { loadOptional } from './optional';
 import { installWindowEvents } from './window-events';
 import type { Op, Ready, Reply, Request, WorkerData } from './protocol';
@@ -35,10 +35,10 @@ async function installDom(): Promise<void> {
     url: data.documentUrl ?? 'http://localhost/',
     settings: {
       fetch: {
-        // Happy DOM's native stylesheet loader uses its own fetch.
         interceptor: {
           async beforeAsyncRequest({ request, window }) {
-            setFormSubmissionContentType(request);
+            await prepareFormSubmission(request, window, PropertySymbol);
+            // Happy DOM's native stylesheet loader uses its own fetch.
             const url = new URL(request.url);
             if (url.protocol !== 'file:') return;
             try {
