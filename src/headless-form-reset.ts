@@ -31,21 +31,40 @@ export function installHappyDomFormReset(
         headlessResetEvents.delete(notification);
       }
 
-      // Keep the host's control-specific reset steps and suppress the extra
-      // notification it dispatches after them.
-      const descriptor = Object.getOwnPropertyDescriptor(this, 'dispatchEvent');
+      // Handle multi-selects here so the host cannot reset only the first
+      // default option or mutate a multi-select owned by a different form.
       const dispatch = this.dispatchEvent;
-      Object.defineProperty(this, 'dispatchEvent', {
-        configurable: true,
-        value: (current: HappyDom.Event) =>
-          current.type === 'reset' || dispatch.call(this, current),
+      const getControls = this[symbols.getFormControlItems];
+      const descriptors = ['dispatchEvent', symbols.getFormControlItems].map(
+        (key) => [key, Object.getOwnPropertyDescriptor(this, key)] as const,
+      );
+      Object.defineProperties(this, {
+        dispatchEvent: {
+          configurable: true,
+          value: (current: HappyDom.Event) =>
+            current.type === 'reset' || dispatch.call(this, current),
+        },
+        [symbols.getFormControlItems]: {
+          configurable: true,
+          value: () =>
+            getControls
+              .call(this)
+              .filter(
+                (control) =>
+                  !(
+                    control instanceof view.HTMLSelectElement &&
+                    control.multiple
+                  ),
+              ),
+        },
       });
       try {
         reset.call(this);
       } finally {
-        if (descriptor)
-          Object.defineProperty(this, 'dispatchEvent', descriptor);
-        else Reflect.deleteProperty(this, 'dispatchEvent');
+        for (const [key, descriptor] of descriptors) {
+          if (descriptor) Object.defineProperty(this, key, descriptor);
+          else Reflect.deleteProperty(this, key);
+        }
       }
       for (const control of formControls(this, symbols).owned()) {
         if (control instanceof view.HTMLInputElement && control.type === 'file')

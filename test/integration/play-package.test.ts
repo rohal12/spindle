@@ -1224,24 +1224,31 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
             <optgroup label="Defaults"><option value="a" selected>A</option><option value="b" selected>B</option></optgroup>
           </select>
           <select name="empty" multiple><option value="d">D</option></select>
+          <select name="elsewhere" form="other" multiple>
+            <option value="e" selected>E</option><option value="f">F</option>
+          </select>
         </form>
+        <form id="other"></form>
         <input name="attachment" type="file" form="controls">`,
         StoryInit: `{do}Story.on('passagerender', () => {
           const form = document.getElementById('controls');
           const choices = form.querySelector('[name="choices"]');
           const empty = form.querySelector('[name="empty"]');
+          const elsewhere = form.querySelector('[name="elsewhere"]');
           const file = document.querySelector('input[type=file]');
           const transfer = new DataTransfer();
           transfer.items.add(new File(['contents'], 'fixture.txt', { type: 'text/plain' }));
           file.files = transfer.files;
           choices.selectedIndex = 0;
           empty.selectedIndex = 0;
+          elsewhere.selectedIndex = 1;
           const snapshot = () => {
             const data = new FormData(form);
             const attachment = data.get('attachment');
             return [Array.from(choices.selectedOptions, option => option.value), choices.selectedIndex,
               data.getAll('choices'), data.getAll('empty'), Array.from(file.files, item => item.name),
-              attachment.name, attachment.size, attachment.type];
+              attachment.name, attachment.size, attachment.type,
+              new FormData(document.getElementById('other')).getAll('elsewhere')];
           };
           let notifications = 0;
           form.addEventListener('reset', () => notifications++);
@@ -1251,7 +1258,9 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           form.reset();
           const restored = snapshot();
           choices.options[1].removeAttribute('selected');
-          Story.set('states', [cancelled, restored, notifications, choices.options[1].selected]);
+          document.getElementById('other').reset();
+          Story.set('states', [cancelled, restored, notifications, choices.options[1].selected,
+            Array.from(elsewhere.selectedOptions, option => option.value)]);
         });{/do}`,
       }),
     });
@@ -1267,6 +1276,7 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
             'fixture.txt',
             8,
             'text/plain',
+            ['f'],
           ],
           [
             ['a', 'b'],
@@ -1277,9 +1287,11 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
             '',
             0,
             'application/octet-stream',
+            ['f'],
           ],
           2,
           false,
+          ['e'],
         ],
       });
     } finally {
@@ -1742,11 +1754,15 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
             const updated = [window.frames.length, window.frames[0] === child,
               window.frames[1] === second.contentWindow,
               window.frames.renamed === child, window.frames.preview === undefined];
+            iframe.srcdoc = '<p>Changed</p>';
+            const navigated = [window.frames[0] === iframe.contentWindow,
+              window.frames[1] === second.contentWindow,
+              window.frames.renamed === iframe.contentWindow, iframe.contentWindow.parent === window];
             iframe.remove();
             const removed = [window.frames.length, window.frames[0] === second.contentWindow,
               window.frames.renamed === undefined];
             window.length = 42;
-            Story.set('frames', [initial, updated, removed, window.frames.length]);
+            Story.set('frames', [initial, updated, navigated, removed, window.frames.length]);
         });{/do}`,
       }),
     });
@@ -1755,6 +1771,7 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
         frames: [
           [true, 1, true, true, true, true, 'Spindle'],
           [2, true, true, true, true],
+          [true, true, true, true],
           [1, true, true],
           42,
         ],

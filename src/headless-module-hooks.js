@@ -7,8 +7,10 @@ import { parse } from 'acorn';
 
 // Node uses the same hook for import.meta.resolve() and an actual import.
 // Tag URL-only requests so they share the import map without loading modules.
-const resolveOnlyPrefix = `spindle:resolve:${import.meta.url}:`;
-const installMetaResolve = `import.meta.resolve = ((resolve) => (specifier) => resolve(${JSON.stringify(resolveOnlyPrefix)} + \`\${specifier}\`))(import.meta.resolve);`;
+// Encode the loader instance URL as hex before embedding it in module source.
+const loaderInstance = Buffer.from(import.meta.url).toString('hex');
+const resolveOnlyPrefix = `spindle:resolve:${loaderInstance}:`;
+const installMetaResolve = `import.meta.resolve = ((resolve) => (specifier) => resolve("${resolveOnlyPrefix}" + \`\${specifier}\`))(import.meta.resolve);`;
 
 /** @param {string} source @param {string} [base] */
 function initializeMeta(source, base) {

@@ -39,6 +39,9 @@ export async function installFormSubmission(
     new WindowBrowserContext(window).getBrowserFrame();
   const frameElements = new WeakMap<Frame, Iframe>();
   const iframeFrames = new WeakMap<Iframe, Frame>();
+  // Happy DOM replaces the frame on srcdoc navigation. Keep the original
+  // attachment order until the iframe itself is disconnected.
+  const storyIframes = new Set<Iframe>();
 
   const iframe = view.HTMLIFrameElement.prototype;
   function trackFrame<Args extends (HappyDom.Attr | null)[]>(
@@ -57,6 +60,7 @@ export async function installFormSubmission(
       if (child) {
         frameElements.set(child, this);
         iframeFrames.set(this, child);
+        if (this[symbols.window] === view) storyIframes.add(this);
       }
       const frame = child ?? previousFrame;
       if (!frame || frame.closed) return;
@@ -74,6 +78,11 @@ export async function installFormSubmission(
   iframe[symbols.onRemoveAttribute] = trackFrame(
     iframe[symbols.onRemoveAttribute],
   );
+  const disconnect = iframe[symbols.disconnectedFromDocument];
+  iframe[symbols.disconnectedFromDocument] = function (this: Iframe) {
+    storyIframes.delete(this);
+    disconnect.call(this);
+  };
 
   // Happy DOM caches the Window exposed by an iframe's initial load. Form
   // navigation keeps the frame but replaces its Window and Document.
@@ -121,25 +130,25 @@ export async function installFormSubmission(
   });
 
   function storyFrames() {
-    return (
-      frameFor(view)?.childFrames.filter((frame) => {
-        const element = frameElements.get(frame);
-        return element && view.document.contains(element);
-      }) ?? []
+    return Array.from(storyIframes).filter(
+      (element) =>
+        view.document.contains(element) && !iframeFrames.get(element)?.closed,
     );
   }
 
   function frameWindow(key: PropertyKey) {
     if (typeof key !== 'string' || !key) return undefined;
     const children = storyFrames();
-    const frame = /^(?:0|[1-9]\d*)$/.test(key)
+    const element = /^(?:0|[1-9]\d*)$/.test(key)
       ? children[Number(key)]
-      : children.find((child) => {
-          const element = frameElements.get(child)!;
+      : children.find((element) => {
           const window = element.contentWindow;
-          return key === (window === child.window ? window.name : element.name);
+          return (
+            key ===
+            (window instanceof BrowserWindow ? window.name : element.name)
+          );
         });
-    return frame && frameElements.get(frame)?.contentWindow;
+    return element?.contentWindow;
   }
 
   // Keep frames === window and expose live frame lookups behind existing
