@@ -948,6 +948,8 @@ let latestStateApplied = 0;
 
 /** The already-prepared slot load that is calling loadFromPayload. */
 let slotLoadApplying: number | null = null;
+/** Saves in a beforeload hook must capture the game the hook sees. */
+let preparingLoad: number | null = null;
 let pendingSlotLoad: {
   replacement: number;
   done: Promise<SavePayload | undefined>;
@@ -963,7 +965,8 @@ function prepareLoad(
   assertPassagesExist(useStoryStore.getState().storyData, payload);
   assertTrustedWatchers(payload.watchers ?? []);
   assertTrustedWatchers(payload.replayWatchers ?? []);
-  applyReplacement(replacement);
+  const outerPreparation = preparingLoad;
+  preparingLoad = replacement;
   const outer = leavingPlaythrough;
   leavingPlaythrough = leaving && {
     id: leaving,
@@ -972,6 +975,7 @@ function prepareLoad(
   try {
     emit('beforeload', slot);
   } finally {
+    preparingLoad = outerPreparation;
     leavingPlaythrough = outer;
   }
 }
@@ -1836,11 +1840,15 @@ export const useStoryStore = create<StoryState>()(
       const pending = pendingSlotLoad;
       const waitForLoad =
         pending &&
-        pending.replacement >= latestStateApplied &&
+        pending.replacement >=
+          Math.max(latestStateApplied, preparingLoad ?? 0) &&
         leavingPlaythrough?.generation !== playthroughGeneration
           ? pending
           : null;
-      const write = async (payload: Parameters<typeof quickSave>[2]) => {
+      const write = async (
+        payload: Parameters<typeof quickSave>[2],
+        metadata = custom,
+      ) => {
         set((state) => {
           state.saveError = null;
         });
@@ -1850,7 +1858,7 @@ export const useStoryStore = create<StoryState>()(
           playthrough,
           payload,
           slot,
-          custom,
+          metadata,
         );
         await followSavedPlaythrough(playthrough, saved);
         recordKnownSave(set, slot, true);
@@ -1860,37 +1868,42 @@ export const useStoryStore = create<StoryState>()(
       const outgoingPRNG = waitForLoad && snapshotPRNG();
       const save =
         waitForLoad && fallback
-          ? write(async () => {
-              const loaded = await waitForLoad.done;
-              const superseded = isStateReplacementSuperseded(
-                waitForLoad.replacement,
-              );
-              if (loaded) {
-                // A later replacement can prevent the load from becoming live.
-                // Save the state the load would restore, without running hooks
-                // against the replacement game.
-                if (!superseded)
-                  return captureSave(slot, custom, get().beginSave);
-                const entry = loadedEntryMoment(loaded);
-                return {
-                  ...loaded,
-                  variables: entry?.variables ?? loaded.variables,
-                  prng: entry?.prng !== undefined ? entry.prng : loaded.prng,
-                };
-              }
-              // An empty or rejected load leaves the save with its original
-              // snapshot if later author code has moved the game on.
-              const current = get();
-              const currentPRNG = snapshotPRNG();
-              return superseded ||
-                current.navigationId !== outgoing.navigationId ||
-                current.history !== outgoing.history ||
-                current.variables !== outgoing.variables ||
-                currentPRNG?.seed !== outgoingPRNG?.seed ||
-                currentPRNG?.pull !== outgoingPRNG?.pull
-                ? fallback()
-                : captureSave(slot, custom, current.beginSave);
-            }).then(() => emitAfterSave(slot))
+          ? (async () => {
+              // Deferred hooks get this save's copy of the caller's metadata.
+              const metadata = custom && deepClone({ ...custom });
+              await write(async () => {
+                const loaded = await waitForLoad.done;
+                const superseded = isStateReplacementSuperseded(
+                  waitForLoad.replacement,
+                );
+                if (loaded) {
+                  // A later replacement can prevent the load from becoming live.
+                  // Save the state the load would restore, without running hooks
+                  // against the replacement game.
+                  if (!superseded)
+                    return captureSave(slot, metadata, get().beginSave);
+                  const entry = loadedEntryMoment(loaded);
+                  return {
+                    ...loaded,
+                    variables: entry?.variables ?? loaded.variables,
+                    prng: entry?.prng !== undefined ? entry.prng : loaded.prng,
+                  };
+                }
+                // An empty or rejected load leaves the save with its original
+                // snapshot if later author code has moved the game on.
+                const current = get();
+                const currentPRNG = snapshotPRNG();
+                return superseded ||
+                  current.navigationId !== outgoing.navigationId ||
+                  current.history !== outgoing.history ||
+                  current.variables !== outgoing.variables ||
+                  currentPRNG?.seed !== outgoingPRNG?.seed ||
+                  currentPRNG?.pull !== outgoingPRNG?.pull
+                  ? fallback()
+                  : captureSave(slot, metadata, current.beginSave);
+              }, metadata);
+              emitAfterSave(slot);
+            })()
           : saveWithHooks(slot, custom, outgoing.beginSave, write);
 
       return reported(save, 'spindle: failed to save', (err) =>
@@ -2165,7 +2178,7 @@ export const useStoryStore = create<StoryState>()(
       // A restart or load its handlers issued replaced the game after this
       // load did: the later one wins, as one issued after the load returned
       // would (#517)
-      if (latestStateApplied !== replacement) return;
+      if (isStateReplacementSuperseded(replacement)) return;
 
       // Loading a save moves the game to the save's playthrough, after the
       // `beforeload` handlers (whose saves belong to the game being left).
@@ -2207,6 +2220,7 @@ export const useStoryStore = create<StoryState>()(
           return normalized;
         },
       );
+      applyReplacement(replacement);
       variableBase = deepClone(snapshots[0]!);
       patchEntries = snapshots
         .slice(1)

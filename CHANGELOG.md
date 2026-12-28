@@ -23,6 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Pending gameplay continues when a `beforeload` hook rejects a load (#1104).
+- Saves queued behind a load snapshot their custom metadata when called and let `beforesave` edit each save's copy (#1105).
+- Packaged play keeps programmatic window and body `load` handlers in registration order, including on a plain body (#1106).
+- Packaged `FormData` preserves successful controls and fires `formdata` before returning so listeners can update multipart fields (#1107, #1108).
+
 - A save queued after a slot load captures the loaded game in the loaded playthrough (#1097).
 - Packaged play constructs multipart `FormData` from authored forms, resolves relative `Request` URLs against the live document base, and dispatches DOM `CloseEvent` instances (#1098, #1099, #1101).
 - Headless startup runs the authored body load handler in registration order and exposes the document as the startup event's target (#1100, #1102).

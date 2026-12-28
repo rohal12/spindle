@@ -103,6 +103,27 @@ describe('awaitable Story.save / deleteSave / load', () => {
     expect(saves.map((s) => s.slot)).toEqual(['slot-2']);
   });
 
+  it('gives each save queued behind a load its own metadata for beforesave (#1105)', async () => {
+    Story.on('beforesave', (slot, custom) => {
+      const chapter = custom?.chapter as { name: string };
+      chapter.name += ` (${slot})`;
+    });
+    const metadata = { chapter: { name: 'Home' } };
+    const load = Story.load('empty');
+    const first = Story.save('first', metadata);
+    metadata.chapter.name = 'Away';
+    const second = Story.save('second', metadata);
+    metadata.chapter.name = 'Later';
+    await Promise.all([load, first, second]);
+    expect(metadata.chapter.name).toBe('Later');
+    expect((await Story.getSaveInfo('first'))?.custom).toMatchObject({
+      chapter: { name: 'Home (first)' },
+    });
+    expect((await Story.getSaveInfo('second'))?.custom).toMatchObject({
+      chapter: { name: 'Away (second)' },
+    });
+  });
+
   it('load() resolves after the loaded state is applied', async () => {
     // Loads restore the moment's entry snapshot, so set hp before entering
     Story.set('hp', 42);
