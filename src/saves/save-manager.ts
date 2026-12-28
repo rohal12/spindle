@@ -524,9 +524,6 @@ export const decodeSavePayload = (payload: SaveRecord['payload']) =>
 
 export const loadSave = readingSave(livePayload);
 
-/** The stored record of a save, as it is now. */
-export const getSaveRecord = readingSave((record) => record);
-
 /**
  * Delete a save record. If the default slot or a named slot holds it, that
  * slot is cleared as well (pointer and slot index), as `deleteSlotSave` would.
@@ -964,9 +961,34 @@ export function loadSlotSave(
   ifid: string,
   slot?: string,
   check?: (payload: SavePayload) => void,
-): Promise<{ payload: SavePayload; playthroughId: string } | undefined> {
+): Promise<StoredLoad | undefined> {
+  return loadStoredSave(ifid, () => slotRecord(ifid, slot), check);
+}
+
+/** Read the dialog's selected save, falling back to its listed version if deleted. */
+export function loadSaveRecord(
+  listed: SaveRecord,
+  check: (payload: SavePayload) => void,
+): Promise<StoredLoad | undefined> {
+  return loadStoredSave(
+    listed.meta.ifid,
+    async () => (await (await getBackend()).getSave(listed.meta.id)) ?? listed,
+    check,
+  );
+}
+
+interface StoredLoad {
+  payload: SavePayload;
+  playthroughId: string;
+}
+
+function loadStoredSave(
+  ifid: string,
+  read: () => Promise<SaveRecord | undefined>,
+  check?: (payload: SavePayload) => void,
+): Promise<StoredLoad | undefined> {
   return inOrder(async () => {
-    const record = await slotRecord(ifid, slot);
+    const record = await read();
     if (!record) return undefined;
     const payload = decodePayload(record.payload);
     check?.(payload);

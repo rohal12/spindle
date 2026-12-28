@@ -148,3 +148,34 @@ it('keeps the current playthrough when beforeload throws (#845)', async () => {
     afterInCurrent: true,
   });
 });
+
+it('saves the game loaded through the Saves dialog when both actions are queued (#1123)', async () => {
+  await boot({ Start: 'Ready', Hall: 'The hall' });
+  const loadedPlaythrough = await page.evaluate(async () => {
+    Story.goto('Hall');
+    await Story.waitForActions();
+    await Story.save('hall');
+    const playthrough = (await Story.exportSave('hall'))!.save.meta
+      .playthroughId;
+    Story.restart();
+    await Story.waitForActions();
+    return playthrough;
+  });
+  await page.getByRole('button', { name: 'Saves', exact: true }).click();
+  const load = page
+    .locator('.save-slot')
+    .filter({ hasText: 'Hall' })
+    .getByRole('button', { name: 'Load', exact: true });
+  expect(
+    await load.evaluate(async (button: HTMLButtonElement) => {
+      button.click();
+      await Story.save('concurrent');
+      return {
+        loaded: Story.passage,
+        saved: (await Story.getSaveInfo('concurrent'))?.passage,
+        playthrough: (await Story.exportSave('concurrent'))?.save.meta
+          .playthroughId,
+      };
+    }),
+  ).toEqual({ loaded: 'Hall', saved: 'Hall', playthrough: loadedPlaythrough });
+});

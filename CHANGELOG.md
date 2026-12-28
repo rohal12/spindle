@@ -23,6 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Slot saves queued after a load from the Saves dialog capture the loaded passage and playthrough (#1123).
+- Packaged play normalizes form methods, resolves actions against the live document base, and submits to named iframes (#1118, #1119, #1125).
+- Packaged form submission checks explicit submitter ownership, skips fieldset-disabled controls during validation, and activates image submit buttons. Edits to a retained `formdata` event after dispatch no longer change the constructed `FormData` (#1120, #1121, #1122, #1124).
+
 - Saves queued behind an empty or rejected load keep the original checkpoint and include changes from `beforesave` (#1110).
 - Rebound Quick Save and Quick Load keys preserve native select type-ahead (#1111).
 - Packaged forms report a null submitter for argumentless `requestSubmit()`, fire `formdata` on native submissions, and include generated direction and encoding entries (#1112, #1113, #1114).

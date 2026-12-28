@@ -18,6 +18,7 @@ import type {
   SaveHistoryMoment,
   SaveInfo,
   SaveExport,
+  SaveRecord,
 } from './saves/types';
 import { executeStoryInit } from './story-init';
 import { emit, type NavigationKind } from './event-emitter';
@@ -43,6 +44,7 @@ import {
   emitAfterSave,
   type SaveCapture,
   loadSlotSave,
+  loadSaveRecord,
   adoptPlaythrough,
   populateKnownSaves,
   watchSlotChanges,
@@ -934,23 +936,23 @@ export async function followSavedPlaythrough(
 // ---------------------------------------------------------------------------
 
 /**
- * A load from a slot reads the save in the order of storage operations and
+ * A stored load reads the save in the order of storage operations and
  * applies it when the read completes. A restart, a boot or a direct load
  * (loadFromPayload) issued after it replaces the game state at once; the
- * slot load, completing later, must not undo that. Every replacement of the
- * game state takes a number in call order, and a slot load applies only if
- * no replacement issued after it has been applied. Loads from slots apply in
+ * stored load, completing later, must not undo that. Every replacement of the
+ * game state takes a number in call order, and a stored load applies only if
+ * no replacement issued after it has been applied. Stored loads apply in
  * call order anyway (their reads are queued), so they never supersede one
  * another.
  */
 let stateReplacementsIssued = 0;
 let latestStateApplied = 0;
 
-/** The already-prepared slot load that is calling loadFromPayload. */
-let slotLoadApplying: number | null = null;
+/** The already-prepared stored load that is calling loadFromPayload. */
+let storedLoadApplying: number | null = null;
 /** Saves in a beforeload hook must capture the game the hook sees. */
 let preparingLoad: number | null = null;
-let pendingSlotLoad: {
+let pendingStoredLoad: {
   replacement: number;
   done: Promise<SavePayload | undefined>;
 } | null = null;
@@ -980,17 +982,72 @@ function prepareLoad(
   }
 }
 
-/**
- * Take a place in the order of replacements for a load that reads before it
- * applies (the save dialog's): see isStateReplacementSuperseded.
- */
-export function issueStateReplacement(): number {
-  return ++stateReplacementsIssued;
+/** Whether a replacement issued after `n` has been applied. */
+function isStateReplacementSuperseded(n: number): boolean {
+  return latestStateApplied > n;
 }
 
-/** Whether a replacement issued after `n` has been applied. */
-export function isStateReplacementSuperseded(n: number): boolean {
-  return latestStateApplied > n;
+/** Queue the read, playthrough switch and capture barrier at the load call. */
+function queueStoredLoad(
+  storyData: StoryData,
+  slot: string | undefined,
+  readSave: (
+    check: (payload: SavePayload) => void,
+  ) => ReturnType<typeof loadSlotSave>,
+): Promise<boolean> {
+  const previous = resolvePlaythroughId();
+  const preceding =
+    pendingStoredLoad && pendingStoredLoad.replacement >= latestStateApplied
+      ? pendingStoredLoad
+      : null;
+  const replacement = ++stateReplacementsIssued;
+  const read = readSave((payload) => {
+    // Hooks must succeed before either storage or the runtime adopts the
+    // loaded run. Saves queued after a rejected load then keep the old ID.
+    if (isStateReplacementSuperseded(replacement)) {
+      assertPassagesExist(storyData, payload);
+    } else {
+      prepareLoad(payload, slot, replacement, previous);
+    }
+  });
+  const loaded = read.catch(() => undefined);
+  const switched = switchToLookedUpPlaythrough(
+    Promise.all([previous, loaded]).then(
+      ([prev, save]) => save?.playthroughId || prev,
+    ),
+  );
+  const applied = read.then(async (save) => {
+    // The loaded playthrough must be current before afterload runs.
+    await switched;
+    clearPending();
+    if (!save || isStateReplacementSuperseded(replacement)) return false;
+    storedLoadApplying = replacement;
+    useStoryStore.getState().loadFromPayload(save.payload, slot);
+    return true;
+  });
+  const clearPending = () => {
+    if (pendingStoredLoad?.replacement === replacement)
+      pendingStoredLoad = null;
+  };
+  pendingStoredLoad = {
+    replacement,
+    // An afterload handler can throw after the runtime adopts the save.
+    // The queued capture still follows that successful read.
+    done: applied
+      .catch(clearPending)
+      .then(() => loaded)
+      .then((save) => save?.payload ?? preceding?.done),
+  };
+  return applied;
+}
+
+export function loadFromSaveRecord(save: SaveRecord): Promise<boolean> {
+  const { storyData } = useStoryStore.getState();
+  if (!storyData || storyData.ifid !== save.meta.ifid)
+    return Promise.resolve(false);
+  return queueStoredLoad(storyData, undefined, (check) =>
+    loadSaveRecord(save, check),
+  );
 }
 
 /** A replacement of the game state applied at its call. */
@@ -1362,14 +1419,11 @@ export interface StoryState {
    * passed to the `beforeload`/`afterload` events. Pass the save's
    * `playthroughId` when loading a save: the game moves to that playthrough
    * (no change if it is the current one). Restoring the session passes none.
-   * `issued` is the place in the order of replacements a load that read
-   * before applying took at its call (see issueStateReplacement).
    */
   loadFromPayload: (
     payload: SavePayload,
     slot?: string,
     playthroughId?: string,
-    issued?: number,
   ) => void;
   getHistoryVariables: (index: number) => Record<string, unknown>;
   setTransition: (config: TransitionConfig | null) => void;
@@ -1835,7 +1889,7 @@ export const useStoryStore = create<StoryState>()(
       if (!storyData) return Promise.resolve();
       // The playthrough current now, not when the write runs
       const playthrough = resolvePlaythroughId();
-      const pending = pendingSlotLoad;
+      const pending = pendingStoredLoad;
       const waitForLoad =
         pending &&
         pending.replacement >=
@@ -1920,58 +1974,9 @@ export const useStoryStore = create<StoryState>()(
       set((state) => {
         state.loadError = null;
       });
-      // The game moves to the loaded save's playthrough in call order: the
-      // read, queued now, makes it the stored current playthrough, and saves
-      // issued after the load belong to it (a later restart or load moves
-      // the game on, as usual). An empty slot leaves the playthrough as it
-      // is.
-      const previous = resolvePlaythroughId();
-      const preceding =
-        pendingSlotLoad && pendingSlotLoad.replacement >= latestStateApplied
-          ? pendingSlotLoad
-          : null;
-      const replacement = ++stateReplacementsIssued;
-      const read = loadSlotSave(storyData.ifid, slot, (payload) => {
-        // Hooks must succeed before either storage or the runtime adopts the
-        // loaded run. Saves queued after a rejected load then keep the old ID.
-        if (latestStateApplied <= replacement)
-          prepareLoad(payload, slot, replacement, previous);
-        else assertPassagesExist(storyData, payload);
-      });
-      const switched = switchToLookedUpPlaythrough(
-        Promise.all([previous, read.catch(() => undefined)]).then(
-          ([prev, loaded]) => loaded?.playthroughId || prev,
-        ),
+      const applied = queueStoredLoad(storyData, slot, (check) =>
+        loadSlotSave(storyData.ifid, slot, check),
       );
-      const clearPending = () => {
-        if (pendingSlotLoad?.replacement === replacement)
-          pendingSlotLoad = null;
-      };
-      const applied = read.then(async (loaded) => {
-        // The store names the loaded playthrough before the loaded state
-        // is applied (and `afterload` fires).
-        await switched;
-        clearPending();
-        if (loaded && !isStateReplacementSuperseded(replacement)) {
-          slotLoadApplying = replacement;
-          get().loadFromPayload(loaded.payload, slot);
-        }
-        return loaded?.payload;
-      });
-      pendingSlotLoad = {
-        replacement,
-        done: applied
-          .catch(() => {
-            clearPending();
-            // An afterload handler can throw after the runtime adopts the
-            // save. The queued capture still follows that successful read.
-            return read.then(
-              (loaded) => loaded?.payload,
-              () => undefined,
-            );
-          })
-          .then((payload) => payload ?? preceding?.done),
-      };
       return reported(
         applied.then(() => {}),
         'spindle: failed to load save',
@@ -2180,11 +2185,10 @@ export const useStoryStore = create<StoryState>()(
       payload: SavePayload,
       slot?: string,
       playthroughId?: string,
-      issued?: number,
     ) => {
-      const applying = slotLoadApplying ?? issued;
-      const prepared = slotLoadApplying !== null;
-      slotLoadApplying = null;
+      const applying = storedLoadApplying;
+      const prepared = storedLoadApplying !== null;
+      storedLoadApplying = null;
       const replacement = applying ?? ++stateReplacementsIssued;
       if (payload.history.length === 0) {
         console.warn('loadFromPayload: rejecting payload with empty history');
