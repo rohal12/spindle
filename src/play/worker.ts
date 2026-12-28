@@ -9,6 +9,7 @@ import type * as HappyDom from 'happy-dom';
 import type * as Headless from '../headless';
 import { errorMessage } from '../utils/error-message';
 import { installFormData, prepareFormSubmission } from './form-data';
+import { installFormSubmission } from './form-submission';
 import { loadOptional } from './optional';
 import { installWindowEvents } from './window-events';
 import type { Op, Ready, Reply, Request, WorkerData } from './protocol';
@@ -28,12 +29,15 @@ const data = workerData as WorkerData;
 
 /** Install happy-dom's DOM in the global environment Spindle runs in. */
 async function installDom(): Promise<void> {
-  const { BrowserWindow, Window, PropertySymbol } = await loadOptional<
-    typeof HappyDom
-  >('happy-dom', 'play sessions');
+  const happyDom = await loadOptional<typeof HappyDom>(
+    'happy-dom',
+    'play sessions',
+  );
+  const { BrowserWindow, Window, PropertySymbol } = happyDom;
   const window = new Window({
     url: data.documentUrl ?? 'http://localhost/',
     settings: {
+      enableIframePageLoading: true,
       fetch: {
         interceptor: {
           async beforeAsyncRequest({ request, window }) {
@@ -93,7 +97,11 @@ async function installDom(): Promise<void> {
       return Reflect.construct(target, args, newTarget);
     },
   });
-  installFormData(window, PropertySymbol);
+  await installFormSubmission(
+    window,
+    happyDom,
+    installFormData(window, PropertySymbol),
+  );
   // Story JavaScript and expressions run through Function in this realm.
   // Use that realm's global object for browser aliases too, so assignments,
   // property descriptors and deletions on window have browser semantics.

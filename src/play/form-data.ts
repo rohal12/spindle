@@ -4,7 +4,7 @@ import arabicLetter from '@unicode/unicode-17.0.0/Bidi_Class/Arabic_Letter/regex
 import leftToRight from '@unicode/unicode-17.0.0/Bidi_Class/Left_To_Right/regex.mjs';
 import rightToLeft from '@unicode/unicode-17.0.0/Bidi_Class/Right_To_Left/regex.mjs';
 
-type Submitter = HappyDom.HTMLInputElement | HappyDom.HTMLButtonElement;
+export type Submitter = HappyDom.HTMLInputElement | HappyDom.HTMLButtonElement;
 
 type Control =
   | HappyDom.HTMLInputElement
@@ -85,7 +85,7 @@ function directionOf(element: HappyDom.Element): 'ltr' | 'rtl' {
   return parent ? directionOf(parent) : 'ltr';
 }
 
-function disabled(control: Control): boolean {
+export function isDisabledControl(control: Control): boolean {
   if (control.disabled) return true;
   for (
     let parent = control.parentElement;
@@ -129,15 +129,89 @@ export async function prepareFormSubmission(
   request.headers.set('content-type', submission.contentType);
 }
 
-const formLineBreaks = (value: string) => value.replace(/\r\n|\r|\n/g, '\r\n');
+type FormTree =
+  HappyDom.Document | HappyDom.DocumentFragment | HappyDom.Element;
+
+function formTree(
+  node: HappyDom.Node,
+  symbols: typeof HappyDom.PropertySymbol,
+) {
+  const root = node.getRootNode();
+  // Happy DOM binds form methods to the raw node behind the form proxy.
+  return (root[symbols.proxy] ?? root) as FormTree;
+}
+
+function findExactId(root: FormTree, id: string) {
+  return 'id' in root && root.id === id
+    ? root
+    : [...root.querySelectorAll('[id]')].find((element) => element.id === id);
+}
+
+export function formOwner(
+  control: Control,
+  symbols: typeof HappyDom.PropertySymbol,
+) {
+  const id = control.getAttribute('form');
+  return id === null
+    ? control.closest('form')
+    : id
+      ? findExactId(formTree(control, symbols), id)
+      : null;
+}
+
+export function formControls(
+  element: HappyDom.HTMLFormElement,
+  symbols: typeof HappyDom.PropertySymbol,
+) {
+  const form = element[symbols.proxy] ?? element;
+  const root = formTree(form, symbols);
+  let explicitOwner: boolean | undefined;
+  const owns = (control: Control) => {
+    const id = control.getAttribute('form');
+    if (id === null) return control.closest('form') === form;
+    if (!id || id !== form.id || formTree(control, symbols) !== root)
+      return false;
+    return (explicitOwner ??= findExactId(root, id) === form);
+  };
+  return {
+    owns,
+    owned: () =>
+      [
+        ...root.querySelectorAll<Control>('input, button, select, textarea'),
+      ].filter(owns),
+  };
+}
+
+export function validateSubmitter(
+  view: HappyDom.Window,
+  submitter: unknown,
+  owns: (control: Control) => boolean,
+): asserts submitter is Submitter | null | undefined {
+  if (submitter == null) return;
+  const isButton =
+    submitter instanceof view.HTMLButtonElement &&
+    !['reset', 'button'].includes(
+      submitter.getAttribute('type')?.toLowerCase() ?? '',
+    );
+  const isInput =
+    submitter instanceof view.HTMLInputElement &&
+    (submitter.type === 'submit' || submitter.type === 'image');
+  if (!isButton && !isInput)
+    throw new TypeError('The element is not a submit button');
+  if (!owns(submitter)) {
+    throw new view.DOMException(
+      'The submitter is not owned by this form',
+      'NotFoundError',
+    );
+  }
+}
 
 /** Construct browser form entries with Node's multipart-compatible FormData. */
 export function installFormData(
   view: HappyDom.Window,
   symbols: typeof HappyDom.PropertySymbol,
-): void {
+) {
   const NativeFormData = FormData;
-  const { requestSubmit, submit } = view.HTMLFormElement.prototype;
   const constructing = new WeakSet<HappyDom.HTMLFormElement>();
   const FormDataEvent = class FormDataEvent extends Event {
     #data: FormData;
@@ -156,22 +230,110 @@ export function installFormData(
   };
   globalThis.FormDataEvent = FormDataEvent;
 
-  Object.defineProperty(view.HTMLFormElement.prototype, 'requestSubmit', {
-    value: function (
-      this: HappyDom.HTMLFormElement,
-      submitter?: Submitter | null,
-    ): void {
-      if (submitter != null) {
-        requestSubmit.call(this, submitter);
-        return;
-      }
-      if (!this.noValidate && !this.checkValidity()) return;
-      const allowed = this.dispatchEvent(
-        new view.SubmitEvent('submit', { bubbles: true, cancelable: true }),
+  function collectEntries(
+    form: HappyDom.HTMLFormElement,
+    controls: ReturnType<typeof formControls>,
+    submitter: Submitter | null | undefined,
+    data: FormData,
+  ): FormData {
+    if (constructing.has(form)) {
+      throw new view.DOMException(
+        'The form is already constructing its entry list',
+        'InvalidStateError',
       );
-      if (allowed) submit.call(this);
-    },
-  });
+    }
+    constructing.add(form);
+    try {
+      const entries = new NativeFormData();
+      for (const control of controls.owned()) {
+        if (isDisabledControl(control) || control.closest('datalist')) continue;
+        const { name, value } = control;
+        if (
+          control instanceof view.HTMLInputElement &&
+          control.type === 'image'
+        ) {
+          if (control === submitter) {
+            const prefix = name ? `${name}.` : '';
+            entries.append(`${prefix}x`, '0');
+            entries.append(`${prefix}y`, '0');
+          }
+          continue;
+        }
+        if (!name) continue;
+        if (control instanceof view.HTMLSelectElement) {
+          for (const option of control.options) {
+            if (
+              option.selected &&
+              !option.disabled &&
+              !option.parentElement?.matches('optgroup[disabled]')
+            ) {
+              entries.append(name, option.value);
+            }
+          }
+        } else if (
+          control instanceof view.HTMLInputElement &&
+          control.type === 'file'
+        ) {
+          if (!control.files.length) {
+            entries.append(
+              name,
+              new File([], '', { type: 'application/octet-stream' }),
+            );
+          }
+          for (const file of control.files) {
+            entries.append(
+              name,
+              new File([new Uint8Array(file[symbols.buffer])], file.name, {
+                type: file.type,
+                lastModified: file.lastModified,
+              }),
+            );
+          }
+        } else if (
+          control instanceof view.HTMLButtonElement ||
+          control.type === 'submit'
+        ) {
+          if (control === submitter) entries.append(name, value);
+        } else if (
+          control instanceof view.HTMLTextAreaElement ||
+          (control.type !== 'reset' &&
+            control.type !== 'button' &&
+            ((control.type !== 'checkbox' && control.type !== 'radio') ||
+              control.checked))
+        ) {
+          entries.append(
+            name,
+            control.type === 'hidden' && name.toLowerCase() === '_charset_'
+              ? 'UTF-8'
+              : value,
+          );
+        }
+        const dirname = control.getAttribute('dirname');
+        if (
+          dirname &&
+          (control instanceof view.HTMLTextAreaElement ||
+            (control instanceof view.HTMLInputElement &&
+              directionInputTypes.has(control.type) &&
+              control.type !== 'reset' &&
+              control.type !== 'button' &&
+              (control.type !== 'submit' || control === submitter)))
+        ) {
+          entries.append(dirname, directionOf(control));
+        }
+      }
+      form.dispatchEvent(
+        new FormDataEvent('formdata', {
+          bubbles: true,
+          formData: entries,
+        }) as unknown as HappyDom.Event,
+      );
+      for (const entry of entries)
+        Reflect.apply(NativeFormData.prototype.append, data, entry);
+      return data;
+    } finally {
+      constructing.delete(form);
+    }
+  }
 
   const StoryFormData = new Proxy(NativeFormData, {
     construct(target, [element, submitter], newTarget) {
@@ -181,185 +343,58 @@ export function installFormData(
         throw new TypeError('FormData requires an HTMLFormElement');
       }
       const form = element[symbols.proxy] ?? element;
-      // On a detached form, Happy DOM's bound getRootNode returns the raw
-      // form while its descendant controls see the form proxy as their root.
-      const node = form.getRootNode();
-      const root = (node[symbols.proxy] ?? node) as
-        HappyDom.Document | HappyDom.DocumentFragment | HappyDom.Element;
-      const formId = form.id;
-      let ownsExplicitControls: boolean | undefined;
-      const belongsToForm = (control: Control) => {
-        const id = control.getAttribute('form');
-        if (id === null) return control.closest('form') === form;
-        if (!id || id !== formId || control.getRootNode() !== root)
-          return false;
-        // An explicit owner uses the first exact ID match in tree order.
-        // Happy DOM's selector parser does not handle every escaped ID.
-        return (ownsExplicitControls ??=
-          (root instanceof view.Element && root.id === id
-            ? root
-            : Array.from(root.querySelectorAll('[id]')).find(
-                (element) => element.id === id,
-              )) === form);
-      };
-      if (submitter != null) {
-        const isButton =
-          submitter instanceof view.HTMLButtonElement &&
-          submitter.type === 'submit';
-        const isInput =
-          submitter instanceof view.HTMLInputElement &&
-          (submitter.type === 'submit' || submitter.type === 'image');
-        if (!isButton && !isInput)
-          throw new TypeError('The element is not a submit button');
-        if (!belongsToForm(submitter)) {
-          throw new view.DOMException(
-            'The submitter is not owned by this form',
-            'NotFoundError',
-          );
-        }
-      }
-      if (constructing.has(form)) {
-        throw new view.DOMException(
-          'The form is already constructing its entry list',
-          'InvalidStateError',
-        );
-      }
-      constructing.add(form);
-      try {
-        for (const control of root.querySelectorAll<Control>(
-          'input, button, select, textarea',
-        )) {
-          if (
-            !belongsToForm(control) ||
-            disabled(control) ||
-            control.closest('datalist')
-          )
-            continue;
-          const { name, value } = control;
-          if (
-            control instanceof view.HTMLInputElement &&
-            control.type === 'image'
-          ) {
-            if (control === submitter) {
-              const prefix = name ? `${name}.` : '';
-              data.append(`${prefix}x`, '0');
-              data.append(`${prefix}y`, '0');
-            }
-            continue;
-          }
-          if (!name) continue;
-          if (control instanceof view.HTMLSelectElement) {
-            for (const option of control.options) {
-              if (
-                option.selected &&
-                !option.disabled &&
-                !option.parentElement?.matches('optgroup[disabled]')
-              ) {
-                data.append(name, option.value);
-              }
-            }
-          } else if (
-            control instanceof view.HTMLInputElement &&
-            control.type === 'file'
-          ) {
-            if (!control.files.length) {
-              data.append(
-                name,
-                new File([], '', { type: 'application/octet-stream' }),
-              );
-            }
-            for (const file of control.files) {
-              data.append(
-                name,
-                new File([new Uint8Array(file[symbols.buffer])], file.name, {
-                  type: file.type,
-                  lastModified: file.lastModified,
-                }),
-              );
-            }
-          } else if (
-            control instanceof view.HTMLButtonElement ||
-            control.type === 'submit'
-          ) {
-            if (control === submitter) data.append(name, value);
-          } else if (
-            control instanceof view.HTMLTextAreaElement ||
-            (control.type !== 'reset' &&
-              control.type !== 'button' &&
-              ((control.type !== 'checkbox' && control.type !== 'radio') ||
-                control.checked))
-          ) {
-            data.append(
-              name,
-              control.type === 'hidden' && name.toLowerCase() === '_charset_'
-                ? 'UTF-8'
-                : value,
-            );
-          }
-          const dirname = control.getAttribute('dirname');
-          if (
-            dirname &&
-            (control instanceof view.HTMLTextAreaElement ||
-              (control instanceof view.HTMLInputElement &&
-                directionInputTypes.has(control.type) &&
-                control.type !== 'reset' &&
-                control.type !== 'button' &&
-                (control.type !== 'submit' || control === submitter)))
-          ) {
-            data.append(dirname, directionOf(control));
-          }
-        }
-        form.dispatchEvent(
-          new FormDataEvent('formdata', {
-            bubbles: true,
-            formData: data,
-          }) as unknown as HappyDom.Event,
-        );
-        return data;
-      } finally {
-        constructing.delete(form);
-      }
+      const controls = formControls(form, symbols);
+      validateSubmitter(view, submitter, controls.owns);
+      return collectEntries(form, controls, submitter, data);
     },
   });
   globalThis.FormData = StoryFormData;
 
-  // Happy DOM constructs entries through its own window. Use the same data
-  // as story code, then pass the listener's final entries to its navigation.
-  Object.defineProperty(view, 'FormData', {
-    value: new Proxy(view.FormData, {
-      construct(target, [form, submitter], newTarget) {
-        if (form === undefined) return Reflect.construct(target, [], newTarget);
-        const method = submitter?.formMethod || form.method;
-        const data = new StoryFormData(form, submitter);
-        const encoding = (
-          submitter?.getAttribute('formenctype') ?? form.enctype
-        ).toLowerCase();
-        if (method === 'get' || encoding !== 'multipart/form-data') {
-          const entries = Array.from(
-            data,
-            ([name, value]): [string, string] => [
-              formLineBreaks(name),
-              formLineBreaks(typeof value === 'string' ? value : value.name),
-            ],
-          );
-          if (method !== 'get' && encoding === 'text/plain') {
-            return new view.Blob(
-              [entries.map(([name, value]) => `${name}=${value}\r\n`).join('')],
-              { type: 'text/plain' },
-            );
-          }
-          return new URLSearchParams(entries);
-        }
-        const request = new Request('http://localhost/', {
-          method: 'POST',
-          body: data,
-        });
-        const body = request.body!;
-        multipartSubmissions.set(body, {
-          contentType: request.headers.get('content-type')!,
-        });
-        return body;
-      },
-    }),
+  return function submissionData(
+    element: HappyDom.HTMLFormElement,
+    submitter?: Submitter | null,
+  ): FormData | undefined {
+    const form = element[symbols.proxy] ?? element;
+    if (constructing.has(form)) return undefined;
+    // A submit listener can move or remove the original button. Its
+    // ownership was checked before dispatch and entries reflect the new tree.
+    return collectEntries(
+      form,
+      formControls(form, symbols),
+      submitter,
+      new NativeFormData(),
+    );
+  };
+}
+
+const formLineBreaks = (value: string) => value.replace(/\r\n|\r|\n/g, '\r\n');
+
+export function encodeFormSubmission(
+  view: HappyDom.Window,
+  data: FormData,
+  method: 'get' | 'post',
+  encoding: string,
+): URLSearchParams | HappyDom.Blob | NonNullable<Request['body']> {
+  if (method === 'get' || encoding !== 'multipart/form-data') {
+    const entries = Array.from(data, ([name, value]): [string, string] => [
+      formLineBreaks(name),
+      formLineBreaks(typeof value === 'string' ? value : value.name),
+    ]);
+    if (method === 'post' && encoding === 'text/plain') {
+      return new view.Blob(
+        [entries.map(([name, value]) => `${name}=${value}\r\n`).join('')],
+        { type: 'text/plain' },
+      );
+    }
+    return new URLSearchParams(entries);
+  }
+  const request = new Request('http://localhost/', {
+    method: 'POST',
+    body: data,
   });
+  const body = request.body!;
+  multipartSubmissions.set(body, {
+    contentType: request.headers.get('content-type')!,
+  });
+  return body;
 }

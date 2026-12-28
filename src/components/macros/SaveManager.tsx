@@ -10,8 +10,7 @@ import {
   useStoryStore,
   resolvePlaythroughId,
   followSavedPlaythrough,
-  issueStateReplacement,
-  isStateReplacementSuperseded,
+  loadFromSaveRecord,
   assertPassagesExist,
 } from '../../store';
 import { useStoryFields } from '../../hooks/use-story-fields';
@@ -25,8 +24,6 @@ import {
   renameSave,
   exportSave,
   importSave,
-  decodeSavePayload,
-  getSaveRecord,
   watchSlotChanges,
   saveWithHooks,
   type PlaythroughGroup,
@@ -87,13 +84,11 @@ export function SaveManagerContent({
 
   const closeDialog = useContext(DialogCloseContext);
 
-  const { storyData, playthroughId, beginSave, loadFromPayload } =
-    useStoryFields(
-      'storyData',
-      'playthroughId',
-      'beginSave',
-      'loadFromPayload',
-    );
+  const { storyData, playthroughId, beginSave } = useStoryFields(
+    'storyData',
+    'playthroughId',
+    'beginSave',
+  );
   const ifid = storyData?.ifid ?? '';
   // Saves held in memory only (no browser storage is available) are lost
   // when the page is reloaded or closed: told to the player, who can export
@@ -228,22 +223,8 @@ export function SaveManagerContent({
   };
 
   const handleLoad = async (save: SaveRecord) => {
-    // Ordered with restarts and other loads by the click, not by the read
-    const replacement = issueStateReplacement();
     try {
-      // The record as stored now: the listed one may have been overwritten
-      // since the list was read (#428). One deleted since is loaded as listed.
-      const current = (await getSaveRecord(save.meta.id)) ?? save;
-      // A restart or load issued since the click wins (#434)
-      if (isStateReplacementSuperseded(replacement)) return;
-      // Stored records hold serialized variables; the store expects live
-      // ones. The game moves to the save's playthrough.
-      loadFromPayload(
-        decodeSavePayload(current.payload),
-        undefined,
-        current.meta.playthroughId,
-        replacement,
-      );
+      if (!(await loadFromSaveRecord(save))) return;
       showStatus('Game loaded');
       if (closeDialog && mounted.current) {
         clearTimeout(closeTimer.current);

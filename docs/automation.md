@@ -223,6 +223,8 @@ The optional compiler integration uses twee-ts 2.x. `happy-dom` provides the DOM
 
 In packaged play, relative `fetch()` URLs resolve against the current document base, including any authored `<base href>`. HTTP(S) requests use Node's fetch implementation.
 
+Native form submissions resolve relative actions against that same base. An omitted or empty action uses the story document URL. A form can submit to a named iframe, whose document loads independently of the story.
+
 | Input                       | What happens                                                                                                             |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
 | `{ html }`                  | Used as given.                                                                                                           |

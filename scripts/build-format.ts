@@ -238,7 +238,7 @@ copyFileSync(
 // and package.json by URLs relative to themselves. happy-dom and twee-ts are
 // optional peer dependencies, loaded at runtime and never bundled.
 // The automation runner uses a caller-supplied Story and loads YAML in Node.
-const NODE_EXTERNAL = /^(node:|happy-dom$|@rohal12\/twee-ts$|js-yaml$)/;
+const NODE_EXTERNAL = /^(node:|happy-dom(?:\/|$)|@rohal12\/twee-ts$|js-yaml$)/;
 for (const [entry, fileName] of [
   ['src/automation/index.ts', 'automation.js'],
   ['src/play/index.ts', 'play.js'],

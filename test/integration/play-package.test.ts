@@ -141,7 +141,7 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
     }
   });
 
-  it('dispatches a synchronous formdata event with mutable multipart data (#1108)', async () => {
+  it('copies synchronous formdata mutations into an independent result (#1108, #1122)', async () => {
     const session = await openPlaySession({
       trusted: true,
       html: storyHtml({
@@ -159,9 +159,12 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
             event.formData.append('scene', 'opening');
           });
           const data = new FormData(form);
+          eventData.append('event-only', 'yes');
+          data.append('caller-only', 'yes');
           const request = new Request('/submit', { method: 'POST', body: data });
           request.formData().then(decoded => Story.set('result', [
             observed, eventData === data, [...decoded],
+            eventData.has('event-only'), eventData.has('caller-only'),
           ]));
         });{/do}`,
         Start: '<form><input name="chapter" value="placeholder"></form>',
@@ -172,11 +175,14 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
         expect(await session.get(['result'])).toEqual({
           result: [
             [true, true, false],
-            true,
+            false,
             [
               ['chapter', 'intro'],
               ['scene', 'opening'],
+              ['caller-only', 'yes'],
             ],
+            true,
+            false,
           ],
         });
       });
@@ -234,9 +240,114 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
     }
   });
 
-  it('sends mutations from native submission formdata listeners (#1113)', async () => {
+  it('checks explicit submitters and fieldset-disabled form controls (#1120, #1121)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        StoryInit: `{do}Story.on('passagerender', (name, element) => {
+          const form = element.querySelector('form');
+          const legend = form.querySelector('legend input');
+          const button = element.querySelector('#external');
+          const result = [];
+          form.addEventListener('invalid', event => result.push(event.target.name), true);
+          form.addEventListener('submit', event => {
+            event.preventDefault();
+            result.push(event.submitter === button ? 'external' : event.submitter);
+          });
+          for (const selector of ['#non-submit', '#foreign']) {
+            try {
+              form.requestSubmit(element.querySelector(selector));
+            } catch (error) {
+              result.push(error.name);
+            }
+          }
+          form.requestSubmit();
+          form.requestSubmit(button);
+          legend.value = 'yes';
+          form.requestSubmit();
+          form.requestSubmit(button);
+          Story.set('result', result);
+        });{/do}`,
+        Start: `<form id="owner">
+          <fieldset disabled>
+            <legend><input name="legend" required></legend>
+            <legend><input name="second" required></legend>
+            <input name="disabled" required>
+            <select name="select" required><option value="">Choose</option></select>
+            <textarea name="textarea" required></textarea>
+          </fieldset>
+          <button type="BUTTON" id="non-submit">Ordinary</button>
+        </form>
+        <button id="foreign">Foreign</button>
+        <button id="external" form="owner">External</button>`,
+      }),
+    });
+    try {
+      expect(await session.get(['result'])).toEqual({
+        result: [
+          'TypeError',
+          'NotFoundError',
+          'legend',
+          'legend',
+          null,
+          'external',
+        ],
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('activates image submitters and includes their coordinate entries (#1124)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        StoryInit: `{do}Story.on('passagerender', (name, element) => {
+          const form = element.querySelector('form');
+          const image = element.querySelector('#image');
+          const result = [];
+          form.addEventListener('submit', event => {
+            event.preventDefault();
+            result.push([event.submitter === image, [...new FormData(form, event.submitter)]]);
+          });
+          image.addEventListener('click', event => event.preventDefault(), { once: true });
+          image.click();
+          image.click();
+          form.querySelector('#disabled').click();
+          Story.set('result', result);
+        });{/do}`,
+        Start: `<form id="map">
+          <input name="place" value="Hall">
+          <fieldset disabled><input type="image" id="disabled" alt="Disabled"></fieldset>
+        </form>
+        <input type="image" id="image" name="map" form="map" alt="Map">`,
+      }),
+    });
+    try {
+      expect(await session.get(['result'])).toEqual({
+        result: [
+          [
+            true,
+            [
+              ['place', 'Hall'],
+              ['map.x', '0'],
+              ['map.y', '0'],
+            ],
+          ],
+        ],
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('sends mutations from native submission formdata listeners (#1113, #1118)', async ({
+    onTestFinished,
+  }) => {
     const received = new Map<string, unknown>();
-    await using server = createServer(async (request, response) => {
+    const server = createServer(async (request, response) => {
       const url = new URL(request.url!, 'http://localhost');
       try {
         let entries;
@@ -274,6 +385,7 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
         response.writeHead(400).end();
       }
     });
+    onTestFinished(() => server[Symbol.asyncDispose]());
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     const { port } = server.address() as AddressInfo;
@@ -294,25 +406,30 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           post.querySelector('button').click();
           element.querySelector('#default-post').requestSubmit();
           element.querySelector('#plain button').click();
+          element.querySelector('#invalid-method button').click();
         });{/do}`,
-        Start: `<form id="get" action="/get" target="_blank">
+        Start: `<form id="get" action="/get" method="GET" target="_blank">
           <input name="name" value="Ada">
         </form>
-        <form id="post" action="/post" method="post" enctype="multipart/form-data" target="_blank">
+        <form id="post" action="/post" enctype="multipart/form-data" target="_blank">
           <input name="name" value="Ada"><input name="ignored" disabled>
-          <button name="action" value="send">Send</button>
+          <button name="action" value="send" formmethod="POST">Send</button>
         </form>
-        <form id="default-post" action="/default-post" method="post" target="_blank">
+        <form id="default-post" action="/default-post" method="POST" target="_blank">
           <input name="name" value="Ada">
         </form>
         <form id="plain" action="/plain" method="post" enctype="multipart/form-data" target="_blank">
           <input name="name" value="Ada"><button formenctype="text/plain">Send</button>
+        </form>
+        <form id="invalid-method" action="/invalid-method" method="POST" target="_blank">
+          <input name="name" value="Ada"><button formmethod="invalid">Send</button>
         </form>`,
       }),
     });
     try {
       await vi.waitFor(() => {
         expect(received.get('/get')).toEqual([['name', 'Grace']]);
+        expect(received.get('/invalid-method')).toEqual([['name', 'Grace']]);
         const multipart = [
           'multipart/form-data',
           [
@@ -332,6 +449,84 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           'name=Grace\r\n',
         ]);
       });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('resolves live base URLs and submits into the named iframe (#1119, #1125)', async ({
+    onTestFinished,
+  }) => {
+    const received: [string, string, string][] = [];
+    const server = createServer(async (request, response) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of request) chunks.push(chunk);
+      received.push([
+        request.method!,
+        request.url!,
+        Buffer.concat(chunks).toString(),
+      ]);
+      response.setHeader('content-type', 'text/html');
+      response.end(`<p id="destination">${request.url!.split('?')[0]}</p>`);
+    });
+    onTestFinished(() => server[Symbol.asyncDispose]());
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const { port } = server.address() as AddressInfo;
+    const origin = `http://127.0.0.1:${port}`;
+    const documentUrl = `${origin}/story/index.html`;
+    const session = await openPlaySession({
+      trusted: true,
+      documentUrl,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        StoryInit: `{do}Story.on('passagerender', (name, element) => {
+          const base = document.createElement('base');
+          base.href = '/base/';
+          document.head.append(base);
+          const iframe = element.querySelector('iframe');
+          const form = element.querySelector('form');
+          const button = form.querySelector('button');
+          const result = [];
+          iframe.addEventListener('load', () => {
+            const destination = iframe.contentDocument.querySelector('#destination')?.textContent;
+            result.push([destination, iframe.contentWindow.location.href, location.href]);
+            Story.set('result', result);
+            if (destination === '/original') form.requestSubmit();
+            if (destination === '/base/answer') {
+              base.href = '/changed/';
+              form.requestSubmit(button);
+            }
+            if (destination === '/changed/override') {
+              button.setAttribute('formaction', '');
+              form.requestSubmit(button);
+            }
+          });
+        });{/do}`,
+        Start: `<iframe name="sink" src="/original"></iframe>
+        <form action="answer" target="sink">
+          <input name="answer" value="42">
+          <button formaction="override" formmethod="POST" formtarget="sink">Send</button>
+        </form>`,
+      }),
+    });
+    try {
+      await vi.waitFor(async () => {
+        expect(await session.get(['result'])).toEqual({
+          result: [
+            ['/original', `${origin}/original`, documentUrl],
+            ['/base/answer', `${origin}/base/answer?answer=42`, documentUrl],
+            ['/changed/override', `${origin}/changed/override`, documentUrl],
+            ['/story/index.html', documentUrl, documentUrl],
+          ],
+        });
+      });
+      expect(received).toEqual([
+        ['GET', '/original', ''],
+        ['GET', '/base/answer?answer=42', ''],
+        ['POST', '/changed/override', 'answer=42'],
+        ['POST', '/story/index.html', 'answer=42'],
+      ]);
     } finally {
       await session.close();
     }
