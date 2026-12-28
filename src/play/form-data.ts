@@ -54,18 +54,26 @@ export function installFormData(
       if (!(form instanceof view.HTMLFormElement)) {
         throw new TypeError('FormData requires an HTMLFormElement');
       }
-      const root = form.getRootNode() as
+      // On a detached form, Happy DOM's bound getRootNode returns the raw
+      // form while its descendant controls see the form proxy as their root.
+      const node = form.getRootNode();
+      const root = (node[symbols.proxy] ?? node) as
         HappyDom.Document | HappyDom.DocumentFragment | HappyDom.Element;
+      const formId = form.id;
+      let ownsExplicitControls: boolean | undefined;
       const belongsToForm = (control: Control) => {
         const id = control.getAttribute('form');
         if (id === null) return control.closest('form') === form;
-        if (!id || id !== form.id || control.getRootNode() !== root)
+        if (!id || id !== formId || control.getRootNode() !== root)
           return false;
-        const match =
-          root instanceof view.Element && root.id === id
+        // An explicit owner uses the first exact ID match in tree order.
+        // Happy DOM's selector parser does not handle every escaped ID.
+        return (ownsExplicitControls ??=
+          (root instanceof view.Element && root.id === id
             ? root
-            : root.querySelector(`#${view.CSS.escape(id)}`);
-        return match === form;
+            : Array.from(root.querySelectorAll('[id]')).find(
+                (element) => element.id === id,
+              )) === form);
       };
       if (submitter != null) {
         const isButton =

@@ -1870,7 +1870,9 @@ export const useStoryStore = create<StoryState>()(
         waitForLoad && fallback
           ? (async () => {
               // Deferred hooks get this save's copy of the caller's metadata.
-              const metadata = custom && deepClone({ ...custom });
+              // Keep unsupported types intact for the storage validation.
+              const metadata =
+                custom && deepClone({ ...custom }, { keepUnregistered: true });
               await write(async () => {
                 const loaded = await waitForLoad.done;
                 const superseded = isStateReplacementSuperseded(

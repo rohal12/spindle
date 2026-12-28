@@ -204,10 +204,12 @@ function orderWindowLoadHandler(
 ): void {
   // Suppress Happy DOM's IDL dispatch on both targets. The body's accessor
   // reflects the window handler, which runs only on the window.
+  const existing = window.onload;
   const ignoreLoad = () => {};
   view[symbols.propertyEventListeners].set('onload', ignoreLoad);
   body[symbols.propertyEventListeners].set('onload', ignoreLoad);
   Object.defineProperty(window, 'onload', orderedEventHandler(window, 'load'));
+  window.onload = existing;
   // A body's load handler reflects the window slot even without an attribute.
   Object.defineProperty(body, 'onload', {
     configurable: true,

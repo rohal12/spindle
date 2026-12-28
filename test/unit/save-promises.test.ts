@@ -124,6 +124,21 @@ describe('awaitable Story.save / deleteSave / load', () => {
     });
   });
 
+  it('rejects queued metadata that cannot round-trip through JSON', async () => {
+    class Chapter {
+      name = 'Home';
+    }
+    await Story.save('slot', { chapter: { name: 'Earlier' } });
+    const load = Story.load('empty');
+    await expect(
+      Story.save('slot', { chapter: new Chapter() }),
+    ).rejects.toThrow('Save metadata must contain only JSON-compatible values');
+    await load;
+    expect((await Story.getSaveInfo('slot'))?.custom).toMatchObject({
+      chapter: { name: 'Earlier' },
+    });
+  });
+
   it('load() resolves after the loaded state is applied', async () => {
     // Loads restore the moment's entry snapshot, so set hp before entering
     Story.set('hp', 42);

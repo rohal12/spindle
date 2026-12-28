@@ -97,11 +97,15 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
       html: storyHtml({
         StoryVariables: '$result = []',
         StoryInit: `{do}Story.on('passagerender', (name, element) => {
-          const form = element.querySelector('#sheet');
-          Story.set('result', [...new FormData(form, form.querySelector('button'))]);
+          const form = element.querySelector('form');
+          const submitter = form.querySelector('button');
+          const connected = [...new FormData(form, submitter)];
+          form.remove();
+          const detached = [...new FormData(form, submitter)];
+          Story.set('result', [connected, detached]);
         });{/do}`,
-        Start: `<input form="sheet" name="sizes" value="external">
-        <form id="sheet">
+        Start: `<input form="123" name="sizes" value="external">
+        <form id="123">
           <select name="sizes" multiple>
             <option selected>Small</option>
             <option selected disabled>Disabled option</option>
@@ -115,19 +119,19 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
             <input name="skip" value="Disabled fieldset">
           </fieldset>
           <textarea name="skip" disabled>Disabled textarea</textarea>
-          <button name="action">Send</button>
+          <button form="123" name="action">Send</button>
         </form>`,
       }),
     });
     try {
+      const formEntries = [
+        ['sizes', 'Small'],
+        ['sizes', 'Large'],
+        ['included', 'First legend'],
+        ['action', ''],
+      ];
       expect(await session.get(['result'])).toEqual({
-        result: [
-          ['sizes', 'external'],
-          ['sizes', 'Small'],
-          ['sizes', 'Large'],
-          ['included', 'First legend'],
-          ['action', ''],
-        ],
+        result: [[['sizes', 'external'], ...formEntries], formEntries],
       });
     } finally {
       await session.close();
