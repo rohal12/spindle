@@ -39,6 +39,8 @@ import {
   startNewPlaythrough,
   quickSave,
   saveWithHooks,
+  captureSave,
+  emitAfterSave,
   type SaveCapture,
   loadSlotSave,
   adoptPlaythrough,
@@ -946,6 +948,10 @@ let latestStateApplied = 0;
 
 /** The already-prepared slot load that is calling loadFromPayload. */
 let slotLoadApplying: number | null = null;
+let pendingSlotLoad: {
+  replacement: number;
+  done: Promise<SavePayload | undefined>;
+} | null = null;
 
 /** Validate and run load hooks before adopting a save's playthrough. */
 function prepareLoad(
@@ -1073,6 +1079,18 @@ function loadedEntryMoment(
     return undefined;
   }
   return moment;
+}
+
+/** Keep a call-time fallback without failing a save that can use a load. */
+function snapshotBeforePendingLoad(get: StoreGet): () => SavePayload {
+  try {
+    const payload = get().getSavePayload();
+    return () => payload;
+  } catch (error) {
+    return () => {
+      throw error;
+    };
+  }
 }
 
 /**
@@ -1815,28 +1833,64 @@ export const useStoryStore = create<StoryState>()(
       if (!storyData) return Promise.resolve();
       // The playthrough current now, not when the write runs
       const playthrough = resolvePlaythroughId();
+      const pending = pendingSlotLoad;
+      const waitForLoad =
+        pending &&
+        pending.replacement >= latestStateApplied &&
+        leavingPlaythrough?.generation !== playthroughGeneration
+          ? pending
+          : null;
+      const write = async (payload: Parameters<typeof quickSave>[2]) => {
+        set((state) => {
+          state.saveError = null;
+        });
+        // Queued now, in call order with other storage operations.
+        const saved = await quickSave(
+          storyData.ifid,
+          playthrough,
+          payload,
+          slot,
+          custom,
+        );
+        await followSavedPlaythrough(playthrough, saved);
+        recordKnownSave(set, slot, true);
+      };
+      const outgoing = get();
+      const fallback = waitForLoad && snapshotBeforePendingLoad(get);
+      const save =
+        waitForLoad && fallback
+          ? write(async () => {
+              const loaded = await waitForLoad.done;
+              const superseded = isStateReplacementSuperseded(
+                waitForLoad.replacement,
+              );
+              if (loaded) {
+                // A later replacement can prevent the load from becoming live.
+                // Save the state the load would restore, without running hooks
+                // against the replacement game.
+                return superseded
+                  ? {
+                      ...loaded,
+                      variables:
+                        loadedEntryMoment(loaded)?.variables ??
+                        loaded.variables,
+                    }
+                  : captureSave(slot, custom, get().beginSave);
+              }
+              // An empty or rejected load leaves the save with its original
+              // snapshot if later author code has moved the game on.
+              const current = get();
+              return superseded ||
+                current.navigationId !== outgoing.navigationId ||
+                current.history !== outgoing.history ||
+                current.variables !== outgoing.variables
+                ? fallback()
+                : captureSave(slot, custom, current.beginSave);
+            }).then(() => emitAfterSave(slot))
+          : saveWithHooks(slot, custom, outgoing.beginSave, write);
 
-      return reported(
-        saveWithHooks(slot, custom, get().beginSave, async (payload) => {
-          set((state) => {
-            state.saveError = null;
-          });
-          // Queued now, in call order with other storage operations
-          const saved = await quickSave(
-            storyData.ifid,
-            playthrough,
-            payload,
-            slot,
-            custom,
-          );
-          await followSavedPlaythrough(playthrough, saved);
-          recordKnownSave(set, slot, true);
-        }),
-        'spindle: failed to save',
-        (err) =>
-          set((state) => {
-            state.saveError = errorMessage(err, 'Failed to save');
-          }),
+      return reported(save, 'spindle: failed to save', (err) =>
+        set({ saveError: errorMessage(err, 'Failed to save') }),
       );
     },
 
@@ -1853,6 +1907,10 @@ export const useStoryStore = create<StoryState>()(
       // the game on, as usual). An empty slot leaves the playthrough as it
       // is.
       const previous = resolvePlaythroughId();
+      const preceding =
+        pendingSlotLoad && pendingSlotLoad.replacement >= latestStateApplied
+          ? pendingSlotLoad
+          : null;
       const replacement = ++stateReplacementsIssued;
       const read = loadSlotSave(storyData.ifid, slot, (payload) => {
         // Hooks must succeed before either storage or the runtime adopts the
@@ -1866,22 +1924,39 @@ export const useStoryStore = create<StoryState>()(
           ([prev, loaded]) => loaded?.playthroughId || prev,
         ),
       );
-      return reported(
-        read.then(async (loaded) => {
-          // The store names the loaded playthrough before the loaded state
-          // is applied (and `afterload` fires)
-          await switched;
-          if (!loaded) return;
-          // A restart, boot or direct load issued after this one won
-          if (latestStateApplied > replacement) return;
+      const clearPending = () => {
+        if (pendingSlotLoad?.replacement === replacement)
+          pendingSlotLoad = null;
+      };
+      const applied = read.then(async (loaded) => {
+        // The store names the loaded playthrough before the loaded state
+        // is applied (and `afterload` fires).
+        await switched;
+        clearPending();
+        if (loaded && !isStateReplacementSuperseded(replacement)) {
           slotLoadApplying = replacement;
           get().loadFromPayload(loaded.payload, slot);
-        }),
+        }
+        return loaded?.payload;
+      });
+      pendingSlotLoad = {
+        replacement,
+        done: applied
+          .catch(() => {
+            clearPending();
+            // An afterload handler can throw after the runtime adopts the
+            // save. The queued capture still follows that successful read.
+            return read.then(
+              (loaded) => loaded?.payload,
+              () => undefined,
+            );
+          })
+          .then((payload) => payload ?? preceding?.done),
+      };
+      return reported(
+        applied.then(() => {}),
         'spindle: failed to load save',
-        (err) =>
-          set((state) => {
-            state.loadError = errorMessage(err, 'Failed to load');
-          }),
+        (err) => set({ loadError: errorMessage(err, 'Failed to load') }),
       );
     },
 

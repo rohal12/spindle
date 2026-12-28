@@ -23,6 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A save queued after a slot load captures the loaded game in the loaded playthrough (#1097).
+- Packaged play constructs multipart `FormData` from authored forms, resolves relative `Request` URLs against the live document base, and dispatches DOM `CloseEvent` instances (#1098, #1099, #1101).
+- Headless startup runs the authored body load handler in registration order and exposes the document as the startup event's target (#1100, #1102).
+
 - Dialogs keep focus when controls cancel Tab or Shift+Tab and refresh automatic names when responsive styles change heading visibility (#1088, #1089).
 - Packaged play resolves relative fetch URLs against the current document base and uses the DOM's `MessageEvent` constructor (#1090, #1091).
 - Packaged play updates computed styles when adopted sheets are disabled or their lists change in place. Media-query `onchange` handlers run in registration order (#1092, #1093, #1094).

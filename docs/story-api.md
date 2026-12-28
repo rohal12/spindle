@@ -308,7 +308,7 @@ Story.load(); // load from default slot
 Story.load('my-slot'); // load from named slot
 ```
 
-Loading moves the game to the playthrough of the loaded save, so saves made afterwards are grouped with it (no change if the save belongs to the current playthrough). The switch takes effect in call order: `Story.load('a'); Story.save('b');` puts `b` in the playthrough of the save in `a`. See [Playthroughs](saves.md#playthroughs).
+Loading moves the game to the playthrough of the loaded save, so saves made afterwards are grouped with it (no change if the save belongs to the current playthrough). The switch takes effect in call order. In `Story.load('a'); Story.save('b');`, the save runs `beforesave` and captures the game after the load has applied. If a subsequent restart or direct load supersedes the slot load before it applies, the queued save captures what the load would restore. If the slot has no usable save and the game has since moved on, the queued save keeps its call-time snapshot. Both fallbacks skip `beforesave` so the hooks do not run in a different game state. See [Playthroughs](saves.md#playthroughs).
 
 Returns a `Promise<void>` that resolves once the loaded state is applied (immediately, with nothing changed, if the slot is empty) and rejects if loading fails: for example if the save holds an instance of a class that is not registered, or was made by an incompatible version of Spindle (see [Save Format](saves.md#save-format)). A restart called after `load()` (before the save has been read) wins over it: the promise then resolves without loading, and no `beforeload`/`afterload` events fire.
 

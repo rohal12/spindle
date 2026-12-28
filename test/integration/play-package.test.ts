@@ -35,6 +35,105 @@ const html = storyHtml({
 });
 
 describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
+  it('uses authored form controls in multipart request bodies (#1098)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        StoryInit: `{do}Story.on('passagerender', (name, element) => {
+          const form = element.querySelector('#sheet');
+          const data = new FormData(form, form.querySelector('button'));
+          const request = new Request('/submit', { method: 'POST', body: data });
+          const file = data.get('upload');
+          request.formData().then(decoded => Story.set('result', [
+            decoded.getAll('name'), decoded.get('action'), file instanceof File,
+            file.size, request.headers.get('content-type').startsWith('multipart/form-data;'),
+          ]));
+        });{/do}`,
+        Start: `<form id="sheet">
+          <input name="name" value="Ada"><input name="name" value="Grace">
+          <input name="name" value="ignored" disabled><input name="upload" type="file">
+          <button name="action" value="send">Send</button>
+        </form>`,
+      }),
+    });
+    try {
+      await vi.waitFor(async () => {
+        expect(await session.get(['result'])).toEqual({
+          result: [['Ada', 'Grace'], 'send', true, 0, true],
+        });
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('uses the DOM CloseEvent constructor and delivers its fields (#1101)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        Start: `{do}
+          const target = new EventTarget();
+          target.addEventListener('close', event => Story.set('result', [
+            event instanceof Event, event.code, event.reason, event.wasClean,
+          ]));
+          target.dispatchEvent(new CloseEvent('close', { code: 1000, reason: 'done', wasClean: true }));
+        {/do}`,
+      }),
+    });
+    try {
+      expect(await session.get(['result'])).toEqual({
+        result: [true, 1000, 'done', true],
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('runs the authored body load handler in window registration order (#1100, #1102)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        StoryInit: '{do}Story.deferRender();{/do}',
+        Start: 'Ready',
+      }).replace(
+        '<body>',
+        `<head><script>
+        const observed = [];
+        window.addEventListener('load', event => {
+          observed.push(['head', event.target === document, event.currentTarget === window]);
+        }, { once: true });
+        document.addEventListener('DOMContentLoaded', () => {
+          window.addEventListener('load', () => {
+            observed.push(['after']);
+            Story.set('result', observed);
+            window.onload = null;
+            window.addEventListener('load', event => {
+              Story.set('result', [...observed, ['synthetic', event.target === window]]);
+            }, { once: true });
+            queueMicrotask(() => window.dispatchEvent(new Event('load')));
+          }, { once: true });
+        });
+        </script></head>
+        <body onload="observed.push(['body', this === window, event.target === document]); Story.ready();">`,
+      ),
+    });
+    try {
+      expect(await session.get(['result'])).toEqual({
+        result: [
+          ['head', true, true],
+          ['body', true, true],
+          ['after'],
+          ['synthetic', true],
+        ],
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
   it('uses the DOM MessageEvent constructor for dispatch and receipt (#1091)', async () => {
     const session = await openPlaySession({
       trusted: true,

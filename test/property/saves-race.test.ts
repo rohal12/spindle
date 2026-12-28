@@ -11,7 +11,7 @@
  *
  * A load from a slot is the one operation whose effect on the game state
  * comes later: it switches playthroughs in call order (a save issued after
- * it belongs to the loaded playthrough) but applies the save once it has
+ * it captures the loaded game in that playthrough) but applies the save once it has
  * been read, after the batch's synchronous operations; a restart, a boot or
  * a dialog load issued after it supersedes it.
  */
@@ -109,7 +109,11 @@ const ops = {
   }),
   save: (slot: Slot): Op => ({
     issue: () => Story.save(slotArg(slot)),
-    apply: (m) => m.slots.set(slot, modelSave(m, m.slots.get(slot), { slot })),
+    apply: (m) => {
+      const pending = pendingLoads[pendingLoads.length - 1];
+      const game = pending ? loadedGame(pending) : m.game;
+      m.slots.set(slot, modelSave(m, m.slots.get(slot), { slot }, game));
+    },
     toString: () => `Save(${JSON.stringify(slot)})`,
   }),
   deleteSlot: (slot: Slot): Op => ({
@@ -284,11 +288,14 @@ const ops = {
 
 /** Apply the loads from slots still pending (see pendingLoads). */
 function settleLoads(m: SavesModel): void {
-  for (const rec of pendingLoads) {
-    m.game = cloneVars(rec.game);
-    m.game.live = cloneVars(m.game.moments[m.game.index]!.vars);
-  }
+  for (const rec of pendingLoads) m.game = loadedGame(rec);
   pendingLoads = [];
+}
+
+function loadedGame(rec: SaveRec) {
+  const game = cloneVars(rec.game);
+  game.live = cloneVars(game.moments[game.index]!.vars);
+  return game;
 }
 
 const slotArb = fc.constantFrom(...SLOTS);

@@ -329,6 +329,24 @@ export interface SaveCapture {
   dispose(): void;
 }
 
+export function captureSave(
+  slot: string | undefined,
+  custom: Record<string, unknown> | undefined,
+  beginCapture: () => SaveCapture,
+): SavePayload {
+  const capture = beginCapture();
+  try {
+    withoutDraws(() => emit('beforesave', slot, custom));
+    return capture();
+  } finally {
+    capture.dispose();
+  }
+}
+
+export function emitAfterSave(slot: string | undefined): void {
+  withoutDraws(() => emit('aftersave', slot));
+}
+
 /**
  * Run a save through the `beforesave` / `aftersave` hooks. `beforesave` fires
  * before the payload is captured, so data a hook sets is part of the save;
@@ -354,16 +372,8 @@ export function saveWithHooks<T>(
   write: (payload: SavePayload) => Promise<T>,
 ): Promise<T> {
   try {
-    const capture = beginCapture();
-    let payload: SavePayload;
-    try {
-      withoutDraws(() => emit('beforesave', slot, custom));
-      payload = capture();
-    } finally {
-      capture.dispose();
-    }
-    return write(payload).then((result) => {
-      withoutDraws(() => emit('aftersave', slot));
+    return write(captureSave(slot, custom, beginCapture)).then((result) => {
+      emitAfterSave(slot);
       return result;
     });
   } catch (err) {
@@ -890,25 +900,31 @@ function toSaveInfo(record: SaveRecord, slot?: string): SaveInfo {
  * Save `payload` to a slot (the default slot when `slot` is omitted),
  * overwriting the save it holds. `playthroughId` may be a promise of the ID
  * (settled by operations issued before this call), so the save takes its
- * place in the order of operations when it is called.
+ * place in the order of operations when it is called. A capture function
+ * can wait for an earlier load before taking the payload and metadata.
  */
 export async function quickSave(
   ifid: string,
   playthroughId: string | PromiseLike<string>,
-  payload: SavePayload,
+  payload: SavePayload | (() => Promise<SavePayload>),
   slot?: string,
   custom?: Record<string, unknown>,
 ): Promise<SaveRecord> {
-  const metadata =
+  const snapshot = () =>
     custom === undefined ? undefined : portableCustom({ ...custom });
+  const capturedMetadata =
+    typeof payload === 'function' ? undefined : snapshot();
   return inOrder(async () => {
+    const captured = typeof payload === 'function' ? await payload() : payload;
+    const metadata =
+      typeof payload === 'function' ? snapshot() : capturedMetadata;
     const ptId = await playthroughId;
     const existingId = await slotSaveId(ifid, slot);
 
     if (existingId) {
       const updated = await overwriteSaveNow(
         existingId,
-        payload,
+        captured,
         metadata,
         ptId,
       );
@@ -916,7 +932,7 @@ export async function quickSave(
     }
 
     // Create new save
-    const record = await newSaveRecord(ifid, ptId, payload, {
+    const record = await newSaveRecord(ifid, ptId, captured, {
       ...slotCustom(slot),
       ...metadata,
     });

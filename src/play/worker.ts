@@ -27,7 +27,7 @@ const data = workerData as WorkerData;
 
 /** Install happy-dom's DOM in the global environment Spindle runs in. */
 async function installDom(): Promise<void> {
-  const { Window } = await loadOptional<typeof HappyDom>(
+  const { Window, PropertySymbol } = await loadOptional<typeof HappyDom>(
     'happy-dom',
     'play sessions',
   );
@@ -75,14 +75,43 @@ async function installDom(): Promise<void> {
     });
   }
   const { fetch, Request } = globalThis;
+  const resolveRequestInput = (input: RequestInfo | URL) =>
+    input instanceof Request ? input : new URL(input, window.document.baseURI);
   globalThis.fetch = async function (input, init) {
     return fetch(
-      arguments.length === 0 || input instanceof Request
-        ? input
-        : new URL(input, window.document.baseURI),
+      arguments.length === 0 ? input : resolveRequestInput(input),
       init,
     );
   };
+  globalThis.Request = new Proxy(Request, {
+    construct(target, args, newTarget) {
+      if (args.length) args[0] = resolveRequestInput(args[0]);
+      return Reflect.construct(target, args, newTarget);
+    },
+  });
+  // Keep Node's FormData brand so fetch and Request encode it as multipart.
+  globalThis.FormData = new Proxy(FormData, {
+    construct(target, [form, submitter], newTarget) {
+      const data: FormData = Reflect.construct(target, [], newTarget);
+      if (form === undefined) return data;
+      for (const [name, value] of new window.FormData(form, submitter)) {
+        data.append(
+          name,
+          typeof value === 'string'
+            ? value
+            : new File(
+                [new Uint8Array(value[PropertySymbol.buffer])],
+                value.name,
+                {
+                  type: value.type,
+                  lastModified: value.lastModified,
+                },
+              ),
+        );
+      }
+      return data;
+    },
+  });
   // Story JavaScript and expressions run through Function in this realm.
   // Use that realm's global object for browser aliases too, so assignments,
   // property descriptors and deletions on window have browser semantics.
@@ -153,6 +182,7 @@ const HAPPY_DOM_GLOBALS = [
   'Event',
   'CustomEvent',
   'MessageEvent',
+  'CloseEvent',
   'EventTarget',
   'localStorage',
   'sessionStorage',

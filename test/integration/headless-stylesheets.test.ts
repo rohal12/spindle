@@ -84,7 +84,7 @@ beforeAll(async () => {
 });
 afterAll(() => new Promise<void>((done) => server.close(() => done())));
 
-it('resolves authored fetch against the current document base (#1090)', async () => {
+it('resolves authored fetch and Request against the current document base (#1090, #1099)', async () => {
   const session = await openPlaySession({
     trusted: true,
     documentUrl: `${base}/story/index.html`,
@@ -98,14 +98,18 @@ it('resolves authored fetch against the current document base (#1090)', async ()
         const first = fetch('./data.json');
         document.querySelector('base').href = '/alternate/';
         const second = window.fetch('./data.json');
-        const request = new Request('${base}/assets/data.json', { method: 'POST' });
+        const request = new Request('./data.json', { method: 'POST' });
+        document.querySelector('base').href = '/later/';
+        const copy = new Request(request);
         const invalid = fetch(Symbol('invalid')).then(
           () => false,
           error => error instanceof TypeError,
         );
         Promise.all([
-          ...[first, second, fetch(request)].map(response => response.then(r => r.json())),
+          ...[first, second, fetch(copy)].map(response => response.then(r => r.json())),
           invalid,
+          request.url,
+          copy.clone() instanceof Request,
         ])
           .then(result => Story.set('result', result))
           .catch(error => Story.set('result', error.message));
@@ -119,7 +123,9 @@ it('resolves authored fetch against the current document base (#1090)', async ()
         result: [
           { url: '/assets/data.json', method: 'GET' },
           { url: '/alternate/data.json', method: 'GET' },
-          { url: '/assets/data.json', method: 'POST' },
+          { url: '/alternate/data.json', method: 'POST' },
+          true,
+          `${base}/alternate/data.json`,
           true,
         ],
       });

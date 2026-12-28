@@ -185,13 +185,24 @@ describe('loading a save switches to its playthrough', () => {
   });
 
   describe('in call order', () => {
-    it('a save issued right after a load belongs to the loaded playthrough', async () => {
+    it('a save issued right after a load captures the loaded game and playthrough (#1097)', async () => {
       const [first, second] = await saveThenRestart('a');
+      const beforeSave = vi.fn(() => [Story.passage, Story.get('hp')]);
+      Story.on('beforesave', beforeSave);
 
       const loaded = Story.load('a');
       const saved = Story.save('b');
+      const info = Story.getSaveInfo('b');
       await Promise.all([loaded, saved]);
 
+      expect((await info)?.passage).toBe('Room');
+      expect(beforeSave.mock.results.map(({ value }) => value)).toEqual([
+        ['Room', 42],
+      ]);
+      expect(
+        decodeSavePayload((await Story.exportSave('b'))!.save.payload).variables
+          .hp,
+      ).toBe(42);
       expect(state().playthroughId).toBe(first);
       expect(await groupOf(first)).toEqual([
         first,
@@ -199,6 +210,15 @@ describe('loading a save switches to its playthrough', () => {
         ['a', 'b'],
       ]);
       expect(await groupOf(second)).toEqual([second, 'Playthrough 2', []]);
+    });
+
+    it('captures the loaded passage when both slots belong to the same playthrough (#1097)', async () => {
+      await Story.save('a');
+      Story.goto('Room');
+
+      await Promise.all([Story.load('a'), Story.save('b')]);
+
+      expect((await Story.getSaveInfo('b'))?.passage).toBe('Start');
     });
 
     it('a load issued right after a restart ends in the loaded playthrough', async () => {
@@ -257,6 +277,7 @@ describe('loading a save switches to its playthrough', () => {
       expect(Story.passage).toBe('Start');
       expect(Story.get('hp')).toBe(100);
       expect(afterload).not.toHaveBeenCalled();
+      expect((await Story.getSaveInfo('b'))?.passage).toBe('Room');
       expect(await groupOf(first)).toEqual([
         first,
         'Playthrough 1',
@@ -421,11 +442,11 @@ describe('loading a save switches to its playthrough', () => {
     expect(state().playthroughId).toBe(first);
     expect(Story.get('hp')).toBe(42);
     expect(await groupOf(first)).toEqual([first, 'Playthrough 1', ['a', 'b']]);
-    // The save holds the code's write, made before it (program order)
+    // The preceding load replaces the code's write before capture.
     expect(
       decodeSavePayload((await Story.exportSave('b'))!.save.payload).variables
         .hp,
-    ).toBe(5);
+    ).toBe(42);
   });
 
   it('a rejected load keeps the current playthrough (#357)', async () => {

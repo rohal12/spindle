@@ -28,6 +28,7 @@ import type {
 import type HappyDomMediaQueryParser from 'happy-dom/lib/match-media/MediaQueryParser.js';
 import { isJavaScriptType } from './utils/script-type';
 import { errorMessage } from './utils/error-message';
+import { orderedEventHandler } from './utils/headless-event-listeners';
 import {
   cascadeStylesheets,
   setHeadlessStylesheetCollector,
@@ -146,6 +147,20 @@ function registerHeadModuleHooks(): (update: ModuleUpdate) => Promise<void> {
 
 const resourceHandlers = new WeakSet<HTMLElement>();
 
+function compileEventHandler(name: string, source: string, base: string) {
+  try {
+    return runInThisContext(`(function ${name}(event) {\n${source}\n})`, {
+      filename: base,
+      importModuleDynamically: constants.USE_MAIN_CONTEXT_DEFAULT_LOADER,
+    }) as (event: Event) => unknown;
+  } catch (error) {
+    window.dispatchEvent(
+      new ErrorEvent('error', { error, message: errorMessage(error) }),
+    );
+    return null;
+  }
+}
+
 /** Compile content attributes in the same realm as the authored head code. */
 function installResourceHandlers(
   element: HTMLScriptElement | HTMLLinkElement,
@@ -164,26 +179,11 @@ function installResourceHandlers(
         const attribute = element.getAttribute(name);
         if (source !== attribute) {
           source = attribute;
-          handler = null;
-          if (source !== null) {
-            try {
-              handler = runInThisContext(
-                `(function ${name}(event) {\n${source}\n})`,
-                {
-                  filename: base,
-                  importModuleDynamically:
-                    constants.USE_MAIN_CONTEXT_DEFAULT_LOADER,
-                },
-              ).bind(element);
-            } catch (error) {
-              window.dispatchEvent(
-                new ErrorEvent('error', {
-                  error,
-                  message: errorMessage(error),
-                }),
-              );
-            }
-          }
+          handler =
+            source === null
+              ? null
+              : (compileEventHandler(name, source, base)?.bind(element) ??
+                null);
         }
         return handler;
       },
@@ -194,6 +194,16 @@ function installResourceHandlers(
     });
   }
   return true;
+}
+
+/** Happy DOM calls IDL handlers after all listeners. Give load its own slot. */
+function orderWindowLoadHandler(
+  view: HappyDomWindow,
+  symbols: typeof import('happy-dom').PropertySymbol,
+): void {
+  // Suppress Happy DOM's own call, including its fallback to the IDL getter.
+  view[symbols.propertyEventListeners].set('onload', () => {});
+  Object.defineProperty(window, 'onload', orderedEventHandler(window, 'load'));
 }
 
 function happyDomSettings() {
@@ -1044,6 +1054,20 @@ async function initializeHead(
   await installThrough();
   await loadStylesheets();
   finishParsing();
+  const bodyLoad = document.body.getAttribute('onload');
+  if (bodyLoad !== null) {
+    const base = document.baseURI;
+    // The body's handler is the same slot as window.onload.
+    Object.defineProperty(document.body, 'onload', {
+      configurable: true,
+      get: () => window.onload,
+      set: (handler: Window['onload']) => {
+        window.onload = handler;
+      },
+    });
+    window.onload = compileEventHandler('onload', bodyLoad, base);
+    await update({ url: base });
+  }
   Object.defineProperty(document, 'readyState', {
     configurable: true,
     value: 'interactive',
@@ -1179,6 +1203,11 @@ export async function bootStory(options: BootStoryOptions): Promise<StoryAPI> {
       // Happy DOM needs its own window to resolve the browsing context.
       const view = doc[PropertySymbol.defaultView] as unknown as Window &
         typeof globalThis;
+      if (body.hasAttribute('onload'))
+        orderWindowLoadHandler(
+          view as unknown as HappyDomWindow,
+          PropertySymbol,
+        );
       installHappyDomFormReset(view);
       invalidate = () => doc[PropertySymbol.clearComputedStyleCache]();
       await honorStylesheetCascade(document, view);
@@ -1212,7 +1241,13 @@ export async function bootStory(options: BootStoryOptions): Promise<StoryAPI> {
       value: 'complete',
     });
     document.dispatchEvent(new Event('readystatechange'));
-    window.dispatchEvent(new Event('load'));
+    const load = new Event('load');
+    // The window load event has a legacy target override in browsers.
+    Object.defineProperty(load, 'target', {
+      configurable: true,
+      value: document,
+    });
+    window.dispatchEvent(load);
     await refreshStylesheets?.(true);
     const story = await ready;
     if (refreshStylesheets) {
