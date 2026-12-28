@@ -467,7 +467,7 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
         Buffer.concat(chunks).toString(),
       ]);
       response.setHeader('content-type', 'text/html');
-      response.end(`<p id="destination">${request.url!.split('?')[0]}</p>`);
+      response.end('<p id="destination">Destination loaded</p>');
     });
     onTestFinished(() => server[Symbol.asyncDispose]());
     server.listen(0, '127.0.0.1');
@@ -489,15 +489,20 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           const button = form.querySelector('button');
           const result = [];
           iframe.addEventListener('load', () => {
-            const destination = iframe.contentDocument.querySelector('#destination')?.textContent;
-            result.push([destination, iframe.contentWindow.location.href, location.href]);
+            const { href, pathname } = iframe.contentWindow.location;
+            const marker = iframe.contentDocument.querySelector('#destination')?.textContent;
+            result.push([href, location.href, marker]);
             Story.set('result', result);
-            if (destination === '/original') form.requestSubmit();
-            if (destination === '/base/answer') {
+            if (pathname === '/original') form.requestSubmit();
+            if (pathname === '/base/answer') {
+              iframe.contentWindow.name = 'renamed';
+              form.action = '/former-target';
+              form.requestSubmit();
               base.href = '/changed/';
+              button.formTarget = 'renamed';
               form.requestSubmit(button);
             }
-            if (destination === '/changed/override') {
+            if (pathname === '/changed/override') {
               button.setAttribute('formaction', '');
               form.requestSubmit(button);
             }
@@ -514,19 +519,29 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
       await vi.waitFor(async () => {
         expect(await session.get(['result'])).toEqual({
           result: [
-            ['/original', `${origin}/original`, documentUrl],
-            ['/base/answer', `${origin}/base/answer?answer=42`, documentUrl],
-            ['/changed/override', `${origin}/changed/override`, documentUrl],
-            ['/story/index.html', documentUrl, documentUrl],
+            [`${origin}/original`, documentUrl, 'Destination loaded'],
+            [
+              `${origin}/base/answer?answer=42`,
+              documentUrl,
+              'Destination loaded',
+            ],
+            [`${origin}/changed/override`, documentUrl, 'Destination loaded'],
+            [documentUrl, documentUrl, 'Destination loaded'],
           ],
         });
+        expect(received).toHaveLength(5);
       });
-      expect(received).toEqual([
+      expect(received.slice(0, 2)).toEqual([
         ['GET', '/original', ''],
         ['GET', '/base/answer?answer=42', ''],
-        ['POST', '/changed/override', 'answer=42'],
-        ['POST', '/story/index.html', 'answer=42'],
       ]);
+      expect(received.slice(2)).toEqual(
+        expect.arrayContaining([
+          ['GET', '/former-target?answer=42', ''],
+          ['POST', '/changed/override', 'answer=42'],
+          ['POST', '/story/index.html', 'answer=42'],
+        ]),
+      );
     } finally {
       await session.close();
     }

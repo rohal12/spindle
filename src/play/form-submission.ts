@@ -37,18 +37,30 @@ export async function installFormSubmission(
   const iframeFrames = new WeakMap<Iframe, Frame>();
 
   const iframe = view.HTMLIFrameElement.prototype;
-  function trackFrame<Args extends unknown[]>(
+  function trackFrame<Args extends (HappyDom.Attr | null)[]>(
     update: (this: Iframe, ...args: Args) => void,
   ) {
     return function (this: Iframe, ...args: Args) {
       const children = frameFor(this[symbols.window])?.childFrames;
       const before = new Set(children);
+      const previousFrame = iframeFrames.get(this);
+      const previousWindow = previousFrame?.closed
+        ? undefined
+        : previousFrame?.window;
+      const previousName = previousWindow?.name;
       update.apply(this, args);
       const child = children?.find((frame) => !before.has(frame));
       if (child) {
         frameElements.set(child, this);
         iframeFrames.set(this, child);
       }
+      const frame = child ?? previousFrame;
+      if (!frame || frame.closed) return;
+      // The attribute sets the browsing context name, which scripts can then
+      // update through window.name. Preserve that name when a window is replaced.
+      if (args[0]?.name === 'name') frame.window.name = this.name;
+      else if (frame.window !== previousWindow)
+        frame.window.name = previousName ?? this.name;
     };
   }
   iframe[symbols.connectedToDocument] = trackFrame(
@@ -105,8 +117,7 @@ export async function installFormSubmission(
   });
 
   function findNamedFrame(frame: Frame, name: string): Frame | undefined {
-    if (frameElements.get(frame)?.name === name || frame.window.name === name)
-      return frame;
+    if (frame.window.name === name) return frame;
     for (const child of frame.childFrames) {
       const match = findNamedFrame(child, name);
       if (match) return match;
@@ -135,6 +146,7 @@ export async function installFormSubmission(
     }
     const opened = frame.page.context.newPage().mainFrame;
     opened[symbols.openerFrame] = frame;
+    if (!isBlank) opened.window.name = target;
     return opened;
   }
 
@@ -178,6 +190,7 @@ export async function installFormSubmission(
     const frame = targetFrame(source, target);
     if (method === 'get') url.search = String(body);
 
+    const name = frame.window.name;
     const navigating = BrowserFrameNavigator.navigate({
       frame,
       windowClass: BrowserWindow,
@@ -190,9 +203,7 @@ export async function installFormSubmission(
       goToOptions: { referrer: source.page.mainFrame.window.location.origin },
     });
     const destination = frame.window;
-    if (target && !target.startsWith('_') && frame[symbols.openerFrame]) {
-      frame.window.name = target;
-    }
+    if (name) destination.name = name;
     void navigating
       .then((response) => {
         if (response && frame.window === destination)
