@@ -1,0 +1,145 @@
+import type * as HappyDom from 'happy-dom';
+import { formControls, formOwner } from './form-data';
+
+type Form = HappyDom.HTMLFormElement;
+type Item = HappyDom.HTMLFormControlsCollection[number];
+
+export function installFormCollections(
+  view: HappyDom.BrowserWindow,
+  symbols: typeof HappyDom.PropertySymbol,
+): void {
+  const prototype = view.HTMLFormElement.prototype;
+  prototype[symbols.getFormControlItems] = function () {
+    return formControls(this, symbols).listed();
+  };
+
+  Object.defineProperty(view.RadioNodeList.prototype, 'value', {
+    configurable: true,
+    get(this: HappyDom.BrowserWindow['RadioNodeList']['prototype']) {
+      for (const item of this) {
+        if (
+          item instanceof view.HTMLInputElement &&
+          item.type === 'radio' &&
+          item.checked
+        )
+          return item.value;
+      }
+      return '';
+    },
+    set(
+      this: HappyDom.BrowserWindow['RadioNodeList']['prototype'],
+      value: string,
+    ) {
+      const expected = String(value);
+      for (const item of this) {
+        if (
+          item instanceof view.HTMLInputElement &&
+          item.type === 'radio' &&
+          item.value === expected
+        ) {
+          item.checked = true;
+          break;
+        }
+      }
+    },
+  });
+
+  function namedItem(form: Form, name: string) {
+    if (!name) return null;
+    const items = () =>
+      form[symbols.getFormControlItems]().filter(
+        (item) => item.id === name || item.getAttribute('name') === name,
+      );
+    const matches = items();
+    if (matches.length <= 1) return matches[0] ?? null;
+
+    // Happy DOM's NodeList uses its backing array for indexed properties and
+    // traversal. Resolve that array against the current form on each access.
+    const liveItems = new Proxy<Item[]>([], {
+      get(_target, key, receiver) {
+        return Reflect.get(items(), key, receiver);
+      },
+      ownKeys: () => Reflect.ownKeys(items()),
+      getOwnPropertyDescriptor: (_target, key) =>
+        Reflect.getOwnPropertyDescriptor(items(), key),
+    });
+    return new view.RadioNodeList(symbols.illegalConstructor, liveItems);
+  }
+
+  view.HTMLFormControlCollection.prototype.namedItem = function (name) {
+    // The collection's owner is stored in Happy DOM's internal slot.
+    const { [symbols.ownerElement]: form } = this as unknown as {
+      [symbols.ownerElement]: Form;
+    };
+    return namedItem(form, String(name));
+  };
+
+  const pastNames = new WeakMap<Form, Map<string, Item>>();
+  const rememberedOwners = new WeakMap<Item, Form>();
+  const watched = new WeakSet<Item>();
+
+  function forgetIfReassociated(item: Item) {
+    const owner = rememberedOwners.get(item);
+    if (!owner || formOwner(item, symbols) === owner) return;
+    const names = pastNames.get(owner);
+    if (names) {
+      for (const [name, remembered] of names) {
+        if (remembered === item) names.delete(name);
+      }
+    }
+    rememberedOwners.delete(item);
+  }
+
+  function remember(form: Form, item: Item) {
+    forgetIfReassociated(item);
+    rememberedOwners.set(item, form);
+    if (watched.has(item)) return;
+    watched.add(item);
+    // Drop aliases at the ownership change itself, even if the control
+    // returns to this form before the next named lookup.
+    const connected = item[symbols.connectedToNode];
+    item[symbols.connectedToNode] = function () {
+      connected.call(this);
+      forgetIfReassociated(this);
+    };
+    const disconnected = item[symbols.disconnectedFromNode];
+    item[symbols.disconnectedFromNode] = function () {
+      disconnected.call(this);
+      forgetIfReassociated(this);
+    };
+    const reportMutation = item[symbols.reportMutation];
+    item[symbols.reportMutation] = function (record) {
+      if (record.attributeName === 'form') forgetIfReassociated(this);
+      reportMutation.call(this, record);
+    };
+  }
+
+  prototype[symbols.getFormControlNamedItem] = function (name) {
+    const form = this[symbols.proxy] ?? this;
+    name = String(name);
+    let names = pastNames.get(form);
+    const previous = names?.get(name);
+    if (previous && formOwner(previous, symbols) !== form) names?.delete(name);
+
+    const item = namedItem(form, name);
+    if (!item) return names?.get(name) ?? null;
+    if (item instanceof view.HTMLElement) {
+      if (!names) {
+        const aliases = new Map<string, Item>();
+        names = aliases;
+        pastNames.set(form, aliases);
+        const reportMutation = form[symbols.reportMutation];
+        form[symbols.reportMutation] = function (record) {
+          if (record.attributeName === 'id') {
+            for (const control of aliases.values())
+              forgetIfReassociated(control);
+          }
+          reportMutation.call(this, record);
+        };
+      }
+      names.set(name, item);
+      remember(form, item);
+    }
+    return item;
+  };
+}

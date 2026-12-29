@@ -773,7 +773,7 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
     }
   });
 
-  it('keeps the first-attached named form target across srcdoc changes (#1146)', async ({
+  it('keeps the first-attached named form target across srcdoc changes (#1146, #1161, #1162)', async ({
     onTestFinished,
   }) => {
     const server = createServer((_request, response) => {
@@ -793,6 +793,8 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           '<iframe name="preview" srcdoc="<p>Original</p>"></iframe><form target="preview" action="/answer"></form>',
         StoryInit: `{do}Story.on('passagerender', (name, element) => {
           const original = element.querySelector('iframe');
+          const child = original.contentWindow;
+          original.name = 'markup-only';
           const duplicate = document.createElement('iframe');
           duplicate.name = 'preview';
           duplicate.srcdoc = '<p>Duplicate</p>';
@@ -801,7 +803,9 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           for (const frame of [original, duplicate]) {
             frame.addEventListener('load', () => {
               if (!frame.contentDocument.querySelector('#destination')) return;
-              Story.set('result', [frame === original, window.preview === original.contentWindow,
+              Story.set('result', [frame === original, window.preview === child,
+                original.contentWindow === child, window.frames[0] === child,
+                child.name, child.document.querySelector('p').textContent,
                 duplicate.contentDocument.querySelector('p').textContent]);
             });
           }
@@ -812,7 +816,15 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
     try {
       await vi.waitFor(async () => {
         expect(await session.get(['result'])).toEqual({
-          result: [true, true, 'Duplicate'],
+          result: [
+            true,
+            true,
+            true,
+            true,
+            'preview',
+            'Destination loaded',
+            'Duplicate',
+          ],
         });
       });
     } finally {
@@ -1265,6 +1277,238 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
         actions.find(({ label }) => label === 'Count bodies')!.id,
       );
       expect(await session.get(['bodies'])).toEqual({ bodies: 1 });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('uses explicit owners and browser constraint validation in packaged forms (#1150–#1152)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        Start: `<form id="first">
+          <select form="second" required>
+            <optgroup label="Values"><option value="">None</option></optgroup>
+          </select>
+          <textarea form="second" required></textarea>
+          <input required>
+        </form>
+        <form id="second">
+          <select required><option value="">Placeholder</option><option value="">Valid empty value</option></select>
+          <select required multiple><option selected value="">Empty choice</option></select>
+        </form>`,
+        StoryInit: `{do}Story.on('passagerender', (name, element) => {
+          const first = element.querySelector('#first');
+          const second = element.querySelector('#second');
+          const grouped = first.querySelector('select');
+          const textarea = first.querySelector('textarea');
+          const [single, multiple] = second.querySelectorAll('select');
+          const invalid = [];
+          first.addEventListener('invalid', () => invalid.push('bubbled'));
+          second.addEventListener('invalid', () => invalid.push('bubbled'));
+          let submitted = 0;
+          second.addEventListener('submit', event => {
+            event.preventDefault();
+            submitted++;
+          });
+          const result = [grouped.form === second, textarea.form === second,
+            grouped.validity.valueMissing, single.validity.valueMissing,
+            multiple.validity.valueMissing, first.checkValidity()];
+          element.addEventListener('invalid', event => {
+            invalid.push([event.target.localName, event.bubbles, event.cancelable]);
+          }, true);
+          second.requestSubmit();
+          textarea.value = 'text';
+          single.selectedIndex = 1;
+          result.push(single.validity.valueMissing, second.checkValidity());
+          second.requestSubmit();
+          multiple.selectedIndex = -1;
+          result.push(multiple.validity.valueMissing, submitted, invalid);
+          Story.set('result', result);
+        });{/do}`,
+      }),
+    });
+    try {
+      expect(await session.get(['result'])).toEqual({
+        result: [
+          true,
+          true,
+          false,
+          true,
+          false,
+          false,
+          false,
+          true,
+          true,
+          1,
+          [
+            ['textarea', false, true],
+            ['select', false, true],
+          ],
+        ],
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('closes dialogs with the image submitter coordinates (#1153)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        Start: `<dialog><form method="dialog"><input type="image" name="go"></form></dialog>`,
+        StoryInit: `{do}Story.on('passagerender', (name, element) => {
+          const dialog = element.querySelector('dialog');
+          const image = dialog.querySelector('input');
+          dialog.show();
+          image.click();
+          const first = [dialog.open, dialog.returnValue];
+          dialog.show();
+          image.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: 4, clientY: 8 }));
+          Story.set('result', [first, dialog.open, dialog.returnValue]);
+        });{/do}`,
+      }),
+    });
+    try {
+      expect(await session.get(['result'])).toEqual({
+        result: [[false, '0,0'], false, '4,8'],
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('groups radios by form owner and preserves selection across clicks and resets (#1154–#1156)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        Start: `<form id="first">
+          <input type="radio" name="choice" value="a" checked>
+          <input type="radio" name="choice" value="b" checked>
+        </form>
+        <form id="second">
+          <input type="radio" name="choice" value="other" checked>
+          <input type="radio" name="choice" value="c" form="first">
+        </form>`,
+        StoryInit: `{do}Story.on('passagerender', (name, element) => {
+          const first = element.querySelector('#first');
+          const [a, b, other, external] = element.querySelectorAll('input');
+          const checked = () => [a.checked, b.checked, other.checked, external.checked];
+          const result = [checked()];
+          const events = [];
+          external.addEventListener('input', () => events.push('input'));
+          external.addEventListener('change', () => events.push('change'));
+          external.addEventListener('click', event => {
+            result.push(checked());
+            event.preventDefault();
+          }, { once: true });
+          external.click();
+          result.push(checked(), events.length);
+          external.click();
+          result.push(checked(), events, [...new FormData(first).values()]);
+          first.reset();
+          result.push(checked());
+          external.checked = true;
+          result.push(checked());
+          Story.set('result', result);
+        });{/do}`,
+      }),
+    });
+    try {
+      expect(await session.get(['result'])).toEqual({
+        result: [
+          [false, true, true, false],
+          [false, false, true, true],
+          [false, true, true, false],
+          0,
+          [false, false, true, true],
+          ['input', 'change'],
+          ['c'],
+          [false, true, true, false],
+          [false, false, true, true],
+        ],
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('keeps named radio lists live and remembers accessed form names (#1157–#1160)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        Start: `<form id="first">
+          <input id="" name="">
+          <input name="original">
+          <input type="radio" name="choice" value="a">
+          <input type="radio" name="choice" value="b">
+        </form><form id="second"></form>`,
+        StoryInit: `{do}Story.on('passagerender', (name, element) => {
+          const first = element.querySelector('#first');
+          const group = first.elements.namedItem('choice');
+          const original = first.original;
+          const result = [first.elements.namedItem(''), group.value, group instanceof RadioNodeList];
+          original.name = 'renamed';
+          result.push(first.original === original, first.renamed === original,
+            first.elements.namedItem('original'));
+          group.value = 'b';
+          result.push(group.value, group[1].checked, first.choice.value);
+          const option = document.createElement('input');
+          option.type = 'radio';
+          option.name = 'choice';
+          option.value = 'c';
+          option.checked = true;
+          first.append(option);
+          result.push(group.length, group.item(2) === option, group.value, [...group].map(item => item.value));
+          option.setAttribute('form', 'second');
+          group[1].name = 'renamed-radio';
+          original.setAttribute('form', 'second');
+          original.removeAttribute('form');
+          first.renamed;
+          original.remove();
+          first.append(original);
+          original.name = 'new-name';
+          result.push(group.length, group.value, first.original === undefined,
+            first.renamed === undefined);
+          original.setAttribute('form', 'first');
+          original.name = 'explicit';
+          result.push(first.explicit === original);
+          original.name = 'new-name';
+          first.id = 'temporary';
+          first.id = 'first';
+          result.push(first.explicit === undefined);
+          Story.set('result', result);
+        });{/do}`,
+      }),
+    });
+    try {
+      expect(await session.get(['result'])).toEqual({
+        result: [
+          null,
+          '',
+          true,
+          true,
+          true,
+          null,
+          'b',
+          true,
+          'b',
+          3,
+          true,
+          'c',
+          ['a', 'b', 'c'],
+          1,
+          '',
+          true,
+          true,
+          true,
+          true,
+        ],
+      });
     } finally {
       await session.close();
     }
@@ -1909,7 +2153,7 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
     }
   });
 
-  it('exposes live iframe references and the same-origin story parent (#1142)', async () => {
+  it('exposes live iframe references and the same-origin story parent (#1142, #1162)', async () => {
     const session = await openPlaySession({
       trusted: true,
       html: storyHtml({
@@ -1930,12 +2174,17 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
               window.frames[1] === second.contentWindow,
               window.frames.renamed === child, window.frames.preview === undefined];
             iframe.srcdoc = '<p>Changed</p>';
-            const navigated = [window.frames[0] === iframe.contentWindow,
+            const navigated = [window.frames[0] === child,
               window.frames[1] === second.contentWindow,
-              window.frames.renamed === iframe.contentWindow, iframe.contentWindow.parent === window];
+              window.frames.renamed === child, iframe.contentWindow === child,
+              child.parent === window, child.self === child, child.document.querySelector('p').textContent];
             iframe.remove();
             const removed = [window.frames.length, window.frames[0] === second.contentWindow,
               window.frames.renamed === undefined];
+            iframe.name = 'reconnected';
+            second.after(iframe);
+            removed.push(iframe.contentWindow !== child, child.closed,
+              window.frames.reconnected === iframe.contentWindow);
             window.length = 42;
             Story.set('frames', [initial, updated, navigated, removed, window.frames.length]);
         });{/do}`,
@@ -1946,8 +2195,8 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
         frames: [
           [true, 1, true, true, true, true, 'Spindle'],
           [2, true, true, true, true],
-          [true, true, true, true],
-          [1, true, true],
+          [true, true, true, true, true, true, 'Changed'],
+          [1, true, true, true, true, true],
           42,
         ],
       });

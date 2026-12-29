@@ -6,7 +6,7 @@ import rightToLeft from '@unicode/unicode-17.0.0/Bidi_Class/Right_To_Left/regex.
 
 export type Submitter = HappyDom.HTMLInputElement | HappyDom.HTMLButtonElement;
 
-type Control =
+export type Control =
   | HappyDom.HTMLInputElement
   | HappyDom.HTMLButtonElement
   | HappyDom.HTMLSelectElement
@@ -102,6 +102,14 @@ export function isDisabledControl(control: Control): boolean {
   return false;
 }
 
+export function selectSize(select: HappyDom.HTMLSelectElement): number {
+  const parsed = /^[\t\n\f\r ]*\+?(\d+)/.exec(
+    select.getAttribute('size') ?? '',
+  );
+  const size = Number(parsed?.[1] ?? 0);
+  return size > 0 && size <= 0xffffffff ? size : select.multiple ? 4 : 1;
+}
+
 export function isDisabledOption(option: HappyDom.HTMLOptionElement): boolean {
   return (
     option.disabled || !!option.parentElement?.matches('optgroup[disabled]')
@@ -138,7 +146,7 @@ export async function prepareFormSubmission(
 type FormTree =
   HappyDom.Document | HappyDom.DocumentFragment | HappyDom.Element;
 
-function formTree(
+export function formTree(
   node: HappyDom.Node,
   symbols: typeof HappyDom.PropertySymbol,
 ) {
@@ -159,15 +167,17 @@ function explicitFormId(control: HappyDom.Element): string | null {
 }
 
 export function formOwner(
-  control: Control,
+  control: HappyDom.Element,
   symbols: typeof HappyDom.PropertySymbol,
 ) {
   const id = explicitFormId(control);
-  return id === null
-    ? control.closest('form')
-    : id
-      ? findExactId(formTree(control, symbols), id)
-      : null;
+  const owner =
+    id === null
+      ? control.closest('form')
+      : id
+        ? findExactId(formTree(control, symbols), id)
+        : null;
+  return owner?.localName === 'form' ? owner : null;
 }
 
 export function formControls(

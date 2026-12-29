@@ -4,10 +4,13 @@ import {
   formControls,
   formOwner,
   isDisabledControl,
+  selectSize,
+  type Control,
   type installFormData,
   validateSubmitter,
   type Submitter,
 } from './form-data';
+import { radioGroup } from './radio-group';
 
 type Frame = HappyDom.IBrowserFrame;
 type Iframe = HappyDom.HTMLIFrameElement;
@@ -38,7 +41,13 @@ export async function installFormSubmission(
   const frameFor = (window: HappyDom.BrowserWindow) =>
     new WindowBrowserContext(window).getBrowserFrame();
   const frameElements = new WeakMap<Frame, Iframe>();
-  const iframeFrames = new WeakMap<Iframe, Frame>();
+  type FrameContext = {
+    frame: Frame;
+    window?: HappyDom.BrowserWindow;
+    name: string;
+    proxy?: HappyDom.BrowserWindow;
+  };
+  const iframeContexts = new WeakMap<Iframe, FrameContext>();
   // Happy DOM replaces the frame on srcdoc navigation. Keep the original
   // attachment order until the iframe itself is disconnected.
   const attachedIframes = new WeakMap<Frame, Set<Iframe>>();
@@ -51,27 +60,21 @@ export async function installFormSubmission(
       const parent = frameFor(this[symbols.window]);
       const children = parent?.childFrames;
       const before = new Set(children);
-      const previousFrame = iframeFrames.get(this);
-      const previousWindow = previousFrame?.closed
-        ? undefined
-        : previousFrame?.window;
-      const previousName = previousWindow?.name;
       update.apply(this, args);
       const child = parent?.childFrames.find((frame) => !before.has(frame));
-      if (parent && child) {
-        frameElements.set(child, this);
-        iframeFrames.set(this, child);
-        let siblings = attachedIframes.get(parent);
-        if (!siblings) attachedIframes.set(parent, (siblings = new Set()));
-        siblings.add(this);
+      const existing = iframeContexts.get(this);
+      if (!parent || !child) {
+        if (existing) activeWindow(existing);
+        return;
       }
-      const frame = child ?? previousFrame;
-      if (!frame || frame.closed) return;
-      // The attribute sets the browsing context name, which scripts can then
-      // update through window.name. Preserve that name when a window is replaced.
-      if (args[0]?.name === 'name') frame.window.name = this.name;
-      else if (frame.window !== previousWindow)
-        frame.window.name = previousName ?? this.name;
+      frameElements.set(child, this);
+      const context = existing ?? { frame: child, name: this.name };
+      context.frame = child;
+      iframeContexts.set(this, context);
+      activeWindow(context);
+      let siblings = attachedIframes.get(parent);
+      if (!siblings) attachedIframes.set(parent, (siblings = new Set()));
+      siblings.add(this);
     };
   }
   iframe[symbols.connectedToDocument] = trackFrame(
@@ -86,6 +89,7 @@ export async function installFormSubmission(
     const parent = frameFor(this[symbols.window]);
     if (parent) attachedIframes.get(parent)?.delete(this);
     disconnect.call(this);
+    iframeContexts.delete(this);
   };
 
   // Happy DOM caches the Window exposed by an iframe's initial load. Form
@@ -102,33 +106,125 @@ export async function installFormSubmission(
     HappyDom.BrowserWindow,
     InstanceType<typeof CrossOriginBrowserWindow>
   >();
+  function activeWindow(context: FrameContext) {
+    const target = context.frame.window;
+    if (target !== context.window && !context.frame.closed) {
+      Object.defineProperty(target, 'name', {
+        configurable: true,
+        enumerable: true,
+        get: () => context.name,
+        set: (value) => {
+          context.name = String(value);
+        },
+      });
+      context.window = target;
+    }
+    return target;
+  }
+
+  function sameOrigin(element: Iframe, frame: Frame) {
+    return (
+      BrowserFrameURL.isSameOrigin(
+        element[symbols.window].location,
+        new URL(frame.url),
+      ) &&
+      (!element.hasAttribute('sandbox') ||
+        element.sandbox.contains('allow-same-origin'))
+    );
+  }
+
+  function accessibleWindow(element: Iframe, context: FrameContext) {
+    const target = activeWindow(context);
+    if (sameOrigin(element, context.frame)) return target;
+    let proxy = crossOriginWindows.get(target);
+    if (!proxy) {
+      proxy = new CrossOriginBrowserWindow(target, element[symbols.window]);
+      crossOriginWindows.set(target, proxy);
+    }
+    return proxy;
+  }
+
+  // The element owns the proxy for the lifetime of its browsing context.
+  // Each access uses the active Window and checks its current origin.
+  function frameProxy(element: Iframe, context: FrameContext) {
+    const current = () => accessibleWindow(element, context);
+    const bound = new WeakMap<
+      object,
+      Map<PropertyKey, { method: Function; bound: Function }>
+    >();
+    const proxy = new Proxy({} as HappyDom.BrowserWindow, {
+      get(_target, key) {
+        const window = current();
+        const value = Reflect.get(window, key);
+        if (
+          value === window &&
+          (key === 'self' || key === 'window' || key === 'frames')
+        )
+          return proxy;
+        if (
+          !(window instanceof CrossOriginBrowserWindow) ||
+          typeof value !== 'function'
+        )
+          return value;
+        let methods = bound.get(window);
+        if (!methods) bound.set(window, (methods = new Map()));
+        let cached = methods.get(key);
+        if (!cached || cached.method !== value) {
+          cached = { method: value, bound: value.bind(window) };
+          methods.set(key, cached);
+        }
+        return cached.bound;
+      },
+      set(_target, key, value) {
+        return Reflect.set(current(), key, value);
+      },
+      has(_target, key) {
+        return Reflect.has(current(), key);
+      },
+      defineProperty(_target, key, descriptor) {
+        return (
+          !!descriptor.configurable &&
+          Reflect.defineProperty(current(), key, descriptor)
+        );
+      },
+      deleteProperty(_target, key) {
+        return Reflect.deleteProperty(current(), key);
+      },
+      preventExtensions() {
+        return false;
+      },
+      getPrototypeOf() {
+        return Reflect.getPrototypeOf(current());
+      },
+      ownKeys() {
+        return Reflect.ownKeys(current());
+      },
+      getOwnPropertyDescriptor(_target, key) {
+        const descriptor = Reflect.getOwnPropertyDescriptor(current(), key);
+        return descriptor && { ...descriptor, configurable: true };
+      },
+    });
+    return proxy;
+  }
+
   Object.defineProperties(iframe, {
     contentWindow: {
       ...windowDescriptor,
       get(this: Iframe) {
-        const frame = iframeFrames.get(this);
-        if (!frame || frame.closed) return windowDescriptor.get!.call(this);
-        const parent = this[symbols.window];
-        const target = frame.window;
-        if (
-          BrowserFrameURL.isSameOrigin(parent.location, new URL(frame.url)) &&
-          (!this.hasAttribute('sandbox') ||
-            this.sandbox.contains('allow-same-origin'))
-        )
-          return target;
-        let proxy = crossOriginWindows.get(target);
-        if (!proxy) {
-          proxy = new CrossOriginBrowserWindow(target, parent);
-          crossOriginWindows.set(target, proxy);
-        }
-        return proxy;
+        const context = iframeContexts.get(this);
+        return context
+          ? (context.proxy ??= frameProxy(this, context))
+          : windowDescriptor.get!.call(this);
       },
     },
     contentDocument: {
       ...documentDescriptor,
       get(this: Iframe) {
-        const window = this.contentWindow;
-        return window instanceof BrowserWindow ? window.document : null;
+        const context = iframeContexts.get(this);
+        if (!context) return documentDescriptor.get!.call(this);
+        return sameOrigin(this, context.frame)
+          ? activeWindow(context).document
+          : null;
       },
     },
   });
@@ -139,7 +235,7 @@ export async function installFormSubmission(
     const active = new Set(parent.childFrames);
     const ordered: Frame[] = [];
     for (const element of attached) {
-      const frame = iframeFrames.get(element);
+      const frame = iframeContexts.get(element)?.frame;
       if (frame && active.delete(frame)) ordered.push(frame);
     }
     return ordered.concat([...active]);
@@ -161,13 +257,7 @@ export async function installFormSubmission(
     const children = storyFrames();
     const element = /^(?:0|[1-9]\d*)$/.test(key)
       ? children[Number(key)]
-      : children.find((element) => {
-          const window = element.contentWindow;
-          return (
-            key ===
-            (window instanceof BrowserWindow ? window.name : element.name)
-          );
-        });
+      : children.find((element) => iframeContexts.get(element)?.name === key);
     return element?.contentWindow;
   }
 
@@ -217,8 +307,8 @@ export async function installFormSubmission(
           frame?.parentFrame;
           frame = frame.parentFrame
         ) {
-          if (frameElements.get(frame)?.contentWindow !== frame.window)
-            return related;
+          const element = frameElements.get(frame);
+          if (!element || !sameOrigin(element, frame)) return related;
         }
         return globalThis;
       },
@@ -226,7 +316,9 @@ export async function installFormSubmission(
   }
 
   function findNamedFrame(frame: Frame, name: string): Frame | undefined {
-    if (frame.window.name === name) return frame;
+    const element = frameElements.get(frame);
+    const context = element && iframeContexts.get(element);
+    if ((context?.name ?? frame.window.name) === name) return frame;
     for (const child of orderedChildFrames(frame)) {
       const match = findNamedFrame(child, name);
       if (match) return match;
@@ -270,8 +362,13 @@ export async function installFormSubmission(
     )?.toLowerCase();
     if (keyword === 'dialog') {
       const dialog = form.closest('dialog');
-      if (dialog instanceof view.HTMLDialogElement)
-        dialog.close(submitter?.value);
+      if (dialog instanceof view.HTMLDialogElement) {
+        dialog.close(
+          submitter?.type === 'image'
+            ? (imageCoordinates.get(submitter) ?? [0, 0]).join(',')
+            : submitter?.value,
+        );
+      }
       return;
     }
 
@@ -314,7 +411,10 @@ export async function installFormSubmission(
       goToOptions: { referrer: source.page.mainFrame.window.location.origin },
     });
     const destination = frame.window;
-    if (name) destination.name = name;
+    const element = frameElements.get(frame);
+    const context = element && iframeContexts.get(element);
+    if (context) activeWindow(context);
+    else if (name) destination.name = name;
     void navigating
       .then((response) => {
         if (response && frame.window === destination)
@@ -325,6 +425,71 @@ export async function installFormSubmission(
         if (frame.window === destination)
           frameElements.get(frame)?.dispatchEvent(new view.Event('error'));
       });
+  }
+
+  const input = view.HTMLInputElement.prototype;
+  const button = view.HTMLButtonElement.prototype;
+  const select = view.HTMLSelectElement.prototype;
+  const textarea = view.HTMLTextAreaElement.prototype;
+  const validity = view.ValidityState.prototype;
+  const valueMissing = Object.getOwnPropertyDescriptor(
+    validity,
+    'valueMissing',
+  )!;
+  Object.defineProperty(validity, 'valueMissing', {
+    ...valueMissing,
+    get(this: HappyDom.BrowserWindow['ValidityState']['prototype']) {
+      const { element } = this as unknown as { element: Control };
+      if (element instanceof view.HTMLSelectElement) {
+        if (!element.required) return false;
+        const first = element.options[0];
+        const placeholder =
+          !element.multiple &&
+          selectSize(element) === 1 &&
+          first?.parentElement === (element[symbols.proxy] ?? element) &&
+          first.value === ''
+            ? first
+            : null;
+        return !Array.from(element.options).some(
+          (option) => option.selected && option !== placeholder,
+        );
+      }
+      if (
+        element instanceof view.HTMLInputElement &&
+        element.type === 'radio'
+      ) {
+        const group = radioGroup(element, symbols);
+        return (
+          group.some((radio) => radio.required) &&
+          !group.some((radio) => radio.checked)
+        );
+      }
+      return valueMissing.get!.call(this);
+    },
+  });
+
+  const reportInvalid = (control: Control) => {
+    const Event = control.ownerDocument.defaultView?.Event ?? view.Event;
+    control.dispatchEvent(new Event('invalid', { cancelable: true }));
+    return false;
+  };
+  for (const control of [input, button, select, textarea]) {
+    Object.defineProperty(control, 'form', {
+      configurable: true,
+      get(this: Control) {
+        const form = formOwner(this, symbols);
+        return form instanceof view.HTMLFormElement ? form : null;
+      },
+    });
+    control.checkValidity = function (this: Control) {
+      return (
+        !this.willValidate ||
+        isDisabledControl(this) ||
+        !!this.closest('datalist') ||
+        this.validity.valid ||
+        reportInvalid(this)
+      );
+    };
   }
 
   const prototype = view.HTMLFormElement.prototype;
@@ -353,10 +518,7 @@ export async function installFormSubmission(
         if (control.readOnly) continue;
         const { required, checked } = radios.get(control.name) ?? control;
         if ((required && !checked) || control.validity.customError) {
-          control.dispatchEvent(
-            new view.Event('invalid', { cancelable: true }),
-          );
-          valid = false;
+          valid = reportInvalid(control);
         }
       } else if (!control.checkValidity()) {
         valid = false;
@@ -402,18 +564,7 @@ export async function installFormSubmission(
   };
 
   const element = view.HTMLElement.prototype;
-  for (const control of [
-    view.HTMLButtonElement.prototype,
-    view.HTMLInputElement.prototype,
-  ]) {
-    Object.defineProperty(control, 'form', {
-      configurable: true,
-      get(this: Submitter) {
-        const form = formOwner(this, symbols);
-        return form instanceof view.HTMLFormElement ? form : null;
-      },
-    });
-
+  for (const control of [button, input]) {
     control.click = function (this: Submitter) {
       if (!isDisabledControl(this)) element.click.call(this);
     };
@@ -431,6 +582,27 @@ export async function installFormSubmission(
       // Handle the submit controls' activation ourselves, after listeners.
       if (isDisabledControl(this))
         return element.dispatchEvent.call(this, event);
+      if (this instanceof view.HTMLInputElement && this.type === 'radio') {
+        const wasChecked = this.checked;
+        const previous = radioGroup(this, symbols).find(
+          (radio) => radio.checked,
+        );
+        this.checked = true;
+        const allowed = element.dispatchEvent.call(this, event);
+        if (!allowed) {
+          if (previous && radioGroup(this, symbols).includes(previous)) {
+            previous.checked = true;
+          } else {
+            this.checked = false;
+          }
+        } else if (!wasChecked && this.isConnected && this.type === 'radio') {
+          this.dispatchEvent(
+            new view.Event('input', { bubbles: true, composed: true }),
+          );
+          this.dispatchEvent(new view.Event('change', { bubbles: true }));
+        }
+        return allowed;
+      }
       if (this.type !== 'submit' && this.type !== 'image')
         return dispatchEvent.call(this, event);
 
