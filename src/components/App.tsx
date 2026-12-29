@@ -55,8 +55,15 @@ export function App() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.defaultPrevented ||
+        e.isComposing ||
+        e.ctrlKey ||
+        e.metaKey ||
+        e.altKey
+      )
+        return;
       const { quickSaveKey, quickLoadKey } = useStoryStore.getState();
-      if (e.defaultPrevented || e.isComposing) return;
       const action =
         e.key === quickSaveKey
           ? quickSave

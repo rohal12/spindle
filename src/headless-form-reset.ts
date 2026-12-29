@@ -1,8 +1,43 @@
 import type * as HappyDom from 'happy-dom';
-import { formControls } from './play/form-data';
+import { formControls, isDisabledOption } from './play/form-data';
 import { headlessResetEvents } from './utils/form-reset-events';
 
 const installed = new WeakSet<HappyDom.HTMLFormElement>();
+
+function resetSelect(
+  select: HappyDom.HTMLSelectElement,
+  symbols: typeof HappyDom.PropertySymbol,
+): void {
+  const options = Array.from(select.options);
+  const multiple = select.multiple;
+  let singleDefault = -1;
+  if (!multiple) {
+    for (let index = options.length - 1; index >= 0; index--) {
+      if (!options[index]!.hasAttribute('selected')) continue;
+      singleDefault = index;
+      break;
+    }
+    const parsedSize = /^[\t\n\f\r ]*\+?(\d+)/.exec(
+      select.getAttribute('size') ?? '',
+    );
+    const size = Number(parsedSize?.[1] ?? 0);
+    // An invalid unsigned size falls back to the default display size.
+    if (singleDefault === -1 && (size <= 1 || size > 0xffffffff))
+      singleDefault = options.findIndex((option) => !isDisabledOption(option));
+  }
+  let selectedIndex = -1;
+  for (const [index, option] of options.entries()) {
+    const selected = multiple
+      ? option.hasAttribute('selected')
+      : index === singleDefault;
+    option[symbols.selectedness] = selected;
+    option[symbols.dirtyness] = false;
+    if (selected && selectedIndex === -1) selectedIndex = index;
+  }
+  select[symbols.selectedIndex] = selectedIndex;
+  // Happy DOM caches selectedOptions on the selector result.
+  select[symbols.clearCache]();
+}
 
 /** Run Happy DOM's form reset defaults only after a cancelable notification. */
 export function installHappyDomFormReset(
@@ -12,6 +47,9 @@ export function installHappyDomFormReset(
   const prototype = view.HTMLFormElement.prototype;
   if (installed.has(prototype)) return;
   installed.add(prototype);
+  prototype[symbols.getFormControlItems] = function () {
+    return formControls(this, symbols).listed();
+  };
   const reset = prototype.reset;
   const resetting = new WeakSet<HappyDom.HTMLFormElement>();
   prototype.reset = function () {
@@ -31,10 +69,10 @@ export function installHappyDomFormReset(
         headlessResetEvents.delete(notification);
       }
 
-      // Handle multi-selects here so the host cannot reset only the first
-      // default option or mutate a multi-select owned by a different form.
+      // Restore selects ourselves because the host picks the first default
+      // or first option regardless of selection mode or eligibility.
       const dispatch = this.dispatchEvent;
-      const getControls = this[symbols.getFormControlItems];
+      const controls = this[symbols.getFormControlItems]();
       const descriptors = ['dispatchEvent', symbols.getFormControlItems].map(
         (key) => [key, Object.getOwnPropertyDescriptor(this, key)] as const,
       );
@@ -47,15 +85,9 @@ export function installHappyDomFormReset(
         [symbols.getFormControlItems]: {
           configurable: true,
           value: () =>
-            getControls
-              .call(this)
-              .filter(
-                (control) =>
-                  !(
-                    control instanceof view.HTMLSelectElement &&
-                    control.multiple
-                  ),
-              ),
+            controls.filter(
+              (control) => !(control instanceof view.HTMLSelectElement),
+            ),
         },
       });
       try {
@@ -66,21 +98,11 @@ export function installHappyDomFormReset(
           else Reflect.deleteProperty(this, key);
         }
       }
-      for (const control of formControls(this, symbols).owned()) {
+      for (const control of controls) {
         if (control instanceof view.HTMLInputElement && control.type === 'file')
           control.value = '';
-        if (control instanceof view.HTMLSelectElement && control.multiple) {
-          let selectedIndex = -1;
-          for (const [index, option] of Array.from(control.options).entries()) {
-            const selected = option.hasAttribute('selected');
-            option[symbols.selectedness] = selected;
-            option[symbols.dirtyness] = false;
-            if (selected && selectedIndex === -1) selectedIndex = index;
-          }
-          control[symbols.selectedIndex] = selectedIndex;
-          // Happy DOM caches selectedOptions on the selector result.
-          control[symbols.clearCache]();
-        }
+        if (control instanceof view.HTMLSelectElement)
+          resetSelect(control, symbols);
       }
     } finally {
       resetting.delete(this);

@@ -23,6 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Packaged form collections and resets honor explicit form owners, and single-select resets restore browser default selections (#1144, #1148).
+- Packaged form submissions keep the action, method, encoding, and target captured before `formdata` listeners run, while sending the data those listeners edit (#1145).
+- Packaged form submissions preserve the attachment order of named iframe targets when an iframe changes `srcdoc` (#1146).
+- Quick Save and Quick Load leave browser shortcuts using Ctrl, Meta, or Alt available (#1147).
+
 - In packaged play, `import.meta.resolve()` resolves optional module URLs through the import map without requesting them (#1138).
 - Packaged form resets restore all default selections in multi-selects and clear file inputs (#1139, #1141).
 - Focused sliders and checkboxes keep their native keyboard controls when keys overlap with Quick Save or Quick Load shortcuts (#1140).

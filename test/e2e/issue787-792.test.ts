@@ -445,6 +445,42 @@ it('preserves native range and checkbox keys when save shortcuts overlap (#1140)
   expect(await page.locator('body').getAttribute('data-saved')).toBe('true');
 });
 
+it('leaves browser modifier shortcuts available when quick keys are rebound (#1147)', async () => {
+  await boot({
+    Start: '<p>Start</p>[[Later]]',
+    Later: '<p>Later</p>',
+  });
+  await page.evaluate(() => {
+    Story.config.quickSaveKey = 's';
+    Story.config.quickLoadKey = 'f';
+    Story.on('beforesave', () => (document.body.dataset.saved = 'true'));
+    window.addEventListener('keydown', (event) => {
+      document.body.dataset.prevented = String(event.defaultPrevented);
+    });
+  });
+  await page.keyboard.press('s');
+  await expect.poll(() => page.evaluate(() => Story.hasSave())).toBe(true);
+  await page.evaluate(() => {
+    delete document.body.dataset.saved;
+  });
+  await page.getByRole('link', { name: 'Later' }).click();
+  await expect.poll(() => page.locator('.passage').textContent()).toBe('Later');
+  for (const modifier of ['Control', 'Meta', 'Alt']) {
+    for (const key of ['s', 'f']) {
+      await page.keyboard.press(`${modifier}+${key}`);
+      expect(await page.locator('body').getAttribute('data-prevented')).toBe(
+        'false',
+      );
+    }
+  }
+  expect(await page.locator('body').getAttribute('data-saved')).toBeNull();
+  expect(await page.locator('.passage').textContent()).toContain('Later');
+  await page.keyboard.press('f');
+  await expect
+    .poll(() => page.locator('.passage').textContent())
+    .toContain('Start');
+});
+
 it('preserves shortcut keystrokes in a closed editor attached by a head script (#1052)', async () => {
   await boot(
     { Start: 'Ready' },
