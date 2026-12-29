@@ -807,6 +807,14 @@ it('preserves grouped media conditions and discards malformed alternatives (#117
         matchMedia('not (orientation: portrait) and (width)').matches,
         matchMedia('not ((max-width: 0px) or (orientation: portrait))').matches,
         matchMedia('(width) junk').matches,
+        matchMedia('(100px < width > 200px)').matches,
+        matchMedia('not (orientation: sideways)').matches,
+        matchMedia('not (width: 1px: 2px)').matches,
+        matchMedia('not (min-width)').matches,
+        matchMedia('(min-width/**/: 1px)').matches,
+        matchMedia('(599.5px < width <= 600px)').matches,
+        matchMedia('(width>=600px)').matches,
+        matchMedia('(width = 600px)').matches,
       ];
     </script>`).replace(
       '$score =',
@@ -816,7 +824,24 @@ it('preserves grouped media conditions and discards malformed alternatives (#117
   try {
     expect((await session.observe()).text).toBe('Score: 12 / 12');
     expect(await session.get(['matches', 'media'])).toEqual({
-      matches: [true, false, true, true, false, false, true, false],
+      matches: [
+        true,
+        false,
+        true,
+        true,
+        false,
+        false,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        true,
+        true,
+        true,
+      ],
       media: grouped,
     });
   } finally {

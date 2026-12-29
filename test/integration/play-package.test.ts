@@ -245,6 +245,8 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
         ['number', { step: '0' }, '', []],
         ['number', { step: 'any' }, '0.3', []],
         ['number', { min: '-2e-1', step: '1e-1' }, '-1e-1', []],
+        ['number', {}, '1.', []],
+        ['number', { required: '' }, '+1', ['valueMissing']],
         ['range', { min: '0.1', step: '0.2' }, '0.3', []],
       ],
     },
@@ -282,6 +284,8 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
         ['date', { min: '2026-01-02', max: '2026-12-31' }, '2026-01-02', []],
         ['date', { min: '2026-02-29', max: 'invalid' }, '2026-01-01', []],
         ['date', { max: '10000-01-01' }, '2027-01-01', []],
+        ['date', { max: '10000-01-01' }, '10000-01-02', ['rangeOverflow']],
+        ['date', { min: '0096-03-01' }, '0096-02-29', ['rangeUnderflow']],
         ['date', { min: '2026-01-02' }, '', []],
       ],
     },
@@ -306,7 +310,7 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
               submitted = true;
               event.preventDefault();
             });
-            const flags = ['badInput', 'stepMismatch', 'patternMismatch', 'rangeUnderflow', 'rangeOverflow']
+            const flags = ['badInput', 'stepMismatch', 'patternMismatch', 'rangeUnderflow', 'rangeOverflow', 'valueMissing']
               .filter(flag => input.validity[flag]);
             const controlValid = input.checkValidity();
             const formValid = form.checkValidity();
@@ -1511,6 +1515,11 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           checkbox.remove();
           checkbox.click();
           result.push(state());
+          checkbox.type = 'text';
+          shadow.append(checkbox);
+          checkbox.addEventListener('click', () => { checkbox.type = 'checkbox'; }, { once: true });
+          checkbox.click();
+          result.push(state());
           Story.set('result', result);
         });{/do}`,
       }),
@@ -1524,6 +1533,7 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           ['outside', 'input', true, false, true, true],
           ['inside', 'change', true, false, false, true],
           [true, false],
+          [false, false],
           [false, false],
         ],
       });

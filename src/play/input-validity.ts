@@ -105,7 +105,34 @@ function rangeMismatch(
   return bound === 'min' ? value < limit : value > limit;
 }
 
-export function installInputValidity(view: HappyDom.BrowserWindow): void {
+export function installInputValidity(
+  view: HappyDom.BrowserWindow,
+  symbols: typeof HappyDom.PropertySymbol,
+): void {
+  const inputPrototype = view.HTMLInputElement.prototype;
+  const value = Object.getOwnPropertyDescriptor(inputPrototype, 'value')!;
+  Object.defineProperty(inputPrototype, 'value', {
+    ...value,
+    get(this: Input) {
+      const current = value.get!.call(this) as string;
+      if (this.type === 'number' && readNumber(current) === undefined)
+        return '';
+      if (this.type === 'date' && dateOrdinal(current) === undefined) return '';
+      return current;
+    },
+    set(this: Input, next: string | null) {
+      const type = this.type;
+      if (type === 'number' || type === 'date') {
+        const text = String(next ?? '');
+        if (type === 'date') {
+          this[symbols.value] = dateOrdinal(text) === undefined ? '' : text;
+          return;
+        }
+        next = readNumber(text) === undefined ? '' : text;
+      }
+      value.set!.call(this, next);
+    },
+  });
   const prototype = view.ValidityState.prototype;
   const checks = {
     badInput: (input: Input) =>

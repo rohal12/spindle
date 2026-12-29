@@ -466,7 +466,7 @@ export async function installFormSubmission(
   const button = view.HTMLButtonElement.prototype;
   const select = view.HTMLSelectElement.prototype;
   const textarea = view.HTMLTextAreaElement.prototype;
-  installInputValidity(view);
+  installInputValidity(view, symbols);
   const validity = view.ValidityState.prototype;
   const valueMissing = Object.getOwnPropertyDescriptor(
     validity,
@@ -681,17 +681,16 @@ export async function installFormSubmission(
 
       const allowed = element.dispatchEvent.call(this, event);
       if (!allowed) {
-        if (checkbox) {
+        if (checkbox?.type === 'checkbox') {
           checkbox.checked = wasChecked!;
           checkbox.indeterminate = wasIndeterminate!;
+        } else if (checkbox?.type === 'radio') {
+          checkbox.checked = false;
         }
         return false;
       }
-      if (
-        this instanceof view.HTMLInputElement &&
-        (this.type === 'checkbox' || (this.type === 'radio' && !wasChecked))
-      ) {
-        if (this.isConnected) notifyCheckedness(this);
+      if (this.type === 'checkbox' || this.type === 'radio') {
+        if (checkbox?.isConnected) notifyCheckedness(checkbox);
         return true;
       }
       if (isDisabledControl(this)) return true;
