@@ -460,6 +460,7 @@ const HTML_MARKDOWN_BOUNDARIES = new Set([
   'definition',
   'table',
   'codeFenced',
+  'codeText',
 ]);
 
 function hasMarkdownBoundaries(

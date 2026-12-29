@@ -12,7 +12,7 @@ import {
 import {
   isFullyRevealed,
   revealedText,
-  type TypePrefixes,
+  type TypeTextCache,
 } from '../utils/type-reveal';
 import { getAction } from '../action-registry';
 import { SvgInstances } from './svg-instances';
@@ -148,7 +148,7 @@ function controlMarker(el: Element): string {
 /** Indexes shared by readers of the same synchronous observation. */
 export function observationIndexes(): {
   summaries: DetailsSummaries;
-  prefixes: TypePrefixes;
+  prefixes: TypeTextCache;
 } {
   return { summaries: new WeakMap(), prefixes: new WeakMap() };
 }

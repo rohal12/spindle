@@ -3,7 +3,7 @@ import {
   isReaderVisible,
   type DetailsSummaries,
 } from './utils/element-visibility';
-import { isFullyRevealed, type TypePrefixes } from './utils/type-reveal';
+import { isFullyRevealed, type TypeTextCache } from './utils/type-reveal';
 import { readOnlyValue } from './execute-mutation';
 import { emit } from './event-emitter';
 
@@ -256,7 +256,7 @@ function effectiveAction(action: StoryAction): StoryAction {
 export function isActionVisible(
   action: StoryAction,
   summaries?: DetailsSummaries,
-  prefixes: TypePrefixes = new WeakMap(),
+  prefixes: TypeTextCache = new WeakMap(),
 ): boolean {
   const elements = actionElements(action.id);
   // Older custom actions need not associate a DOM control. Keep those

@@ -64,6 +64,75 @@ const headlessMediaParsers = new WeakMap<
   (media: string) => ReturnType<typeof parseMediaQueries>
 >();
 
+// CSS identifiers may start with an escape (including an escaped digit).
+const identifierEscape = String.raw`\\(?:[\da-fA-F]{1,6}(?:\r\n|[\t\n\f\r ])?|[^\da-fA-F\n\f\r])`;
+const identifierStart = `(?:[a-zA-Z_\\u0080-\\uFFFF]|${identifierEscape})`;
+const cssIdentifier = `(?:--|-?${identifierStart})(?:[\\w\\u0080-\\uFFFF-]|${identifierEscape})*`;
+const mediaTypeIdentifier = new RegExp(cssIdentifier, 'y');
+const mediaTypes = new Set(['all', 'screen', 'print']);
+const reservedMediaTypes = new Set(['not', 'only', 'and', 'or']);
+
+function mediaTypeName(identifier: string): string {
+  return identifier
+    .replace(new RegExp(identifierEscape, 'g'), (escape: string) => {
+      const value = escape.slice(1);
+      const code = /^[\da-f]/i.test(value) ? parseInt(value, 16) : NaN;
+      if (Number.isNaN(code)) return value;
+      // Known media names and keywords consist entirely of ASCII letters.
+      return code > 0 && code < 128 ? String.fromCharCode(code) : '\uFFFD';
+    })
+    .toLowerCase();
+}
+
+function normalizeMediaTypes(media: string): string {
+  const alternatives: Node[][] = [[]];
+  for (const node of valueParser(media).nodes) {
+    if (node.type === 'div' && node.value === ',') alternatives.push([]);
+    else alternatives[alternatives.length - 1]!.push(node);
+  }
+  return alternatives
+    .map((nodes) => {
+      const tokens = nodes.filter(
+        ({ type }) => type !== 'comment' && type !== 'space',
+      );
+      const modifier = tokens[0]?.value.toLowerCase();
+      const offset = modifier === 'not' || modifier === 'only' ? 1 : 0;
+      const type = tokens[offset];
+      if (type?.type !== 'word') return valueParser.stringify(nodes);
+      // A hex escape can consume whitespace and span several value tokens.
+      mediaTypeIdentifier.lastIndex = type.sourceIndex;
+      const match = mediaTypeIdentifier.exec(media);
+      const end = mediaTypeIdentifier.lastIndex;
+      if (!match || end < type.sourceEndIndex) return 'not all';
+      const name = mediaTypeName(match[0]);
+      if (mediaTypes.has(name)) {
+        const prefix = offset ? `${modifier} ` : '';
+        const last = nodes[nodes.length - 1]!;
+        return prefix + name + media.slice(end, last.sourceEndIndex);
+      }
+      // Negation applies only to a valid alternative. Unknown types match
+      // nothing, including when followed by a valid chain of conditions.
+      const conditions = tokens
+        .slice(offset + 1)
+        .filter((node) => node.sourceIndex >= end);
+      const validConditions =
+        conditions.length % 2 === 0 &&
+        conditions.every((node, i) =>
+          i % 2 === 0
+            ? node.type === 'word' && node.value.toLowerCase() === 'and'
+            : node.type === 'function' &&
+              (node.value.toLowerCase() !== 'url' ||
+                node.nodes[0]?.type === 'string'),
+        );
+      return modifier === 'not' &&
+        !reservedMediaTypes.has(name) &&
+        validConditions
+        ? 'all'
+        : 'not all';
+    })
+    .join(',');
+}
+
 function parseMediaQueries(
   parser: typeof HappyDomMediaQueryParser,
   view: NonNullable<Document['defaultView']>,
@@ -73,7 +142,7 @@ function parseMediaQueries(
   // computed root size would reenter the cascade.
   const queries = parser.parse({
     window: view as unknown as BrowserWindow,
-    mediaQuery: media,
+    mediaQuery: normalizeMediaTypes(media),
     rootFontSize: 16,
   });
   // Happy DOM represents unrecognized alternatives as empty queries, which
@@ -350,12 +419,8 @@ const partExcludedPseudos = new Set([
   'scope',
 ]);
 
-// CSS identifiers may start with an escape (including an escaped digit).
-const identifierEscape = String.raw`\\(?:[\da-fA-F]{1,6}(?:\r\n|[\t\n\f\r ])?|[^\da-fA-F\n\f\r])`;
-const identifierStart = `(?:[a-zA-Z_\\u0080-\\uFFFF]|${identifierEscape})`;
-const partName = `(?:--|-?${identifierStart})(?:[\\w\\u0080-\\uFFFF-]|${identifierEscape})*`;
 const partTokens = new RegExp(
-  String.raw`(${partName})|[\t\n\f\r ]+|\/\*[\s\S]*?\*\/`,
+  String.raw`(${cssIdentifier})|[\t\n\f\r ]+|\/\*[\s\S]*?\*\/`,
   'gy',
 );
 

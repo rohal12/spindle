@@ -308,7 +308,7 @@ it.each([false, true])(
       ),
     ).toBeUndefined();
 
-    await page.clock.runFor(40_000);
+    await page.clock.runFor(170_000);
     await page.keyboard.press('Tab');
     expect(
       await page.evaluate(
@@ -319,6 +319,73 @@ it.each([false, true])(
     ).toBe('Shadow choice');
   },
 );
+
+it.each([false, true])(
+  'clips and observes shadow text in rendered order (slotted: %s, #1170)',
+  async (slotted) => {
+    await page.clock.install();
+    await boot({
+      StoryInterface: '{passage}',
+      StoryInit: `{do}
+        customElements.define('typed-title', class extends HTMLElement {
+          constructor() {
+            super();
+            this.attachShadow({ mode: 'closed' }).innerHTML =
+              ${JSON.stringify(slotted ? '<style>:host { color: inherit }</style>A<slot name="title"></slot>C' : 'ABC')};
+          }
+          connectedCallback() {
+            if (!${slotted} || this.childNodes.length) return;
+            const title = document.createElement('span');
+            title.slot = 'title';
+            title.textContent = 'B';
+            this.append(title, 'Hidden');
+          }
+        });
+      {/do}`,
+      Start: '{type 1s}<typed-title></typed-title>{/type}',
+    });
+    await page.clock.pauseAt(new Date());
+    const typewriter = page.locator('.macro-type-inner');
+    expect(await typewriter.getAttribute('data-type-revealed')).toBe('0');
+    expect((await page.evaluate(() => Story.observe())).text).toBe('');
+    await page.clock.runFor(1_100);
+    expect(await typewriter.getAttribute('data-type-revealed')).toBe('1');
+    const clip = await typewriter.evaluate(
+      (inner) => getComputedStyle(inner).clipPath,
+    );
+    expect(clip).toMatch(/^path\(/);
+    expect((await page.evaluate(() => Story.observe())).text).toBe('A');
+    await page.clock.runFor(1_000);
+    expect((await page.evaluate(() => Story.observe())).text).toBe('AB');
+    await page.clock.runFor(1_000);
+    expect(await typewriter.getAttribute('data-type-revealed')).toBeNull();
+    expect((await page.evaluate(() => Story.observe())).text).toBe('ABC');
+  },
+);
+
+it('keeps shadow text clipped when the revealed prefix has no boxes (#1170)', async () => {
+  await page.clock.install();
+  await boot({
+    StoryInterface: '{passage}',
+    StoryInit: `{do}
+      customElements.define('typed-title', class extends HTMLElement {
+        constructor() {
+          super();
+          this.attachShadow({ mode: 'open' }).innerHTML = '<span hidden>H</span>AB';
+        }
+      });
+    {/do}`,
+    Start: '{type 1s}<typed-title></typed-title>{/type}',
+  });
+  await page.clock.pauseAt(new Date());
+  await page.clock.runFor(1_100);
+  const inner = page.locator('.macro-type-inner');
+  expect(await inner.getAttribute('data-type-revealed')).toBe('1');
+  expect(await inner.evaluate((el) => getComputedStyle(el).clipPath)).toBe(
+    'inset(0px 100% 0px 0px)',
+  );
+  expect((await page.evaluate(() => Story.observe())).text).toBe('');
+});
 
 it('observes text and controls after their transparent parent becomes visible (#907)', async () => {
   await boot({

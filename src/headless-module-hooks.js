@@ -357,7 +357,18 @@ export async function load(url, context, nextLoad) {
       responseURL: url,
     };
   }
-  const loaded = await nextLoad(url, context);
+  // Local browser scripts are modules independently of Node's package type
+  // and syntax detection. Keep Node's translator for explicit JSON imports
+  // and for host packages that entered through a bare specifier.
+  const localJavaScript =
+    authored.has(url) &&
+    url.startsWith('file:') &&
+    /\.(?:[cm]?js)$/i.test(new URL(url).pathname) &&
+    context.importAttributes.type !== 'json';
+  const loaded = await nextLoad(
+    url,
+    localJavaScript ? { ...context, format: 'module' } : context,
+  );
   if (
     authored.has(url) &&
     loaded.format === 'module' &&

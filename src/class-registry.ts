@@ -4,6 +4,7 @@ import { parse, stringify } from 'devalue';
 import { defineData, hasOwn } from './utils/namespace';
 import {
   arrayIndices,
+  checkFixedBuffer,
   extraKeys,
   mapEntries,
   regExpParts,
@@ -290,6 +291,10 @@ function reducers(): Record<string, (value: unknown) => unknown> {
   };
   out[REGEXP_TAG] = (v) =>
     v instanceof RegExp && !Object.is(v.lastIndex, 0) && savedRegExp(v);
+  out.checkBuffer = (v) => {
+    if (v instanceof ArrayBuffer) checkFixedBuffer(v);
+    return false;
+  };
   if (GUARD_V8_KEYS) {
     out[KEYS_TAG] = (v) => {
       return isPlainData(v) && keyEntries(v);

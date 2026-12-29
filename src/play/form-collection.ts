@@ -1,5 +1,10 @@
 import type * as HappyDom from 'happy-dom';
-import { formControls, formOwner } from './form-data';
+import {
+  afterControlConnection,
+  formControls,
+  formOwner,
+  watchFormIds,
+} from './form-data';
 
 type Form = HappyDom.HTMLFormElement;
 type Item = HappyDom.HTMLFormControlsCollection[number];
@@ -78,7 +83,8 @@ export function installFormCollections(
   const rememberedOwners = new WeakMap<Item, Form>();
   const watched = new WeakSet<Item>();
 
-  function forgetIfReassociated(item: Item) {
+  function forgetIfReassociated(element: HappyDom.Element) {
+    const item = element as Item;
     const owner = rememberedOwners.get(item);
     if (!owner || formOwner(item, symbols) === owner) return;
     const names = pastNames.get(owner);
@@ -93,23 +99,29 @@ export function installFormCollections(
   function remember(form: Form, item: Item) {
     forgetIfReassociated(item);
     rememberedOwners.set(item, form);
+    if (item.isConnected && item.hasAttribute('form'))
+      watchFormIds(item, symbols, forgetIfReassociated);
     if (watched.has(item)) return;
     watched.add(item);
     // Drop aliases at the ownership change itself, even if the control
     // returns to this form before the next named lookup.
-    const connected = item[symbols.connectedToNode];
-    item[symbols.connectedToNode] = function () {
-      connected.call(this);
-      forgetIfReassociated(this);
-    };
-    const disconnected = item[symbols.disconnectedFromNode];
-    item[symbols.disconnectedFromNode] = function () {
-      disconnected.call(this);
-      forgetIfReassociated(this);
-    };
+    afterControlConnection(item, symbols.connectedToNode, forgetIfReassociated);
+    afterControlConnection(
+      item,
+      symbols.disconnectedFromNode,
+      forgetIfReassociated,
+    );
     const reportMutation = item[symbols.reportMutation];
     item[symbols.reportMutation] = function (record) {
-      if (record.attributeName === 'form') forgetIfReassociated(this);
+      if (record.attributeName === 'form') {
+        forgetIfReassociated(this);
+        if (
+          rememberedOwners.has(this) &&
+          this.isConnected &&
+          this.hasAttribute('form')
+        )
+          watchFormIds(this, symbols, forgetIfReassociated);
+      }
       reportMutation.call(this, record);
     };
   }

@@ -187,7 +187,7 @@ A save keeps every value exactly, including these:
 - `undefined`, `NaN`, `Infinity` and `-Infinity` (and `-0`), and `bigint`;
 - `Map` and `Set`, in their insertion order;
 - `Date` (also an invalid one) and `RegExp`;
-- typed arrays (`Uint8Array`, `Float64Array`, `BigInt64Array`, …), `ArrayBuffer` and `DataView`;
+- fixed-length `ArrayBuffer` values and their typed array (`Uint8Array`, `Float64Array`, `BigInt64Array`, …) and `DataView` views;
 - `URL` and `URLSearchParams`;
 - errors: `Error`, `TypeError` and the other built-in errors, `AggregateError`, and registered subclasses of `Error`, with their message, `cause` and own properties;
 - boxed primitives (`new Number(1)`, `new String("s")`, …);
@@ -206,6 +206,8 @@ Saving these throws an error that names the variable, for example `spindle: Cann
 - instances of classes that are not [registered](#class-instances);
 - symbols not from the global registry (`Symbol("x")`), and objects with symbol keys;
 - a property named `__proto__`.
+
+Story state and save data reject resizable `ArrayBuffer` values and views backed by them. To store their current bytes, copy them into a fixed-length buffer first.
 
 Some parts of a value are not saved, without an error:
 

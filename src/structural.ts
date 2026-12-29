@@ -15,6 +15,7 @@ import { deleteByPath, getByPath, setByPath } from './utils/object-path';
 import {
   ERROR_HIDDEN_KEYS,
   arrayIndices,
+  checkFixedBuffer,
   collectionSize,
   enumerableKeys,
   enumerableSymbols,
@@ -123,7 +124,10 @@ export function deepClone<T>(value: T, options: DeepCloneOptions = {}): T {
       copy.lastIndex = val.lastIndex; // the scanning cursor of g/y patterns
       return builtin(val, copy);
     }
-    if (val instanceof ArrayBuffer) return keep(val, val.slice(0));
+    if (val instanceof ArrayBuffer) {
+      checkFixedBuffer(val);
+      return keep(val, val.slice(0));
+    }
     if (ArrayBuffer.isView(val)) {
       // The buffer through the copies, so views of one buffer share it
       const buffer = clone(val.buffer) as ArrayBuffer;

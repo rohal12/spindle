@@ -1537,6 +1537,138 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
     }
   });
 
+  it('activates an external reset button on its current owner (#1167)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        Start: `{do}
+          const region = document.createElement('div');
+          region.innerHTML = '<form id="one"><input value="first"></form>' +
+            '<form id="two"><input value="second"></form>' +
+            '<button type="reset" form="one">Reset</button>';
+          document.body.append(region);
+          const [first, second] = region.querySelectorAll('input');
+          const reset = region.querySelector('button');
+          first.value = second.value = 'edited';
+          reset.click();
+          const values = [first.value, second.value];
+          reset.addEventListener('click', () => reset.setAttribute('form', 'two'), { once: true });
+          reset.addEventListener('click', event => event.preventDefault(), { once: true });
+          reset.click();
+          values.push(second.value);
+          reset.click();
+          Story.set('result', [...values, second.value]);
+          region.remove();
+        {/do}`,
+      }),
+    });
+    try {
+      expect(await session.get(['result'])).toEqual({
+        result: ['first', 'edited', 'edited', 'second'],
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('activates reset controls in a detached ancestor form (#1167)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        Start: `{do}
+          const form = document.createElement('form');
+          form.innerHTML = '<input value="initial"><button type="RESET">Reset</button><input type="reset">';
+          const [field, button, input] = form.children;
+          field.value = 'edited';
+          button.click();
+          const detached = field.value;
+          document.body.append(form);
+          field.value = 'edited';
+          input.addEventListener('click', () => form.remove());
+          input.click();
+          Story.set('result', [detached, field.value]);
+        {/do}`,
+      }),
+    });
+    try {
+      expect(await session.get(['result'])).toEqual({
+        result: ['initial', 'initial'],
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('updates radio groups and past names on indirect owner changes (#1168, #1171)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        Start: `{do}
+          const region = document.createElement('div');
+          region.innerHTML = '<form id="old"><input type="radio" name="choice" value="a" checked></form>' +
+            '<input type="radio" form="new" name="choice" value="b" checked>' +
+            '<input name="first" form="new">';
+          document.body.append(region);
+          const form = region.querySelector('form');
+          const [internal, external, field] = region.querySelectorAll('input');
+          form.id = 'new';
+          const radios = [internal.checked, external.checked, new FormData(form).getAll('choice')];
+          const remembered = form.first === field;
+          field.name = 'second';
+          const duplicate = document.createElement('form');
+          duplicate.id = 'new';
+          form.before(duplicate);
+          const switched = field.form === duplicate;
+          duplicate.remove();
+          Story.set('result', [radios, remembered, switched, form.first === undefined, form.second === field]);
+          region.remove();
+        {/do}`,
+      }),
+    });
+    try {
+      expect(await session.get(['result'])).toEqual({
+        result: [[false, true, ['b']], true, true, true, true],
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('reports whether a control participates in validation (#1172)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        Start: `{do}
+          const region = document.createElement('div');
+          region.innerHTML = '<fieldset disabled><legend><input required></legend>' +
+            '<input required></fieldset><datalist><input required></datalist>' +
+            '<button type="RESET">Reset</button><button>Submit</button>';
+          document.body.append(region);
+          const controls = [...region.querySelectorAll('input, button')];
+          Story.set('result', controls.map(el => [el.willValidate, el.checkValidity()]));
+          region.remove();
+        {/do}`,
+      }),
+    });
+    try {
+      expect(await session.get(['result'])).toEqual({
+        result: [
+          [true, false],
+          [false, true],
+          [false, true],
+          [false, true],
+          [true, true],
+        ],
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
   it('resets only owned controls and keeps the live elements collection in tree order (#1144)', async () => {
     const session = await openPlaySession({
       trusted: true,
@@ -1860,6 +1992,43 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it.each([false, true])(
+    'loads local .js browser modules as ESM (CommonJS manifest: %s, #1166)',
+    async (commonJS) => {
+      const dir = mkdtempSync(join(tmpdir(), 'spindle-browser-module-'));
+      try {
+        const path = join(dir, 'game.html');
+        writeFileSync(
+          path,
+          storyHtml({
+            StoryVariables: '$module = window.browserModule',
+            Start: 'Start',
+          }).replace(
+            '<body>',
+            '<head><script type="module" src="./setup.js"></script></head><body>',
+          ),
+        );
+        if (commonJS)
+          writeFileSync(join(dir, 'package.json'), '{"type":"commonjs"}');
+        writeFileSync(
+          join(dir, 'setup.js'),
+          'window.browserModule = this === undefined;',
+        );
+        const session = await openPlaySession({
+          ...(await resolveStoryHtml({ path })),
+          trusted: true,
+        });
+        try {
+          expect(await session.get(['module'])).toEqual({ module: true });
+        } finally {
+          await session.close();
+        }
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
 
   it('loads nested stylesheet imports before scripts and story defaults (#911)', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'spindle-imported-styles-'));
@@ -2223,6 +2392,46 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           [true, true, true, true, true, true, 'Changed', true],
           [1, true, true, true, true, true],
           42,
+        ],
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('exposes live nested iframe windows with consistent parents (#1169)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$frames = []',
+        Start: `{do}
+          const outer = document.createElement('iframe');
+          document.body.append(outer);
+          const parent = outer.contentWindow;
+          const inner = outer.contentDocument.createElement('iframe');
+          inner.name = 'inner';
+          outer.contentDocument.body.append(inner);
+          const child = inner.contentWindow;
+          const before = [parent.frames === parent, parent.length,
+            parent[0] === child, parent.frames.inner === child,
+            child.parent === parent, child.top === window,
+            inner.contentDocument.defaultView === child];
+          inner.srcdoc = '<p>Changed</p>';
+          const after = [parent.length, parent[0] === child, child.parent === parent,
+            child.document.querySelector('p').textContent];
+          inner.remove();
+          Story.set('frames', [before, after, parent.length, parent[0] === undefined]);
+          outer.remove();
+        {/do}`,
+      }),
+    });
+    try {
+      expect(await session.get(['frames'])).toEqual({
+        frames: [
+          [true, 1, true, true, true, true, true],
+          [1, true, true, 'Changed'],
+          0,
+          true,
         ],
       });
     } finally {

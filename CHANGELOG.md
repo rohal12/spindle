@@ -23,6 +23,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Formatting preserves Markdown code-span whitespace inside HTML blocks (#1165).
+- Packaged play loads local browser JavaScript modules as ESM and exposes live nested iframe windows (#1166, #1169).
+- Packaged reset buttons use their current form owner. Radio checks and remembered field names update when form IDs change ownership, and validation eligibility accounts for disabled fieldsets and datalists (#1167, #1168, #1171, #1172).
+- The typewriter reveals and reports shadow text in slot order (#1170).
+- Headless media queries honor unknown media types and their negation (#1173).
+- Story state and saves reject resizable buffers and their views. Loop rows distinguish regular expression cursors of different types (#1174, #1175).
+
 - Tooling uses the effective link widget's parameter declarations to identify passage references in bracket links (#1163).
 
 - Packaged form controls report their explicit owners, validate required selects with browser placeholder rules, and dispatch non-bubbling validation events. Image submit buttons pass click coordinates to closing dialogs (#1150–#1153).

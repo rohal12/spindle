@@ -122,6 +122,7 @@ export async function installFormSubmission(
           context.name = String(value);
         },
       });
+      installFrameLookup(target, target.document, () => context.frame);
       context.window = target;
     }
     return target;
@@ -267,54 +268,58 @@ export async function installFormSubmission(
     return ordered.concat([...active]);
   }
 
-  function storyFrames(): Iframe[] {
-    const root = frameFor(view);
-    if (!root) return [];
-    return orderedChildFrames(root).flatMap((frame) => {
-      const element = frameElements.get(frame);
-      return element && !frame.closed && view.document.contains(element)
-        ? [element]
-        : [];
+  function installFrameLookup(
+    window: object,
+    document: HappyDom.Document,
+    parentFrame: () => Frame | null | undefined,
+  ) {
+    const children = () => {
+      const parent = parentFrame();
+      if (!parent) return [];
+      return orderedChildFrames(parent).flatMap((frame) => {
+        const element = frameElements.get(frame);
+        return element && !frame.closed && document.contains(element)
+          ? [element]
+          : [];
+      });
+    };
+    const lookup = (key: PropertyKey) => {
+      if (typeof key !== 'string' || !key) return undefined;
+      const frames = children();
+      const element = /^(?:0|[1-9]\d*)$/.test(key)
+        ? frames[Number(key)]
+        : frames.find((element) => iframeContexts.get(element)?.name === key);
+      return element?.contentWindow;
+    };
+    // Frame lookups sit behind existing properties in every window.
+    Object.setPrototypeOf(
+      window,
+      new Proxy(Object.getPrototypeOf(window), {
+        get(target, key, receiver) {
+          return Reflect.has(target, key)
+            ? Reflect.get(target, key, receiver)
+            : lookup(key);
+        },
+        has(target, key) {
+          return Reflect.has(target, key) || !!lookup(key);
+        },
+      }),
+    );
+    Object.defineProperty(window, 'length', {
+      configurable: true,
+      enumerable: true,
+      get: () => children().length,
+      set(value: unknown) {
+        Object.defineProperty(window, 'length', {
+          configurable: true,
+          enumerable: true,
+          writable: true,
+          value,
+        });
+      },
     });
   }
-
-  function frameWindow(key: PropertyKey) {
-    if (typeof key !== 'string' || !key) return undefined;
-    const children = storyFrames();
-    const element = /^(?:0|[1-9]\d*)$/.test(key)
-      ? children[Number(key)]
-      : children.find((element) => iframeContexts.get(element)?.name === key);
-    return element?.contentWindow;
-  }
-
-  // Keep frames === window and expose live frame lookups behind existing
-  // window properties, including story globals with the same name.
-  Object.setPrototypeOf(
-    globalThis,
-    new Proxy(Object.getPrototypeOf(globalThis), {
-      get(target, key, receiver) {
-        return Reflect.has(target, key)
-          ? Reflect.get(target, key, receiver)
-          : frameWindow(key);
-      },
-      has(target, key) {
-        return Reflect.has(target, key) || !!frameWindow(key);
-      },
-    }),
-  );
-  Object.defineProperty(globalThis, 'length', {
-    configurable: true,
-    enumerable: true,
-    get: () => storyFrames().length,
-    set(value: unknown) {
-      Object.defineProperty(globalThis, 'length', {
-        configurable: true,
-        enumerable: true,
-        writable: true,
-        value,
-      });
-    },
-  });
+  installFrameLookup(globalThis, view.document, () => frameFor(view));
 
   // Keep Happy DOM's browsing contexts intact while making references back
   // to the root resolve to the story global for same-origin descendants.
@@ -327,16 +332,19 @@ export async function installFormSubmission(
       ...descriptor,
       get(this: HappyDom.BrowserWindow) {
         const related = descriptor.get!.call(this);
-        if (related !== view || this === view) return related;
-        for (
-          let frame = frameFor(this);
-          frame?.parentFrame;
-          frame = frame.parentFrame
-        ) {
+        let frame = frameFor(this);
+        if (!frame?.parentFrame) return related;
+        do {
           const element = frameElements.get(frame);
           if (!element || !sameOrigin(element, frame)) return related;
-        }
-        return globalThis;
+          frame = frame.parentFrame!;
+        } while (key === 'top' && frame.parentFrame);
+        if (frame.window === view) return globalThis;
+        const element = frameElements.get(frame);
+        const context = element && iframeContexts.get(element);
+        return element && context?.frame === frame
+          ? frameProxy(element, context)
+          : related;
       },
     });
   }
@@ -499,6 +507,14 @@ export async function installFormSubmission(
     control.dispatchEvent(new Event('invalid', { cancelable: true }));
     return false;
   };
+  const buttonType = Object.getOwnPropertyDescriptor(button, 'type')!;
+  Object.defineProperty(button, 'type', {
+    ...buttonType,
+    get(this: HappyDom.HTMLButtonElement) {
+      const type = this.getAttribute('type')?.toLowerCase();
+      return type === 'reset' || type === 'button' ? type : 'submit';
+    },
+  });
   for (const control of [input, button, select, textarea]) {
     Object.defineProperty(control, 'form', {
       configurable: true,
@@ -507,14 +523,23 @@ export async function installFormSubmission(
         return form instanceof view.HTMLFormElement ? form : null;
       },
     });
+    const willValidate = Object.getOwnPropertyDescriptor(
+      control,
+      'willValidate',
+    )!;
+    Object.defineProperty(control, 'willValidate', {
+      ...willValidate,
+      get(this: Control) {
+        return (
+          willValidate.get!.call(this) &&
+          !isDisabledControl(this) &&
+          !this.closest('datalist') &&
+          (!(this instanceof view.HTMLButtonElement) || this.type === 'submit')
+        );
+      },
+    });
     control.checkValidity = function (this: Control) {
-      return (
-        !this.willValidate ||
-        isDisabledControl(this) ||
-        !!this.closest('datalist') ||
-        this.validity.valid ||
-        reportInvalid(this)
-      );
+      return !this.willValidate || this.validity.valid || reportInvalid(this);
     };
   }
 
@@ -539,9 +564,8 @@ export async function installFormSubmission(
 
     let valid = true;
     for (const control of controls) {
-      if (isDisabledControl(control) || control.closest('datalist')) continue;
+      if (!control.willValidate) continue;
       if (isRadio(control)) {
-        if (control.readOnly) continue;
         const { required, checked } = radios.get(control.name) ?? control;
         if ((required && !checked) || control.validity.customError) {
           valid = reportInvalid(control);
@@ -638,16 +662,23 @@ export async function installFormSubmission(
         }
         return allowed;
       }
-      if (this.type !== 'submit' && this.type !== 'image')
+      if (
+        this.type !== 'submit' &&
+        this.type !== 'image' &&
+        this.type !== 'reset'
+      )
         return dispatchEvent.call(this, event);
 
       const allowed = element.dispatchEvent.call(this, event);
-      if (!allowed || !this.isConnected || isDisabledControl(this))
-        return allowed;
+      if (!allowed || isDisabledControl(this)) return allowed;
       const form = this.form;
       if (!form) return allowed;
       const type = this.type; // A click listener can change the control type.
-      if (type === 'submit') {
+      if (type === 'reset') {
+        form.reset();
+      } else if (!this.isConnected) {
+        return allowed;
+      } else if (type === 'submit') {
         form.requestSubmit(this);
       } else if (type === 'image') {
         const { left, top } = this.getBoundingClientRect();
@@ -670,8 +701,6 @@ export async function installFormSubmission(
           if (previous) imageCoordinates.set(this, previous);
           else imageCoordinates.delete(this);
         }
-      } else if (type === 'reset') {
-        form.reset();
       }
       return allowed;
     };

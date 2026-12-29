@@ -6,11 +6,8 @@ import {
   FOCUSABLE_SELECTOR,
   holdTypewriterInert,
 } from '../../utils/element-visibility';
-import {
-  attachedShadowRoot,
-  watchShadowAttachments,
-} from '../../utils/shadow-attachments';
-import { revealedIn, type TypePrefixes } from '../../utils/type-reveal';
+import { watchShadowAttachments } from '../../utils/shadow-attachments';
+import { typeText } from '../../utils/type-reveal';
 import { DELAY_PARAMETER } from './macro-args';
 
 let segmenter: Intl.Segmenter | undefined;
@@ -19,18 +16,14 @@ function updateInert(
   inner: HTMLElement,
   held: Map<Element, () => void>,
   revealed: number | undefined,
-  observeShadow?: (root: ShadowRoot) => void,
+  text?: ReturnType<typeof typeText>,
 ): void {
   const hidden = new Set<Element>();
-  if (revealed !== undefined) {
-    const prefixes: TypePrefixes = new WeakMap();
+  if (revealed !== undefined && text) {
     for (const control of composedElements(inner)) {
-      const shadow = attachedShadowRoot(control);
-      if (shadow) observeShadow?.(shadow);
       if (!control.matches(FOCUSABLE_SELECTOR)) continue;
-      const length = control.textContent?.length ?? 0;
-      if (length && revealedIn(inner, control, revealed, prefixes) >= length)
-        continue;
+      const span = text.offsets.get(control);
+      if (span && span.end > span.start && revealed >= span.end) continue;
       hidden.add(control);
       if (!held.has(control)) held.set(control, holdTypewriterInert(control));
       applyTypewriterInert(control);
@@ -53,22 +46,26 @@ function revealedPath(
   root: HTMLElement,
   inner: HTMLElement,
   count: number,
+  text: ReturnType<typeof typeText>,
 ): string | undefined {
   const range = document.createRange();
   if (!range.getClientRects) return undefined;
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  let left = count;
-  let end: { node: Node; offset: number } | undefined;
-  for (let n = walker.nextNode(); n && left > 0; n = walker.nextNode()) {
-    const length = n.nodeValue?.length ?? 0;
-    end = { node: n, offset: Math.min(left, length) };
-    left -= length;
+  const emptyClip = 'inset(0 100% 0 0)';
+  if (count === 0) return emptyClip;
+  const rects: DOMRect[] = [];
+  if (!text.hasShadow) range.setStart(root, 0);
+  for (const node of text.nodes) {
+    const { start, end } = text.offsets.get(node)!;
+    if (start >= count) break;
+    if (text.hasShadow || end >= count) {
+      // A Range cannot cross shadow roots or visit slotted text in
+      // rendered order. Read each revealed text node's boxes in that case.
+      if (text.hasShadow) range.setStart(node, 0);
+      range.setEnd(node, Math.min(count, end) - start);
+      for (const rect of range.getClientRects()) rects.push(rect);
+    }
   }
-  if (!end) return 'inset(0 100% 0 0)';
-  range.setStart(root, 0);
-  range.setEnd(end.node, end.offset);
-  const rects = range.getClientRects();
-  if (rects.length === 0) return undefined;
+  if (rects.length === 0) return emptyClip;
   const origin = inner.getBoundingClientRect();
   let scaleX = inner.currentCSSZoom ?? 1;
   let scaleY = scaleX;
@@ -115,7 +112,7 @@ function revealedPath(
     const height = (r.height / Math.abs(scaleY)).toFixed(2);
     path += `M${x} ${y}h${width}v${height}h-${width}z`;
   }
-  return path ? `path("${path}")` : undefined;
+  return path ? `path("${path}")` : emptyClip;
 }
 
 defineMacro({
@@ -143,24 +140,23 @@ defineMacro({
     const revealRef = useRef<number | undefined>(undefined);
     revealRef.current = done ? undefined : visibleOffset;
     const heldControls = useRef(new Map<Element, () => void>()).current;
+    const measured = useRef<ReturnType<typeof typeText> | undefined>(undefined);
+    const measureClip = useCallback(() => {
+      const root = containerRef.current;
+      const inner = innerRef.current;
+      const offset = revealRef.current;
+      setClip(
+        root && inner && offset !== undefined && measured.current
+          ? revealedPath(root, inner, offset, measured.current)
+          : undefined,
+      );
+    }, []);
     useLayoutEffect(() => {
       const inner = innerRef.current;
       if (!inner) return;
       const graphemes = (segmenter ??= new Intl.Segmenter(undefined, {
         granularity: 'grapheme',
       }));
-      let measuredText: string | undefined;
-      const measure = () => {
-        const text = inner.textContent ?? '';
-        if (text === measuredText) return;
-        measuredText = text;
-        setBoundaries(
-          Array.from(
-            graphemes.segment(text),
-            ({ index, segment }) => index + segment.length,
-          ),
-        );
-      };
       const options: MutationObserverInit = {
         childList: true,
         characterData: true,
@@ -180,36 +176,59 @@ defineMacro({
       };
       // Nested content can change independently of the typewriter, including
       // controls that a web component inserts in its own tree after mount.
-      const observed = new WeakSet<ShadowRoot>();
-      const observeShadow = (root: ShadowRoot) => {
-        if (observed.has(root)) return;
-        observed.add(root);
-        observer.observe(root, options);
-      };
+      let observed = new Set<ShadowRoot>();
       const sync = () => {
-        measure();
-        updateInert(inner, heldControls, revealRef.current, observeShadow);
+        const previous = measured.current;
+        const roots = new Set<ShadowRoot>();
+        const next = typeText(inner, new WeakMap(), (root) => roots.add(root));
+        if (
+          observed.size !== roots.size ||
+          [...roots].some((root) => !observed.has(root))
+        ) {
+          // Release roots that left the rendered tree, along with their listeners.
+          observer.disconnect();
+          observer.observe(inner, options);
+          for (const root of observed)
+            if (!roots.has(root)) root.removeEventListener('slotchange', sync);
+          for (const root of roots) {
+            observer.observe(root, options);
+            if (!observed.has(root)) root.addEventListener('slotchange', sync);
+          }
+          observed = roots;
+        }
+        measured.current = next;
+        if (next.text !== previous?.text) {
+          setBoundaries(
+            Array.from(
+              graphemes.segment(next.text),
+              ({ index, segment }) => index + segment.length,
+            ),
+          );
+        } else {
+          measureClip();
+        }
+        updateInert(inner, heldControls, revealRef.current, next);
       };
       const observer = new MutationObserver(sync);
       observer.observe(inner, options);
-      const stopWatching = done
-        ? undefined
-        : watchShadowAttachments((host, root) => {
-            for (let ancestor: Element | null = host; ancestor;) {
-              if (ancestor === inner) {
-                observeShadow(root);
-                break;
-              }
-              ancestor = composedParent(ancestor);
-            }
-          });
+      const stopWatching = watchShadowAttachments((host) => {
+        for (let ancestor: Element | null = host; ancestor;) {
+          if (ancestor === inner) {
+            sync();
+            break;
+          }
+          ancestor = composedParent(ancestor);
+        }
+      });
       sync();
       return () => {
-        stopWatching?.();
+        stopWatching();
         observer.disconnect();
+        for (const root of observed)
+          root.removeEventListener('slotchange', sync);
         updateInert(inner, heldControls, undefined);
       };
-    }, [done, heldControls]);
+    }, [heldControls, measureClip]);
 
     // Typewriter interval
     useEffect(() => {
@@ -231,19 +250,10 @@ defineMacro({
 
     useLayoutEffect(() => {
       const inner = innerRef.current;
-      if (inner) updateInert(inner, heldControls, revealRef.current);
+      if (inner)
+        updateInert(inner, heldControls, revealRef.current, measured.current);
     }, [done, visibleOffset, heldControls]);
 
-    const measureClip = useCallback(() => {
-      const root = containerRef.current;
-      const inner = innerRef.current;
-      const offset = revealRef.current;
-      setClip(
-        root && inner && offset !== undefined
-          ? revealedPath(root, inner, offset)
-          : undefined,
-      );
-    }, []);
     useLayoutEffect(measureClip, [visibleOffset, boundaries, done]);
 
     useLayoutEffect(() => {

@@ -1,64 +1,80 @@
-import { composedElements, composedParent } from './element-visibility';
+import {
+  composedChildNodes,
+  composedElements,
+  composedParent,
+} from './element-visibility';
+import { attachedShadowRoot } from './shadow-attachments';
 
-type SiblingPrefixes = {
-  offsets: Map<Node, number>;
-  next: number;
-  length: number;
+type TypeText = {
+  text: string;
+  nodes: Text[];
+  offsets: WeakMap<Node, { start: number; end: number }>;
+  hasShadow: boolean;
 };
+export type TypeTextCache = WeakMap<Element, TypeText>;
 
-/** DOM text offsets for one synchronous observation, before the DOM changes. */
-export type TypePrefixes = WeakMap<Node, SiblingPrefixes>;
-
-/** Index preceding siblings once, including text hidden by CSS, as the clip does. */
-function textBefore(node: Node, prefixes: TypePrefixes): number {
-  const parent = node.parentNode!;
-  let index = prefixes.get(parent);
-  if (!index) {
-    index = { offsets: new Map(), next: 0, length: 0 };
-    prefixes.set(parent, index);
-  }
-  const known = index.offsets.get(node);
-  if (known !== undefined) return known;
-
-  // Happy DOM finds nextSibling with a linear search of the parent's children.
-  const siblings = parent.childNodes;
-  while (siblings[index.next] !== node) {
-    const child = siblings[index.next]!;
-    index.offsets.set(child, index.length);
-    if (child.nodeType === 1 || child.nodeType === 3)
-      index.length += child.textContent?.length ?? 0;
-    index.next++;
-  }
-  index.offsets.set(node, index.length);
-  return index.length;
-}
-
-/** The reveal remaining at a node inside one typewriter's DOM. */
-export function revealedIn(
+/** Measure text in rendered order, omitting unassigned light DOM. */
+export function typeText(
   root: Element,
-  node: Node,
-  count: number,
-  prefixes: TypePrefixes,
-): number {
-  // Shadow content has no measured range until its containing type finishes.
-  if (!root.contains(node)) return 0;
-  for (let child = node; child !== root; child = child.parentNode!) {
-    count -= textBefore(child, prefixes);
-    if (count <= 0) return 0;
+  cache: TypeTextCache,
+  observeShadow?: (root: ShadowRoot) => void,
+): TypeText {
+  const cached = cache.get(root);
+  if (cached) return cached;
+  const offsets: TypeText['offsets'] = new WeakMap();
+  const nodes: Text[] = [];
+  const parts: string[] = [];
+  let length = 0;
+  let hasShadow = false;
+
+  function visit(node: Element | Text) {
+    const start = length;
+    if (node.nodeType === 3) {
+      const text = node as Text;
+      nodes.push(text);
+      parts.push(text.data);
+      length += text.length;
+    } else {
+      const element = node as Element;
+      if (element.localName === 'style' || element.localName === 'script')
+        return;
+      const shadow = attachedShadowRoot(element);
+      if (shadow) {
+        hasShadow = true;
+        observeShadow?.(shadow);
+      }
+      for (const child of composedChildNodes(element)) {
+        if (child.nodeType === 1 || child.nodeType === 3)
+          visit(child as Element | Text);
+      }
+    }
+    offsets.set(node, { start, end: length });
   }
-  return Math.max(0, count);
+
+  visit(root);
+  const result = { text: parts.join(''), nodes, offsets, hasShadow };
+  cache.set(root, result);
+  return result;
 }
 
 /** Remaining revealed characters at this node, across nested typewriters. */
-function revealedCharacters(node: Node, prefixes: TypePrefixes): number {
+function revealedCharacters(
+  node: Element | Text,
+  cache: TypeTextCache,
+): number {
   let available = Infinity;
-  const element = node.nodeType === 1 ? (node as Element) : node.parentElement;
+  const element =
+    node.nodeType === 1 ? (node as Element) : composedParent(node);
   for (let at = element; at; at = composedParent(at)) {
     const count = at.getAttribute('data-type-revealed');
     if (count === null) continue;
-    const left = Number(count);
-    if (!Number.isFinite(left)) continue;
-    available = Math.min(available, revealedIn(at, node, left, prefixes));
+    const offset = Number(count);
+    if (!Number.isFinite(offset)) continue;
+    const span = typeText(at, cache).offsets.get(node);
+    available = Math.min(
+      available,
+      span ? Math.max(0, offset - span.start) : 0,
+    );
   }
   return available;
 }
@@ -66,9 +82,9 @@ function revealedCharacters(node: Node, prefixes: TypePrefixes): number {
 /** Only the prefix that every containing typewriter has revealed. */
 export function revealedText(
   node: Text,
-  prefixes: TypePrefixes = new WeakMap(),
+  cache: TypeTextCache = new WeakMap(),
 ): string {
-  return node.data.slice(0, revealedCharacters(node, prefixes));
+  return node.data.slice(0, revealedCharacters(node, cache));
 }
 
 /** Offer a control once its entire label is revealed, avoiding label spoilers.
@@ -76,20 +92,19 @@ export function revealedText(
  */
 export function isFullyRevealed(
   el: Element,
-  prefixes: TypePrefixes = new WeakMap(),
+  cache: TypeTextCache = new WeakMap(),
 ): boolean {
-  const available = revealedCharacters(el, prefixes);
-  if (
-    available !== Infinity &&
-    (!el.textContent || available < el.textContent.length)
-  )
-    return false;
+  const available = revealedCharacters(el, cache);
+  if (available !== Infinity) {
+    const length = typeText(el, cache).text.length;
+    if (!length || available < length) return false;
+  }
   // Custom controls may wrap a typewriter in their label. An enclosing
   // typewriter finishing does not reveal a slower one inside the control.
   for (const child of composedElements(el)) {
     if (
       child.hasAttribute('data-type-revealed') &&
-      revealedCharacters(child, prefixes) < (child.textContent?.length ?? 0)
+      revealedCharacters(child, cache) < typeText(child, cache).text.length
     )
       return false;
   }

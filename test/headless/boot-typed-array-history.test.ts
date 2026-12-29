@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, it, expect } from 'vitest';
 import { bootStory } from '../../src/headless';
+import { serialize } from '../../src/class-registry';
 import { storyHtml } from './story-html';
 
 // Separate file: Spindle's module state allows one story per module instance.
@@ -36,5 +37,26 @@ describe('typed arrays read through Story.get()', () => {
     new Uint8Array(window.Story.get('raw') as ArrayBuffer)[0] = 9;
     expect((window.Story.get('view') as DataView).getUint8(0)).toBe(1);
     expect(new Uint8Array(window.Story.get('raw') as ArrayBuffer)[0]).toBe(1);
+  });
+
+  it('rejects resizable buffers and views before losing their resizing behavior (#1174)', () => {
+    const buffer: ArrayBuffer = Reflect.construct(ArrayBuffer, [
+      4,
+      { maxByteLength: 64 },
+    ]);
+    const original = window.Story.get('raw') as ArrayBuffer;
+    for (const value of [
+      buffer,
+      new Uint8Array(buffer),
+      new DataView(buffer),
+    ]) {
+      expect(() => window.Story.set('raw', { nested: value })).toThrow(
+        /resizable ArrayBuffers/i,
+      );
+      expect(() => serialize({ nested: value })).toThrow(
+        /resizable ArrayBuffers/i,
+      );
+      expect(window.Story.get('raw')).toEqual(original);
+    }
   });
 });
