@@ -19,6 +19,7 @@ import {
 import {
   argPieces,
   attributeValues,
+  bracketLinkPieces,
   sigilExpressions,
   parseOrError,
   pieceOffset,
@@ -828,11 +829,11 @@ function collectTokenRefs(
         });
       }
     } else if (token.type === 'link') {
-      scanInterpolations(
-        token.display,
-        (i) => at(token.displayStart + i),
+      scanPieces(
+        bracketLinkPieces(content, token, parametersOf),
+        at,
         emit,
-        { ...options, storeVarMacros: NO_STORE_VAR_MACROS },
+        options,
       );
     } else if (token.type === 'expression') {
       scanCode(token.expression, (i) => at(token.expressionStart + i), emit);

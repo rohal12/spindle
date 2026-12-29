@@ -23,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Tooling uses the effective link widget's parameter declarations to identify passage references in bracket links (#1163).
+
 - Packaged form controls report their explicit owners, validate required selects with browser placeholder rules, and dispatch non-bubbling validation events. Image submit buttons pass click coordinates to closing dialogs (#1150–#1153).
 - Packaged radio groups use actual form owners, restore the previous selection after cancelled clicks, and reset to a single checked default (#1154–#1156).
 - Packaged form lookups support live named radio lists with writable values, ignore empty lookup names, and remember accessed control names while the controls belong to the form (#1157–#1160).

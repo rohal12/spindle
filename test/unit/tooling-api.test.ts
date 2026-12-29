@@ -362,6 +362,93 @@ describe('tooling API: passage references', () => {
     },
   );
 
+  it('uses the effective link widget to resolve bracket references (#1163)', () => {
+    const source = '[[Go->Hlla]]';
+    const passages = [
+      {
+        name: 'Library',
+        tags: ['widget'],
+        content: '{widget "link" @label @target}{@target}{/widget}',
+      },
+      { name: 'Start', content: source },
+    ];
+    expect(validateStoryMarkup(passages, macros, { tolerant: true })).toEqual(
+      [],
+    );
+    const [widget] = widgetDefinitions(passages, macros);
+    const effective = [
+      ...macros,
+      { name: 'link', subMacros: [], block: false, widget: widget! },
+    ];
+    expect(collectStoryPassageReferences(source, effective)).toEqual([]);
+    expect(refs(source)).toMatchObject([
+      {
+        macro: 'link',
+        target: { kind: 'name', name: 'Hlla' },
+        start: 6,
+        end: 10,
+      },
+    ]);
+
+    passages[0]!.content =
+      '{widget "link" @label @target:passage}{@target}{/widget}';
+    expect(
+      validateStoryMarkup(passages, macros, { tolerant: true }),
+    ).toMatchObject([
+      { code: 'unknown-passage', start: 6, end: 10, data: { name: 'Hlla' } },
+    ]);
+  });
+
+  it('attributes bracket arguments by widget position and retains their source spans (#1163)', () => {
+    const source = String.raw`[[  T\x61rget <- Label  ]]`;
+    const widget = {
+      name: 'link',
+      block: true,
+      subMacros: [],
+      widget: {
+        params: ['@label', '@children', '@target'],
+        holds: { '@label': 'passage' as const, '@target': 'passage' as const },
+      },
+    };
+    const effective = [widget, ...macros];
+    expect(
+      collectStoryPassageReferences(source, effective).map((ref) => [
+        ref.target,
+        at(source, ref),
+      ]),
+    ).toEqual([
+      [{ kind: 'name', name: String.raw`T\x61rget` }, String.raw`T\x61rget`],
+      [{ kind: 'name', name: 'Label' }, 'Label'],
+    ]);
+    expect(collectStoryPassageReferences('[[Same]]', effective)).toHaveLength(
+      1,
+    );
+  });
+
+  it('checks markup and code only in the declared link widget arguments (#1163)', () => {
+    const source = '[[{$literal}->$expression]]';
+    const widget = {
+      name: 'link',
+      block: false,
+      subMacros: [],
+      widget: {
+        params: ['@label', '@target'],
+        holds: { '@target': 'expression' as const },
+      },
+    };
+    const effective = [...macros, widget];
+    expect(passagePieces(source, effective)).toMatchObject([
+      {
+        kind: 'code',
+        code: '$expression',
+        offset: source.indexOf('$expression'),
+      },
+    ]);
+    expect(
+      variableReferences(source, effective).map((ref) => at(source, ref)),
+    ).toEqual(['$expression']);
+  });
+
   it('gives one reference per argument (#260)', () => {
     const n = 2000;
     const src = '{goto "Hall"} {include $room} [[Hall]] '.repeat(n);
