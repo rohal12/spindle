@@ -1,6 +1,4 @@
 // @vitest-environment happy-dom
-/// <reference lib="es2024.arraybuffer" />
-
 import { describe, it, expect } from 'vitest';
 import { bootStory } from '../../src/headless';
 import { serialize } from '../../src/class-registry';
@@ -42,7 +40,10 @@ describe('typed arrays read through Story.get()', () => {
   });
 
   it('rejects resizable buffers and views before losing their resizing behavior (#1174)', () => {
-    const buffer = new ArrayBuffer(4, { maxByteLength: 64 });
+    const buffer: ArrayBuffer = Reflect.construct(ArrayBuffer, [
+      4,
+      { maxByteLength: 64 },
+    ]);
     const original = window.Story.get('raw') as ArrayBuffer;
     for (const value of [
       buffer,
