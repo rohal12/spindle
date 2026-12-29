@@ -92,6 +92,16 @@ describe('{for} iteration keys for non-JSON values (#221)', () => {
     expect(el.textContent).toBe('b');
   });
 
+  it('remounts a RegExp row when the cursor changes type (#1175)', () => {
+    storySet('items', [Object.assign(/x/g, { lastIndex: 1 })]);
+    const el = renderPassage(
+      '{for @item of $items}{set @kind = typeof @item.lastIndex}{print @kind}{/for}',
+    );
+    expect(el.textContent).toBe('number');
+    storySet('items', [Object.assign(/x/g, { lastIndex: '1' })]);
+    expect(el.textContent).toBe('string');
+  });
+
   it('renders BigInt items without throwing and remounts on change', () => {
     storySet('items', [1n]);
     const el = renderPassage(

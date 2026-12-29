@@ -64,6 +64,39 @@ const headlessMediaParsers = new WeakMap<
   (media: string) => ReturnType<typeof parseMediaQueries>
 >();
 
+function normalizeMediaTypes(media: string): string {
+  const alternatives: Node[][] = [[]];
+  for (const node of valueParser(media).nodes) {
+    if (node.type === 'div' && node.value === ',') alternatives.push([]);
+    else alternatives[alternatives.length - 1]!.push(node);
+  }
+  return alternatives
+    .map((nodes) => {
+      const tokens = nodes.filter(
+        ({ type }) => type !== 'comment' && type !== 'space',
+      );
+      const modifier = tokens[0]?.value.toLowerCase();
+      const offset = modifier === 'not' || modifier === 'only' ? 1 : 0;
+      const type = tokens[offset];
+      if (
+        type?.type === 'word' &&
+        !['all', 'screen', 'print'].includes(type.value.toLowerCase())
+      ) {
+        // An unknown media type is false for the whole alternative. The
+        // modifier negates that result, including any following conditions.
+        const conjunction = tokens[offset + 1];
+        return modifier === 'not' &&
+          (!conjunction ||
+            (conjunction.value.toLowerCase() === 'and' &&
+              tokens[offset + 2]?.type === 'function'))
+          ? 'all'
+          : 'not all';
+      }
+      return valueParser.stringify(nodes);
+    })
+    .join(',');
+}
+
 function parseMediaQueries(
   parser: typeof HappyDomMediaQueryParser,
   view: NonNullable<Document['defaultView']>,
@@ -73,7 +106,7 @@ function parseMediaQueries(
   // computed root size would reenter the cascade.
   const queries = parser.parse({
     window: view as unknown as BrowserWindow,
-    mediaQuery: media,
+    mediaQuery: normalizeMediaTypes(media),
     rootFontSize: 16,
   });
   // Happy DOM represents unrecognized alternatives as empty queries, which

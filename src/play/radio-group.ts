@@ -1,5 +1,10 @@
 import type * as HappyDom from 'happy-dom';
-import { formOwner, formTree } from './form-data';
+import {
+  afterControlConnection,
+  formOwner,
+  formTree,
+  watchFormIds,
+} from './form-data';
 
 type Input = HappyDom.HTMLInputElement;
 type Symbols = typeof HappyDom.PropertySymbol;
@@ -36,6 +41,27 @@ export function installRadioCheckedness(
   symbols: Symbols,
 ) {
   const prototype = view.HTMLInputElement.prototype;
+  const owners = new WeakMap<Input, ReturnType<typeof formOwner>>();
+  const reassociate = (element: HappyDom.Element) => {
+    if (!(element instanceof view.HTMLInputElement) || !owners.has(element))
+      return;
+    const owner = formOwner(element, symbols);
+    if (owners.get(element) === owner) return;
+    owners.set(element, owner);
+    if (element.checked) uncheckPeers(element, symbols);
+  };
+  const trackOwner = (radio: Input) => {
+    if (
+      radio.type === 'radio' &&
+      radio.isConnected &&
+      radio.hasAttribute('form')
+    ) {
+      owners.set(radio, formOwner(radio, symbols));
+      watchFormIds(radio, symbols, reassociate);
+    } else {
+      owners.delete(radio);
+    }
+  };
   const checked = Object.getOwnPropertyDescriptor(prototype, 'checked')!;
   Object.defineProperty(prototype, 'checked', {
     ...checked,
@@ -50,12 +76,13 @@ export function installRadioCheckedness(
     },
   });
 
-  const connected = prototype[symbols.connectedToNode];
-  prototype[symbols.connectedToNode] = function () {
-    connected.call(this);
-    if (this.type === 'radio' && this.checked) uncheckPeers(this, symbols);
-  };
+  afterControlConnection(prototype, symbols.connectedToNode, (radio) => {
+    trackOwner(radio);
+    if (radio.type === 'radio' && radio.checked) uncheckPeers(radio, symbols);
+  });
+  afterControlConnection(prototype, symbols.connectedToDocument, trackOwner);
   const updateGroup = (input: Input, name: string) => {
+    if (name === 'form' || name === 'type') trackOwner(input);
     if (input.type !== 'radio') return;
     if (name === 'checked' && !dirtyRadios.has(input)) {
       input[symbols.checked] = null;

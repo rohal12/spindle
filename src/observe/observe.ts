@@ -2,7 +2,7 @@ import {
   isReaderVisible,
   type DetailsSummaries,
 } from '../utils/element-visibility';
-import type { TypePrefixes } from '../utils/type-reveal';
+import type { TypeTextCache } from '../utils/type-reveal';
 import {
   isActionVisible,
   getActions,
@@ -160,7 +160,7 @@ const DIALOG = '.dialog-overlay';
  */
 function offeredActions(
   summaries: DetailsSummaries,
-  prefixes: TypePrefixes,
+  prefixes: TypeTextCache,
 ): StoryAction[] {
   const dialog = innermostOpenDialog();
   return (dialog ? getDialogActions(dialog) : getActions()).filter((action) =>

@@ -17,7 +17,7 @@ const BLOCK = new Set(
   ),
 );
 /** Elements whose text renders as written. */
-const PREFORMATTED = new Set(['pre', 'textarea']);
+const PREFORMATTED = new Set(['pre', 'textarea', 'code']);
 
 /**
  * What the browser shows of `node`: its elements and attributes, and its
@@ -93,6 +93,7 @@ const cases = [
   '<div>\n<p>First <strong>para</strong>.</p>\n<p>Second, <a href="#x">link</a>!</p>\n</div>\n',
   '<ul>\n<li><b>a</b>: first</li>\n<li>second <i>item</i>.</li>\n</ul>\n',
   '<div>\n<pre>a\n  b</pre>\n</div>\n',
+  '<div>\n   `x  y`\n</div>\n',
   '<div class="box">\nSome *markdown* and <code>code</code>, then text.\n</div>\n',
   '<section>\n<h2>Title</h2>\n<p>The <abbr title="x">abbr</abbr>; more.</p>\n</section>\n',
   '<div>\n<span>{$name}</span>, welcome!\n</div>\n',

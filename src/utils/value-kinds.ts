@@ -17,6 +17,19 @@ export const isBoxed = (value: object): boolean =>
   value instanceof Boolean ||
   toStringTag(value) === 'BigInt';
 
+const resizable = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'resizable',
+)?.get;
+
+/** The save format stores buffer bytes without resizing or view tracking. */
+export function checkFixedBuffer(buffer: ArrayBuffer): void {
+  if (resizable?.call(buffer))
+    throw new TypeError(
+      'spindle: Resizable ArrayBuffers are unsupported in story state and saves',
+    );
+}
+
 /**
  * Values compared and copied as a whole, by their content: they have no
  * own keys to merge by, or their keys are not the data (a property written

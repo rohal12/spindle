@@ -138,7 +138,7 @@ function keyOf(val: unknown, seen: KeyContext): string {
     return withFields(
       val instanceof Date
         ? `Date(${Date.prototype.getTime.call(val)})`
-        : `RegExp(${regExpText(val)}@${val.lastIndex})`,
+        : `RegExp(${regExpText(val)}@${keyOf(val.lastIndex, seen)})`,
     );
   }
 

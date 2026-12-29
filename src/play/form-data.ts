@@ -1,3 +1,5 @@
+/// <reference lib="es2021.weakref" />
+
 import { buffer as streamBuffer } from 'node:stream/consumers';
 import type * as HappyDom from 'happy-dom';
 import arabicLetter from '@unicode/unicode-17.0.0/Bidi_Class/Arabic_Letter/regex.mjs';
@@ -164,6 +166,74 @@ function findExactId(root: FormTree, id: string) {
 function explicitFormId(control: HappyDom.Element): string | null {
   // Detached controls use their nearest ancestor form.
   return control.isConnected ? control.getAttribute('form') : null;
+}
+
+export function afterControlConnection<Control extends HappyDom.Element>(
+  control: Control,
+  hook:
+    | typeof HappyDom.PropertySymbol.connectedToNode
+    | typeof HappyDom.PropertySymbol.connectedToDocument
+    | typeof HappyDom.PropertySymbol.disconnectedFromNode,
+  update: (control: Control) => void,
+): void {
+  const original = control[hook];
+  control[hook] = function (this: Control) {
+    original.call(this);
+    update(this);
+  };
+}
+
+type FormIdListener = (control: HappyDom.Element) => void;
+type FormIdObserver = {
+  notify: (record: HappyDom.MutationRecord) => void;
+  listeners: Set<FormIdListener>;
+};
+const formIdObservers = new WeakMap<FormTree, FormIdObserver>();
+
+/** Notice reassociation synchronously, even across two edits in one task. */
+export function watchFormIds(
+  control: HappyDom.Element,
+  symbols: typeof HappyDom.PropertySymbol,
+  listener: FormIdListener,
+): void {
+  const root = formTree(control, symbols);
+  let observer = formIdObservers.get(root);
+  if (!observer) {
+    const listeners = new Set<FormIdListener>();
+    const notify = (record: HappyDom.MutationRecord) => {
+      const ids = new Set<string>();
+      if (record.type === 'attributes') {
+        const target = record.target as HappyDom.Element;
+        if (record.oldValue) ids.add(record.oldValue);
+        if (target.id) ids.add(target.id);
+      } else {
+        for (const node of [...record.addedNodes, ...record.removedNodes]) {
+          if (node.nodeType !== 1) continue;
+          const element = node as HappyDom.Element;
+          if (element.id) ids.add(element.id);
+          for (const child of element.querySelectorAll('[id]'))
+            ids.add(child.id);
+        }
+      }
+      if (!ids.size) return;
+      for (const candidate of root.querySelectorAll('[form]')) {
+        if (!ids.has(candidate.getAttribute('form')!)) continue;
+        for (const notifyOwner of listeners) notifyOwner(candidate);
+      }
+    };
+    observer = { listeners, notify };
+    formIdObservers.set(root, observer);
+    root[symbols.observeMutations]({
+      callback: new WeakRef(notify),
+      options: {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        attributeFilter: ['id'],
+      },
+    });
+  }
+  observer.listeners.add(listener);
 }
 
 export function formOwner(

@@ -785,6 +785,41 @@ it('matches media alternatives in story scripts and updates live query lists (#1
   }
 });
 
+it('treats unknown media types as false before applying negation (#1173)', async () => {
+  const session = await openPlaySession({
+    trusted: true,
+    html: html(`<style>
+      @import "missing.css" projection and (min-width: 1px);
+      @media not projection and (min-width: 1px) {
+        :root { --initial-score: 12; }
+        .secret { display: none; }
+      }
+      @media touchscreen and (min-width: 1px) {
+        :root { --initial-score: 99; }
+      }
+    </style>
+    <script>
+      window.unknownMatches = [
+        matchMedia('projection and (min-width: 1px)').matches,
+        matchMedia('not projection and (min-width: 1px)').matches,
+        matchMedia('only touchscreen and (min-width: 1px), (max-width: 0px)').matches,
+        matchMedia('projection, screen').matches,
+      ];
+    </script>`).replace(
+      '$score =',
+      '$matches = window.unknownMatches\n$score =',
+    ),
+  });
+  try {
+    expect((await session.observe()).text).toBe('Score: 12 / 12');
+    expect(await session.get(['matches'])).toEqual({
+      matches: [false, true, false, true],
+    });
+  } finally {
+    await session.close();
+  }
+});
+
 it('recomputes styles after inserting and deleting CSSOM rules (#1076)', async () => {
   const session = await openPlaySession({
     trusted: true,
