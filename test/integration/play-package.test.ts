@@ -1408,10 +1408,20 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           external.click();
           result.push(checked(), events.length);
           external.click();
-          result.push(checked(), events, [...new FormData(first).values()]);
+          result.push(checked(), [...events], [...new FormData(first).values()]);
           first.reset();
           result.push(checked());
           external.checked = true;
+          result.push(checked());
+          b.addEventListener('click', () => { external.checked = true; }, { once: true });
+          b.addEventListener('change', () => events.push('b change'));
+          b.click();
+          result.push(checked(), [...events]);
+          b.addEventListener('click', event => {
+            b.type = 'checkbox';
+            event.preventDefault();
+          }, { once: true });
+          b.click();
           result.push(checked());
           Story.set('result', result);
         });{/do}`,
@@ -1429,6 +1439,9 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           ['c'],
           [false, true, true, false],
           [false, false, true, true],
+          [false, false, true, true],
+          ['input', 'change'],
+          [false, false, true, false],
         ],
       });
     } finally {
@@ -1481,6 +1494,13 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           first.id = 'temporary';
           first.id = 'first';
           result.push(first.explicit === undefined);
+          element.append(original);
+          result.push(first['new-name'] === original);
+          original.name = 'outside';
+          const next = first.nextSibling;
+          first.remove();
+          element.insertBefore(first, next);
+          result.push(first['new-name'] === undefined, first.outside === original);
           Story.set('result', result);
         });{/do}`,
       }),
@@ -1503,6 +1523,9 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           ['a', 'b', 'c'],
           1,
           '',
+          true,
+          true,
+          true,
           true,
           true,
           true,
@@ -2165,7 +2188,8 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
             window.storyMarker = 'Spindle';
             const initial = [window.frames === window, window.frames.length,
               window.frames[0] === child, window.frames.preview === child,
-              child.parent === window, child.top === window, child.parent.storyMarker];
+              child.parent === window, child.top === window, child.parent.storyMarker,
+              iframe.contentDocument.defaultView === child];
             const second = document.createElement('iframe');
             second.name = 'second';
             iframe.before(second);
@@ -2177,7 +2201,8 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
             const navigated = [window.frames[0] === child,
               window.frames[1] === second.contentWindow,
               window.frames.renamed === child, iframe.contentWindow === child,
-              child.parent === window, child.self === child, child.document.querySelector('p').textContent];
+              child.parent === window, child.self === child, child.document.querySelector('p').textContent,
+              iframe.contentDocument.defaultView === child];
             iframe.remove();
             const removed = [window.frames.length, window.frames[0] === second.contentWindow,
               window.frames.renamed === undefined];
@@ -2193,9 +2218,9 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
     try {
       expect(await session.get(['frames'])).toEqual({
         frames: [
-          [true, 1, true, true, true, true, 'Spindle'],
+          [true, 1, true, true, true, true, 'Spindle', true],
           [2, true, true, true, true],
-          [true, true, true, true, true, true, 'Changed'],
+          [true, true, true, true, true, true, 'Changed', true],
           [1, true, true, true, true, true],
           42,
         ],

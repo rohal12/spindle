@@ -18,7 +18,12 @@ type Iframe = HappyDom.HTMLIFrameElement;
 /** Submit through Happy DOM's navigator, using browser form attributes and targets. */
 export async function installFormSubmission(
   view: HappyDom.Window,
-  { BrowserWindow, EventPhaseEnum, PropertySymbol: symbols }: typeof HappyDom,
+  {
+    BrowserWindow,
+    Document,
+    EventPhaseEnum,
+    PropertySymbol: symbols,
+  }: typeof HappyDom,
   {
     submissionData,
     isConstructing,
@@ -147,6 +152,7 @@ export async function installFormSubmission(
   // The element owns the proxy for the lifetime of its browsing context.
   // Each access uses the active Window and checks its current origin.
   function frameProxy(element: Iframe, context: FrameContext) {
+    if (context.proxy) return context.proxy;
     const current = () => accessibleWindow(element, context);
     const bound = new WeakMap<
       object,
@@ -204,7 +210,7 @@ export async function installFormSubmission(
         return descriptor && { ...descriptor, configurable: true };
       },
     });
-    return proxy;
+    return (context.proxy = proxy);
   }
 
   Object.defineProperties(iframe, {
@@ -213,7 +219,7 @@ export async function installFormSubmission(
       get(this: Iframe) {
         const context = iframeContexts.get(this);
         return context
-          ? (context.proxy ??= frameProxy(this, context))
+          ? frameProxy(this, context)
           : windowDescriptor.get!.call(this);
       },
     },
@@ -226,6 +232,26 @@ export async function installFormSubmission(
           ? activeWindow(context).document
           : null;
       },
+    },
+  });
+
+  const defaultView = Object.getOwnPropertyDescriptor(
+    Document.prototype,
+    'defaultView',
+  )!;
+  Object.defineProperty(Document.prototype, 'defaultView', {
+    ...defaultView,
+    get(this: HappyDom.Document) {
+      const window = defaultView.get!.call(
+        this,
+      ) as HappyDom.BrowserWindow | null;
+      const frame = window && frameFor(window);
+      const element = frame && frameElements.get(frame);
+      const context = element && iframeContexts.get(element);
+      if (!element || !context || context.frame !== frame) return window;
+      return frame.window === window && sameOrigin(element, frame)
+        ? frameProxy(element, context)
+        : window;
     },
   });
 
@@ -590,12 +616,21 @@ export async function installFormSubmission(
         this.checked = true;
         const allowed = element.dispatchEvent.call(this, event);
         if (!allowed) {
-          if (previous && radioGroup(this, symbols).includes(previous)) {
+          if (
+            this.type === 'radio' &&
+            previous &&
+            radioGroup(this, symbols).includes(previous)
+          ) {
             previous.checked = true;
           } else {
             this.checked = false;
           }
-        } else if (!wasChecked && this.isConnected && this.type === 'radio') {
+        } else if (
+          !wasChecked &&
+          this.checked &&
+          this.isConnected &&
+          this.type === 'radio'
+        ) {
           this.dispatchEvent(
             new view.Event('input', { bubbles: true, composed: true }),
           );

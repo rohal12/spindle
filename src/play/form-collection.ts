@@ -128,13 +128,18 @@ export function installFormCollections(
         const aliases = new Map<string, Item>();
         names = aliases;
         pastNames.set(form, aliases);
+        const forgetReassociatedControls = () => {
+          for (const control of aliases.values()) forgetIfReassociated(control);
+        };
         const reportMutation = form[symbols.reportMutation];
         form[symbols.reportMutation] = function (record) {
-          if (record.attributeName === 'id') {
-            for (const control of aliases.values())
-              forgetIfReassociated(control);
-          }
+          if (record.attributeName === 'id') forgetReassociatedControls();
           reportMutation.call(this, record);
+        };
+        const disconnected = form[symbols.disconnectedFromDocument];
+        form[symbols.disconnectedFromDocument] = function () {
+          disconnected.call(this);
+          forgetReassociatedControls();
         };
       }
       names.set(name, item);
