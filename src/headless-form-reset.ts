@@ -1,5 +1,7 @@
 import type * as HappyDom from 'happy-dom';
-import { formControls, isDisabledOption } from './play/form-data';
+import { isDisabledOption, selectSize } from './play/form-data';
+import { installFormCollections } from './play/form-collection';
+import { installRadioCheckedness, resetRadioGroup } from './play/radio-group';
 import { headlessResetEvents } from './utils/form-reset-events';
 
 const installed = new WeakSet<HappyDom.HTMLFormElement>();
@@ -17,12 +19,7 @@ function resetSelect(
       singleDefault = index;
       break;
     }
-    const parsedSize = /^[\t\n\f\r ]*\+?(\d+)/.exec(
-      select.getAttribute('size') ?? '',
-    );
-    const size = Number(parsedSize?.[1] ?? 0);
-    // An invalid unsigned size falls back to the default display size.
-    if (singleDefault === -1 && (size <= 1 || size > 0xffffffff))
+    if (singleDefault === -1 && selectSize(select) === 1)
       singleDefault = options.findIndex((option) => !isDisabledOption(option));
   }
   let selectedIndex = -1;
@@ -47,9 +44,8 @@ export function installHappyDomFormReset(
   const prototype = view.HTMLFormElement.prototype;
   if (installed.has(prototype)) return;
   installed.add(prototype);
-  prototype[symbols.getFormControlItems] = function () {
-    return formControls(this, symbols).listed();
-  };
+  installFormCollections(view, symbols);
+  installRadioCheckedness(view, symbols);
   const reset = prototype.reset;
   const resetting = new WeakSet<HappyDom.HTMLFormElement>();
   prototype.reset = function () {
@@ -98,9 +94,13 @@ export function installHappyDomFormReset(
           else Reflect.deleteProperty(this, key);
         }
       }
+      const checkedRadios = new Map<string, HappyDom.HTMLInputElement>();
       for (const control of controls) {
-        if (control instanceof view.HTMLInputElement && control.type === 'file')
-          control.value = '';
+        if (control instanceof view.HTMLInputElement) {
+          if (control.type === 'file') control.value = '';
+          if (control.type === 'radio')
+            resetRadioGroup(control, checkedRadios, symbols);
+        }
         if (control instanceof view.HTMLSelectElement)
           resetSelect(control, symbols);
       }

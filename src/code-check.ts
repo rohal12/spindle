@@ -26,7 +26,7 @@
  * The arguments of macros that declare no parameters may be anything:
  * they are not checked.
  */
-import type { HtmlToken, MacroToken, Token } from './markup/tokens';
+import type { HtmlToken, LinkToken, MacroToken, Token } from './markup/tokens';
 import {
   pairMarkup,
   BRANCH_PARENT,
@@ -444,6 +444,79 @@ function stringHolds(param: ParameterDef): StringHolds | undefined {
   return param.holds ?? 'markup';
 }
 
+/** Read the two literal arguments supplied by a bracket link. */
+export function* bracketLinkPieces(
+  src: string,
+  token: LinkToken,
+  parametersOf: ParametersOf,
+): Generator<Piece> {
+  const label = src.slice(token.start, token.end);
+  const widget = parametersOf.widget?.('link');
+  if (widget) {
+    if (widget.length === 0) return;
+    const params: ParameterDef[] = [];
+    const values: Record<string, unknown> = {};
+    const spans: ArgSpans = new Map();
+    const args = [
+      {
+        value: token.display,
+        start: token.displayStart,
+        end: token.displayEnd,
+      },
+      { value: token.target, start: token.targetStart, end: token.targetEnd },
+    ];
+    args.forEach(({ value, start, end }, index) => {
+      const def = widget[index];
+      if (!def?.holds) return;
+      // A link without a separator supplies the same source span twice.
+      if (
+        index === 1 &&
+        start === token.displayStart &&
+        def.holds === widget[0]?.holds
+      )
+        return;
+      const param: ParameterDef = {
+        name: def.name,
+        type: 'string',
+        holds: def.holds,
+      };
+      params.push(param);
+      values[param.name] = value;
+      spans.set(param, [start - token.start, end - token.start]);
+    });
+    yield* valuePieces(
+      label,
+      token.start,
+      params,
+      values,
+      spans,
+      'link',
+      label,
+      'literal',
+    );
+    return;
+  }
+  yield {
+    kind: 'passage',
+    name: token.target,
+    offset: token.targetStart,
+    length: token.targetEnd - token.targetStart,
+    macro: 'link',
+    ...(usesBuiltinSemantics('link', parametersOf) && {
+      navigation: true as const,
+    }),
+    label,
+  };
+  // The label is markup too (the link renders as `{link}`)
+  if (token.display.includes('{')) {
+    yield textPiece(
+      token.display,
+      token.displayStart,
+      'In the label of a link: ',
+    );
+  }
+}
+
 /**
  * The code and the markup-holding text in `tokens`, the tokens of `src`.
  * `parametersOf` gives the declared parameters of a macro, if it has any.
@@ -470,25 +543,7 @@ export function* codeAndText(
   for (let t = 0; t < tokens.length; t++) {
     const token = tokens[t]!;
     if (token.type === 'link') {
-      yield {
-        kind: 'passage',
-        name: token.target,
-        offset: token.targetStart,
-        length: token.targetEnd - token.targetStart,
-        macro: 'link',
-        ...(usesBuiltinSemantics('link', parametersOf) && {
-          navigation: true as const,
-        }),
-        label: src.slice(token.start, token.end),
-      };
-      // The label is markup too (the link renders as `{link}`)
-      if (token.display.includes('{')) {
-        yield textPiece(
-          token.display,
-          token.displayStart,
-          'In the label of a link: ',
-        );
-      }
+      yield* bracketLinkPieces(src, token, parametersOf);
     } else if (token.type === 'expression') {
       yield {
         kind: 'code',
@@ -757,7 +812,9 @@ type Escapes =
   /** A macro's text: a backslash before a quote or a backslash is dropped. */
   | 'quotes'
   /** A widget's argument: a JavaScript string literal, with all its escapes. */
-  | 'javascript';
+  | 'javascript'
+  /** Bracket link arguments already contain their literal value. */
+  | 'literal';
 
 /** An escape sequence of a JavaScript string literal (with its backslash). */
 const JS_ESCAPE_RE =
@@ -799,6 +856,7 @@ export function escapeOffsets(
   escapes: Escapes,
   includeLinear = false,
 ): number[] | undefined {
+  if (escapes === 'literal') return undefined;
   const offsets: number[] = [];
   let escaped = false;
   let i = 0;
