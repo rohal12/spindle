@@ -1281,6 +1281,7 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
             <input name="local" value="Local">
             <input name="field" form="second" value="Initial">
             <textarea name="unowned" form="missing">Unowned</textarea>
+            <input type="IMAGE" name="image">
           </form>
           <form id="second"></form>`,
         StoryInit: `{do}Story.on('passagerender', () => {
@@ -1303,6 +1304,11 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           result.push([field.value, unowned.value, external.value]);
           field.removeAttribute('form');
           result.push(elements.namedItem('field') === field, second.elements.length);
+          field.setAttribute('form', 'second');
+          first.remove();
+          field.value = 'Detached edit';
+          first.reset();
+          result.push(Array.from(elements, control => control.name), field.form === first, field.value);
           Story.set('result', result);
         });{/do}`,
       }),
@@ -1317,6 +1323,9 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           ['Initial', 'Edited', 'External'],
           true,
           1,
+          ['local', 'field', 'unowned'],
+          true,
+          'Initial',
         ],
       });
     } finally {
@@ -1340,6 +1349,7 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
             <option selected>A</option><option>B</option><option selected disabled>C</option>
           </select>
           <select name="disabled"><option disabled>A</option></select>
+          <select name="overflow" size="4294967296"><option>A</option><option>B</option></select>
         </form>`,
         StoryInit: `{do}Story.on('passagerender', (name, element) => {
           const form = element.querySelector('form');
@@ -1364,8 +1374,12 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
             [-1, []],
             [2, ['C']],
             [-1, []],
+            [0, ['A']],
           ],
-          [['dropdown', 'A']],
+          [
+            ['dropdown', 'A'],
+            ['overflow', 'A'],
+          ],
           false,
         ],
       });

@@ -17,10 +17,12 @@ function resetSelect(
       singleDefault = index;
       break;
     }
-    const size = /^[\t\n\f\r ]*\+?(\d+)/.exec(
+    const parsedSize = /^[\t\n\f\r ]*\+?(\d+)/.exec(
       select.getAttribute('size') ?? '',
     );
-    if (singleDefault === -1 && Number(size?.[1] ?? 1) <= 1)
+    const size = Number(parsedSize?.[1] ?? 0);
+    // An invalid unsigned size falls back to the default display size.
+    if (singleDefault === -1 && (size <= 1 || size > 0xffffffff))
       singleDefault = options.findIndex((option) => !isDisabledOption(option));
   }
   let selectedIndex = -1;

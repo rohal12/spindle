@@ -153,11 +153,16 @@ function findExactId(root: FormTree, id: string) {
     : [...root.querySelectorAll('[id]')].find((element) => element.id === id);
 }
 
+function explicitFormId(control: HappyDom.Element): string | null {
+  // Detached controls use their nearest ancestor form.
+  return control.isConnected ? control.getAttribute('form') : null;
+}
+
 export function formOwner(
   control: Control,
   symbols: typeof HappyDom.PropertySymbol,
 ) {
-  const id = control.getAttribute('form');
+  const id = explicitFormId(control);
   return id === null
     ? control.closest('form')
     : id
@@ -173,7 +178,7 @@ export function formControls(
   const root = formTree(form, symbols);
   let explicitOwner: boolean | undefined;
   const owns = (control: HappyDom.Element) => {
-    const id = control.getAttribute('form');
+    const id = explicitFormId(control);
     if (id === null) return control.closest('form') === form;
     if (!id || id !== form.id || formTree(control, symbols) !== root)
       return false;
@@ -187,6 +192,10 @@ export function formControls(
     listed: () =>
       collect<HappyDom.HTMLFormControlsCollection[number]>(
         'input, button, select, textarea, fieldset, object, output',
+      ).filter(
+        (control) =>
+          control.localName !== 'input' ||
+          control.getAttribute('type')?.toLowerCase() !== 'image',
       ),
   };
 }
