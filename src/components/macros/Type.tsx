@@ -53,14 +53,14 @@ function revealedPath(
   const emptyClip = 'inset(0 100% 0 0)';
   if (count === 0) return emptyClip;
   const rects: DOMRect[] = [];
-  if (!text.hasShadow) range.setStart(root, 0);
+  if (!text.needsNodeRanges) range.setStart(root, 0);
   for (const node of text.nodes) {
     const { start, end } = text.offsets.get(node)!;
     if (start >= count) break;
-    if (text.hasShadow || end >= count) {
-      // A Range cannot cross shadow roots or visit slotted text in
-      // rendered order. Read each revealed text node's boxes in that case.
-      if (text.hasShadow) range.setStart(node, 0);
+    if (text.needsNodeRanges || end >= count) {
+      // Separate ranges stay within a shadow tree and omit boxes for text
+      // with hidden visibility.
+      if (text.needsNodeRanges) range.setStart(node, 0);
       range.setEnd(node, Math.min(count, end) - start);
       for (const rect of range.getClientRects()) rects.push(rect);
     }
@@ -172,6 +172,10 @@ defineMacro({
           'inert',
           'slot',
           'name',
+          'hidden',
+          'class',
+          'style',
+          'open',
         ],
       };
       // Nested content can change independently of the typewriter, including
@@ -211,6 +215,7 @@ defineMacro({
       };
       const observer = new MutationObserver(sync);
       observer.observe(inner, options);
+      window.addEventListener('resize', sync);
       const stopWatching = watchShadowAttachments((host) => {
         for (let ancestor: Element | null = host; ancestor;) {
           if (ancestor === inner) {
@@ -223,6 +228,7 @@ defineMacro({
       sync();
       return () => {
         stopWatching();
+        window.removeEventListener('resize', sync);
         observer.disconnect();
         for (const root of observed)
           root.removeEventListener('slotchange', sync);
@@ -275,11 +281,7 @@ defineMacro({
         observer.observe(parent);
         break;
       }
-      window.addEventListener('resize', measureClip);
-      return () => {
-        observer?.disconnect();
-        window.removeEventListener('resize', measureClip);
-      };
+      return () => observer?.disconnect();
     }, [done, measureClip]);
 
     const cls = [
@@ -302,7 +304,8 @@ defineMacro({
           data-type-revealed={done ? undefined : visibleOffset}
           style={{
             display: 'inline',
-            visibility: boundaries === null ? 'hidden' : 'visible',
+            // Hide the initial paint without changing computed text visibility.
+            opacity: boundaries === null ? 0 : undefined,
             clipPath: clip,
           }}
         >

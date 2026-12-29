@@ -6,6 +6,49 @@ import { headlessResetEvents } from './utils/form-reset-events';
 
 const installed = new WeakSet<HappyDom.HTMLFormElement>();
 
+function installOutputValues(
+  view: HappyDom.BrowserWindow,
+  symbols: typeof HappyDom.PropertySymbol,
+) {
+  type Output = HappyDom.HTMLOutputElement;
+  const defaults = new WeakMap<HappyDom.Element, string>();
+  const prototype = view.HTMLOutputElement.prototype;
+  const value = Object.getOwnPropertyDescriptor(prototype, 'value')!;
+  const defaultValue = Object.getOwnPropertyDescriptor(
+    prototype,
+    'defaultValue',
+  )!;
+  const key = (output: Output) => output[symbols.proxy] ?? output;
+  Object.defineProperties(prototype, {
+    defaultValue: {
+      ...defaultValue,
+      get(this: Output) {
+        return defaults.get(key(this)) ?? this.textContent;
+      },
+      set(this: Output, next: string) {
+        if (defaults.has(key(this))) defaults.set(key(this), String(next));
+        else this.textContent = String(next);
+      },
+    },
+    value: {
+      ...value,
+      set(this: Output, next: string) {
+        const text = String(next);
+        const current = this.textContent;
+        if (!defaults.has(key(this))) defaults.set(key(this), current);
+        if (current !== text) this.textContent = text;
+      },
+    },
+  });
+  return (output: Output) => {
+    const target = key(output);
+    const initial = defaults.get(target);
+    if (initial === undefined) return;
+    defaults.delete(target);
+    if (output.textContent !== initial) output.textContent = initial;
+  };
+}
+
 function resetSelect(
   select: HappyDom.HTMLSelectElement,
   symbols: typeof HappyDom.PropertySymbol,
@@ -46,6 +89,7 @@ export function installHappyDomFormReset(
   installed.add(prototype);
   installFormCollections(view, symbols);
   installRadioCheckedness(view, symbols);
+  const resetOutput = installOutputValues(view, symbols);
   const reset = prototype.reset;
   const resetting = new WeakSet<HappyDom.HTMLFormElement>();
   prototype.reset = function () {
@@ -65,8 +109,7 @@ export function installHappyDomFormReset(
         headlessResetEvents.delete(notification);
       }
 
-      // Restore selects ourselves because the host picks the first default
-      // or first option regardless of selection mode or eligibility.
+      // Use our select and output defaults in place of Happy DOM's.
       const dispatch = this.dispatchEvent;
       const controls = this[symbols.getFormControlItems]();
       const descriptors = ['dispatchEvent', symbols.getFormControlItems].map(
@@ -82,7 +125,9 @@ export function installHappyDomFormReset(
           configurable: true,
           value: () =>
             controls.filter(
-              (control) => !(control instanceof view.HTMLSelectElement),
+              (control) =>
+                !(control instanceof view.HTMLSelectElement) &&
+                !(control instanceof view.HTMLOutputElement),
             ),
         },
       });
@@ -103,6 +148,7 @@ export function installHappyDomFormReset(
         }
         if (control instanceof view.HTMLSelectElement)
           resetSelect(control, symbols);
+        if (control instanceof view.HTMLOutputElement) resetOutput(control);
       }
     } finally {
       resetting.delete(this);

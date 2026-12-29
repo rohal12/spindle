@@ -2,6 +2,9 @@ import {
   composedChildNodes,
   composedElements,
   composedParent,
+  hidesContents,
+  isRendered,
+  styleValue,
 } from './element-visibility';
 import { attachedShadowRoot } from './shadow-attachments';
 
@@ -9,7 +12,7 @@ type TypeText = {
   text: string;
   nodes: Text[];
   offsets: WeakMap<Node, { start: number; end: number }>;
-  hasShadow: boolean;
+  needsNodeRanges: boolean;
 };
 export type TypeTextCache = WeakMap<Element, TypeText>;
 
@@ -25,34 +28,47 @@ export function typeText(
   const nodes: Text[] = [];
   const parts: string[] = [];
   let length = 0;
-  let hasShadow = false;
+  let needsNodeRanges = false;
 
-  function visit(node: Element | Text) {
+  function visit(node: Element | Text, visible = true) {
     const start = length;
     if (node.nodeType === 3) {
+      if (!visible) {
+        needsNodeRanges = true;
+        return;
+      }
       const text = node as Text;
       nodes.push(text);
       parts.push(text.data);
       length += text.length;
     } else {
       const element = node as Element;
-      if (element.localName === 'style' || element.localName === 'script')
+      if (
+        element.localName === 'style' ||
+        element.localName === 'script' ||
+        !isRendered(element, root, false) ||
+        hidesContents(element)
+      )
         return;
       const shadow = attachedShadowRoot(element);
       if (shadow) {
-        hasShadow = true;
+        needsNodeRanges = true;
         observeShadow?.(shadow);
       }
+      const visibility = styleValue(element, 'visibility');
+      const showsText = visibility
+        ? visibility !== 'hidden' && visibility !== 'collapse'
+        : visible;
       for (const child of composedChildNodes(element)) {
         if (child.nodeType === 1 || child.nodeType === 3)
-          visit(child as Element | Text);
+          visit(child as Element | Text, showsText);
       }
     }
     offsets.set(node, { start, end: length });
   }
 
   visit(root);
-  const result = { text: parts.join(''), nodes, offsets, hasShadow };
+  const result = { text: parts.join(''), nodes, offsets, needsNodeRanges };
   cache.set(root, result);
   return result;
 }

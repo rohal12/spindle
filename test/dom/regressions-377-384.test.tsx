@@ -85,7 +85,7 @@ describe('{type} without characters (#384)', () => {
     );
     await act(async () => {});
     const inner = el.querySelector('.macro-type-inner') as HTMLElement;
-    expect(inner.style.visibility).toBe('visible');
+    expect(inner.style.opacity).toBe('');
     expect(el.querySelector('.macro-type-done')).not.toBeNull();
   });
 });
