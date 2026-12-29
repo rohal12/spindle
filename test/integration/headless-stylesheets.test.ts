@@ -804,6 +804,14 @@ it('treats unknown media types as false before applying negation (#1173)', async
         matchMedia('not projection and (min-width: 1px)').matches,
         matchMedia('only touchscreen and (min-width: 1px), (max-width: 0px)').matches,
         matchMedia('projection, screen').matches,
+        matchMedia('not projection and (width) and (color)').matches,
+        matchMedia('not projection and (width) or (color)').matches,
+        matchMedia('not projection and (width) trailing').matches,
+        matchMedia('not projection and url(foo)').matches,
+        matchMedia('not only').matches,
+        matchMedia('not 12').matches,
+        matchMedia(${JSON.stringify(String.raw`scr\65 en and (min-width: 1px)`)}).matches,
+        matchMedia(${JSON.stringify(String.raw`not \70 rojection and (width)`)}).matches,
       ];
     </script>`).replace(
       '$score =',
@@ -813,7 +821,20 @@ it('treats unknown media types as false before applying negation (#1173)', async
   try {
     expect((await session.observe()).text).toBe('Score: 12 / 12');
     expect(await session.get(['matches'])).toEqual({
-      matches: [false, true, false, true],
+      matches: [
+        false,
+        true,
+        false,
+        true,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        true,
+      ],
     });
   } finally {
     await session.close();

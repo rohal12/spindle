@@ -363,6 +363,30 @@ it.each([false, true])(
   },
 );
 
+it('keeps shadow text clipped when the revealed prefix has no boxes (#1170)', async () => {
+  await page.clock.install();
+  await boot({
+    StoryInterface: '{passage}',
+    StoryInit: `{do}
+      customElements.define('typed-title', class extends HTMLElement {
+        constructor() {
+          super();
+          this.attachShadow({ mode: 'open' }).innerHTML = '<span hidden>H</span>AB';
+        }
+      });
+    {/do}`,
+    Start: '{type 1s}<typed-title></typed-title>{/type}',
+  });
+  await page.clock.pauseAt(new Date());
+  await page.clock.runFor(1_100);
+  const inner = page.locator('.macro-type-inner');
+  expect(await inner.getAttribute('data-type-revealed')).toBe('1');
+  expect(await inner.evaluate((el) => getComputedStyle(el).clipPath)).toBe(
+    'inset(0px 100% 0px 0px)',
+  );
+  expect((await page.evaluate(() => Story.observe())).text).toBe('');
+});
+
 it('observes text and controls after their transparent parent becomes visible (#907)', async () => {
   await boot({
     StoryInterface: '{passage}',

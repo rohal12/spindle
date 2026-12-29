@@ -1572,6 +1572,35 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
     }
   });
 
+  it('activates reset controls in a detached ancestor form (#1167)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        Start: `{do}
+          const form = document.createElement('form');
+          form.innerHTML = '<input value="initial"><button type="RESET">Reset</button><input type="reset">';
+          const [field, button, input] = form.children;
+          field.value = 'edited';
+          button.click();
+          const detached = field.value;
+          document.body.append(form);
+          field.value = 'edited';
+          input.addEventListener('click', () => form.remove());
+          input.click();
+          Story.set('result', [detached, field.value]);
+        {/do}`,
+      }),
+    });
+    try {
+      expect(await session.get(['result'])).toEqual({
+        result: ['initial', 'initial'],
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
   it('updates radio groups and past names on indirect owner changes (#1168, #1171)', async () => {
     const session = await openPlaySession({
       trusted: true,
@@ -1617,7 +1646,7 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           const region = document.createElement('div');
           region.innerHTML = '<fieldset disabled><legend><input required></legend>' +
             '<input required></fieldset><datalist><input required></datalist>' +
-            '<button type="reset">Reset</button><button>Submit</button>';
+            '<button type="RESET">Reset</button><button>Submit</button>';
           document.body.append(region);
           const controls = [...region.querySelectorAll('input, button')];
           Story.set('result', controls.map(el => [el.willValidate, el.checkValidity()]));

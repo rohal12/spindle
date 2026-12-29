@@ -507,6 +507,14 @@ export async function installFormSubmission(
     control.dispatchEvent(new Event('invalid', { cancelable: true }));
     return false;
   };
+  const buttonType = Object.getOwnPropertyDescriptor(button, 'type')!;
+  Object.defineProperty(button, 'type', {
+    ...buttonType,
+    get(this: HappyDom.HTMLButtonElement) {
+      const type = this.getAttribute('type')?.toLowerCase();
+      return type === 'reset' || type === 'button' ? type : 'submit';
+    },
+  });
   for (const control of [input, button, select, textarea]) {
     Object.defineProperty(control, 'form', {
       configurable: true,
@@ -662,12 +670,15 @@ export async function installFormSubmission(
         return dispatchEvent.call(this, event);
 
       const allowed = element.dispatchEvent.call(this, event);
-      if (!allowed || !this.isConnected || isDisabledControl(this))
-        return allowed;
+      if (!allowed || isDisabledControl(this)) return allowed;
       const form = this.form;
       if (!form) return allowed;
       const type = this.type; // A click listener can change the control type.
-      if (type === 'submit') {
+      if (type === 'reset') {
+        form.reset();
+      } else if (!this.isConnected) {
+        return allowed;
+      } else if (type === 'submit') {
         form.requestSubmit(this);
       } else if (type === 'image') {
         const { left, top } = this.getBoundingClientRect();
@@ -690,8 +701,6 @@ export async function installFormSubmission(
           if (previous) imageCoordinates.set(this, previous);
           else imageCoordinates.delete(this);
         }
-      } else if (type === 'reset') {
-        form.reset();
       }
       return allowed;
     };

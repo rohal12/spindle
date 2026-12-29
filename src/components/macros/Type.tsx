@@ -50,7 +50,8 @@ function revealedPath(
 ): string | undefined {
   const range = document.createRange();
   if (!range.getClientRects) return undefined;
-  if (count === 0) return 'inset(0 100% 0 0)';
+  const emptyClip = 'inset(0 100% 0 0)';
+  if (count === 0) return emptyClip;
   const rects: DOMRect[] = [];
   if (!text.hasShadow) range.setStart(root, 0);
   for (const node of text.nodes) {
@@ -64,7 +65,7 @@ function revealedPath(
       for (const rect of range.getClientRects()) rects.push(rect);
     }
   }
-  if (rects.length === 0) return undefined;
+  if (rects.length === 0) return emptyClip;
   const origin = inner.getBoundingClientRect();
   let scaleX = inner.currentCSSZoom ?? 1;
   let scaleY = scaleX;
@@ -111,7 +112,7 @@ function revealedPath(
     const height = (r.height / Math.abs(scaleY)).toFixed(2);
     path += `M${x} ${y}h${width}v${height}h-${width}z`;
   }
-  return path ? `path("${path}")` : undefined;
+  return path ? `path("${path}")` : emptyClip;
 }
 
 defineMacro({
@@ -175,16 +176,26 @@ defineMacro({
       };
       // Nested content can change independently of the typewriter, including
       // controls that a web component inserts in its own tree after mount.
-      const observed = new Set<ShadowRoot>();
-      const observeShadow = (root: ShadowRoot) => {
-        if (observed.has(root)) return;
-        observed.add(root);
-        observer.observe(root, options);
-        root.addEventListener('slotchange', sync);
-      };
+      let observed = new Set<ShadowRoot>();
       const sync = () => {
         const previous = measured.current;
-        const next = typeText(inner, new WeakMap(), observeShadow);
+        const roots = new Set<ShadowRoot>();
+        const next = typeText(inner, new WeakMap(), (root) => roots.add(root));
+        if (
+          observed.size !== roots.size ||
+          [...roots].some((root) => !observed.has(root))
+        ) {
+          // Release roots that left the rendered tree, along with their listeners.
+          observer.disconnect();
+          observer.observe(inner, options);
+          for (const root of observed)
+            if (!roots.has(root)) root.removeEventListener('slotchange', sync);
+          for (const root of roots) {
+            observer.observe(root, options);
+            if (!observed.has(root)) root.addEventListener('slotchange', sync);
+          }
+          observed = roots;
+        }
         measured.current = next;
         if (next.text !== previous?.text) {
           setBoundaries(
