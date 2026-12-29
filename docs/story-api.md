@@ -1093,7 +1093,7 @@ Story.config.quickLoadKey = null; // disable F9 quick load
 Story.config.quickSaveKey = 'F5'; // or rebind
 ```
 
-Text fields and editable page content receive their keystrokes without triggering either shortcut. Focused controls keep the keys that operate them, such as select type-ahead, arrow keys on sliders, and Space on checkboxes. Unrelated shortcuts still work. Like `maxHistory`, these settings survive `Story.restart()`.
+Text fields and editable page content receive their keystrokes without triggering either shortcut. Focused controls keep the keys that operate them, such as select type-ahead, arrow keys on sliders, and Space on checkboxes. Combinations using Ctrl, Meta, or Alt remain available to the browser. Like `maxHistory`, these settings survive `Story.restart()`.
 
 ### `Story.saves`
 

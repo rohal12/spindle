@@ -559,7 +559,7 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
     }
   });
 
-  it('sends mutations from native submission formdata listeners (#1113, #1118)', async ({
+  it('sends formdata edits using the settings captured for each submission (#1113, #1118, #1145)', async ({
     onTestFinished,
   }) => {
     const received = new Map<string, unknown>();
@@ -620,7 +620,13 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           });
           get.requestSubmit();
           post.querySelector('button').click();
-          element.querySelector('#default-post').requestSubmit();
+          const defaultPost = element.querySelector('#default-post');
+          defaultPost.addEventListener('formdata', () => {
+            defaultPost.action = '/next-post';
+            defaultPost.enctype = 'text/plain';
+          }, { once: true });
+          defaultPost.requestSubmit();
+          defaultPost.requestSubmit();
           element.querySelector('#plain button').click();
           element.querySelector('#invalid-method button').click();
         });{/do}`,
@@ -659,6 +665,10 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
         expect(received.get('/default-post')).toEqual([
           'application/x-www-form-urlencoded',
           [['name', 'Grace']],
+        ]);
+        expect(received.get('/next-post')).toEqual([
+          'text/plain',
+          'name=Grace\r\n',
         ]);
         expect(received.get('/plain')).toEqual([
           'text/plain',
@@ -758,6 +768,53 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           ['POST', '/story/index.html', 'answer=42'],
         ]),
       );
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('keeps the first-attached named form target across srcdoc changes (#1146)', async ({
+    onTestFinished,
+  }) => {
+    const server = createServer((_request, response) => {
+      response.setHeader('content-type', 'text/html');
+      response.end('<p id="destination">Destination loaded</p>');
+    });
+    onTestFinished(() => server[Symbol.asyncDispose]());
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const { port } = server.address() as AddressInfo;
+    const session = await openPlaySession({
+      trusted: true,
+      documentUrl: `http://127.0.0.1:${port}/story`,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        Start:
+          '<iframe name="preview" srcdoc="<p>Original</p>"></iframe><form target="preview" action="/answer"></form>',
+        StoryInit: `{do}Story.on('passagerender', (name, element) => {
+          const original = element.querySelector('iframe');
+          const duplicate = document.createElement('iframe');
+          duplicate.name = 'preview';
+          duplicate.srcdoc = '<p>Duplicate</p>';
+          original.before(duplicate);
+          original.srcdoc = '<p>Updated original</p>';
+          for (const frame of [original, duplicate]) {
+            frame.addEventListener('load', () => {
+              if (!frame.contentDocument.querySelector('#destination')) return;
+              Story.set('result', [frame === original, window.preview === original.contentWindow,
+                duplicate.contentDocument.querySelector('p').textContent]);
+            });
+          }
+          element.querySelector('form').requestSubmit();
+        });{/do}`,
+      }),
+    });
+    try {
+      await vi.waitFor(async () => {
+        expect(await session.get(['result'])).toEqual({
+          result: [true, true, 'Duplicate'],
+        });
+      });
     } finally {
       await session.close();
     }
@@ -1208,6 +1265,110 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
         actions.find(({ label }) => label === 'Count bodies')!.id,
       );
       expect(await session.get(['bodies'])).toEqual({ bodies: 1 });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('resets only owned controls and keeps the live elements collection in tree order (#1144)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        Start: `
+          <input name="external" form="second" value="External">
+          <form id="first">
+            <input name="local" value="Local">
+            <input name="field" form="second" value="Initial">
+            <textarea name="unowned" form="missing">Unowned</textarea>
+          </form>
+          <form id="second"></form>`,
+        StoryInit: `{do}Story.on('passagerender', () => {
+          const first = document.getElementById('first');
+          const second = document.getElementById('second');
+          const local = first.querySelector('[name="local"]');
+          const field = first.querySelector('[name="field"]');
+          const unowned = first.querySelector('textarea');
+          const external = document.querySelector('[name="external"]');
+          const elements = first.elements;
+          for (const control of [local, field, unowned, external]) control.value = 'Edited';
+          first.reset();
+          const result = [
+            Array.from(elements, control => control.name),
+            elements.namedItem('field'),
+            Array.from(second.elements, control => control.name),
+            [local.value, field.value, unowned.value, external.value],
+          ];
+          second.reset();
+          result.push([field.value, unowned.value, external.value]);
+          field.removeAttribute('form');
+          result.push(elements.namedItem('field') === field, second.elements.length);
+          Story.set('result', result);
+        });{/do}`,
+      }),
+    });
+    try {
+      expect(await session.get(['result'])).toEqual({
+        result: [
+          ['local'],
+          null,
+          ['external', 'field'],
+          ['Local', 'Edited', 'Edited', 'Edited'],
+          ['Initial', 'Edited', 'External'],
+          true,
+          1,
+        ],
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('restores native single-select defaults after reset (#1148)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        Start: `<form>
+          <select name="dropdown">
+            <option disabled>Choose</option>
+            <optgroup label="Disabled" disabled><option>Unavailable</option></optgroup>
+            <option>A</option><option>B</option>
+          </select>
+          <select name="list" size="4"><option>A</option><option>B</option></select>
+          <select name="explicit" size="4">
+            <option selected>A</option><option>B</option><option selected disabled>C</option>
+          </select>
+          <select name="disabled"><option disabled>A</option></select>
+        </form>`,
+        StoryInit: `{do}Story.on('passagerender', (name, element) => {
+          const form = element.querySelector('form');
+          const selects = Array.from(form.querySelectorAll('select'));
+          for (const select of selects) select.selectedIndex = 1;
+          form.reset();
+          const result = [selects.map(select => [
+            select.selectedIndex,
+            Array.from(select.selectedOptions, option => option.value),
+          ]), [...new FormData(form)]];
+          selects[2].options[2].removeAttribute('selected');
+          result.push(selects[2].options[2].selected);
+          Story.set('result', result);
+        });{/do}`,
+      }),
+    });
+    try {
+      expect(await session.get(['result'])).toEqual({
+        result: [
+          [
+            [2, ['A']],
+            [-1, []],
+            [2, ['C']],
+            [-1, []],
+          ],
+          [['dropdown', 'A']],
+          false,
+        ],
+      });
     } finally {
       await session.close();
     }

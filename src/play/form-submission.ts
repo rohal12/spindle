@@ -41,14 +41,15 @@ export async function installFormSubmission(
   const iframeFrames = new WeakMap<Iframe, Frame>();
   // Happy DOM replaces the frame on srcdoc navigation. Keep the original
   // attachment order until the iframe itself is disconnected.
-  const storyIframes = new Set<Iframe>();
+  const attachedIframes = new WeakMap<Frame, Set<Iframe>>();
 
   const iframe = view.HTMLIFrameElement.prototype;
   function trackFrame<Args extends (HappyDom.Attr | null)[]>(
     update: (this: Iframe, ...args: Args) => void,
   ) {
     return function (this: Iframe, ...args: Args) {
-      const children = frameFor(this[symbols.window])?.childFrames;
+      const parent = frameFor(this[symbols.window]);
+      const children = parent?.childFrames;
       const before = new Set(children);
       const previousFrame = iframeFrames.get(this);
       const previousWindow = previousFrame?.closed
@@ -56,11 +57,13 @@ export async function installFormSubmission(
         : previousFrame?.window;
       const previousName = previousWindow?.name;
       update.apply(this, args);
-      const child = children?.find((frame) => !before.has(frame));
-      if (child) {
+      const child = parent?.childFrames.find((frame) => !before.has(frame));
+      if (parent && child) {
         frameElements.set(child, this);
         iframeFrames.set(this, child);
-        if (this[symbols.window] === view) storyIframes.add(this);
+        let siblings = attachedIframes.get(parent);
+        if (!siblings) attachedIframes.set(parent, (siblings = new Set()));
+        siblings.add(this);
       }
       const frame = child ?? previousFrame;
       if (!frame || frame.closed) return;
@@ -80,7 +83,8 @@ export async function installFormSubmission(
   );
   const disconnect = iframe[symbols.disconnectedFromDocument];
   iframe[symbols.disconnectedFromDocument] = function (this: Iframe) {
-    storyIframes.delete(this);
+    const parent = frameFor(this[symbols.window]);
+    if (parent) attachedIframes.get(parent)?.delete(this);
     disconnect.call(this);
   };
 
@@ -129,11 +133,27 @@ export async function installFormSubmission(
     },
   });
 
-  function storyFrames() {
-    return Array.from(storyIframes).filter(
-      (element) =>
-        view.document.contains(element) && !iframeFrames.get(element)?.closed,
-    );
+  function orderedChildFrames(parent: Frame): Frame[] {
+    const attached = attachedIframes.get(parent);
+    if (!attached) return parent.childFrames;
+    const active = new Set(parent.childFrames);
+    const ordered: Frame[] = [];
+    for (const element of attached) {
+      const frame = iframeFrames.get(element);
+      if (frame && active.delete(frame)) ordered.push(frame);
+    }
+    return ordered.concat([...active]);
+  }
+
+  function storyFrames(): Iframe[] {
+    const root = frameFor(view);
+    if (!root) return [];
+    return orderedChildFrames(root).flatMap((frame) => {
+      const element = frameElements.get(frame);
+      return element && !frame.closed && view.document.contains(element)
+        ? [element]
+        : [];
+    });
   }
 
   function frameWindow(key: PropertyKey) {
@@ -207,7 +227,7 @@ export async function installFormSubmission(
 
   function findNamedFrame(frame: Frame, name: string): Frame | undefined {
     if (frame.window.name === name) return frame;
-    for (const child of frame.childFrames) {
+    for (const child of orderedChildFrames(frame)) {
       const match = findNamedFrame(child, name);
       if (match) return match;
     }
@@ -256,26 +276,28 @@ export async function installFormSubmission(
     }
 
     const document = form.ownerDocument;
-    const data = submissionData(form, submitter);
-    if (!data || !form.isConnected) return;
+    // Capture the current submission's settings before formdata listeners
+    // can edit the form, and still encode the entry list those listeners edit.
     const action =
       submitter?.getAttribute('formaction') ?? form.getAttribute('action');
-    let url: URL;
-    try {
-      url = action ? new URL(action, document.baseURI) : new URL(document.URL);
-    } catch {
-      document.location.hash = '#blocked';
-      return;
-    }
+    const url = action
+      ? URL.parse(action, document.baseURI)
+      : URL.parse(document.URL);
     const encoding = (
       submitter?.getAttribute('formenctype') ?? form.enctype
     ).toLowerCase();
     const method = keyword === 'post' ? 'post' : 'get';
-    const body = encodeFormSubmission(view, data, method, encoding);
     const target =
       (submitter?.getAttribute('formtarget') ?? form.getAttribute('target')) ||
       document.querySelector('base[target]')?.getAttribute('target') ||
       '';
+    const data = submissionData(form, submitter);
+    if (!data || !form.isConnected) return;
+    if (!url) {
+      document.location.hash = '#blocked';
+      return;
+    }
+    const body = encodeFormSubmission(view, data, method, encoding);
     const frame = targetFrame(source, target);
     if (method === 'get') url.search = String(body);
 

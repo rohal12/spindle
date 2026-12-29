@@ -102,6 +102,12 @@ export function isDisabledControl(control: Control): boolean {
   return false;
 }
 
+export function isDisabledOption(option: HappyDom.HTMLOptionElement): boolean {
+  return (
+    option.disabled || !!option.parentElement?.matches('optgroup[disabled]')
+  );
+}
+
 // Encode listener-added Node Files with Node's multipart serializer. Happy
 // DOM requires a buffered request body to resend it across a 307 or 308.
 const multipartSubmissions = new WeakMap<
@@ -166,19 +172,22 @@ export function formControls(
   const form = element[symbols.proxy] ?? element;
   const root = formTree(form, symbols);
   let explicitOwner: boolean | undefined;
-  const owns = (control: Control) => {
+  const owns = (control: HappyDom.Element) => {
     const id = control.getAttribute('form');
     if (id === null) return control.closest('form') === form;
     if (!id || id !== form.id || formTree(control, symbols) !== root)
       return false;
     return (explicitOwner ??= findExactId(root, id) === form);
   };
+  const collect = <T extends HappyDom.Element>(selector: string) =>
+    [...root.querySelectorAll<T>(selector)].filter(owns);
   return {
     owns,
-    owned: () =>
-      [
-        ...root.querySelectorAll<Control>('input, button, select, textarea'),
-      ].filter(owns),
+    owned: () => collect<Control>('input, button, select, textarea'),
+    listed: () =>
+      collect<HappyDom.HTMLFormControlsCollection[number]>(
+        'input, button, select, textarea, fieldset, object, output',
+      ),
   };
 }
 
@@ -277,11 +286,7 @@ export function installFormData(
         if (!name) continue;
         if (control instanceof view.HTMLSelectElement) {
           for (const option of control.options) {
-            if (
-              option.selected &&
-              !option.disabled &&
-              !option.parentElement?.matches('optgroup[disabled]')
-            ) {
+            if (option.selected && !isDisabledOption(option)) {
               entries.append(name, option.value);
             }
           }
