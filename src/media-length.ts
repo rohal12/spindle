@@ -1,10 +1,25 @@
 export const cssMediaNumber = String.raw`[+-]?(?:\d*\.\d+|\d+)(?:e[+-]?\d+)?`;
 
 type Viewport = Pick<Window, 'innerWidth' | 'innerHeight'>;
-type Quantity = { value: number; length: boolean };
+type Quantity = { value: number; dimension: boolean };
 
-const lengthPattern = new RegExp(`(${cssMediaNumber})([a-z]*)`, 'iy');
+const quantityPattern = new RegExp(`(${cssMediaNumber})([a-z]*)`, 'iy');
 const functionPattern = /(?:calc|min|max|clamp)?\(/iy;
+const mathConstants = new Map([
+  ['e', Math.E],
+  ['pi', Math.PI],
+  ['infinity', Infinity],
+  ['-infinity', -Infinity],
+  ['nan', NaN],
+]);
+const constantPattern = /(?:-?infinity|nan|pi|e)(?![\w-])/iy;
+const whitespace = String.raw`[\t\n\f\r ]`;
+const comment = String.raw`/\*[^*]*(?:\*(?!/)[^*]*)*\*/`;
+const trivia = `(?:${whitespace}|${comment})*`;
+const spacedTrivia = `(?:${comment})*${whitespace}${trivia}`;
+const triviaPattern = new RegExp(trivia, 'y');
+const productPattern = new RegExp(`${trivia}(\\*|/(?!\\*))${trivia}`, 'y');
+const sumPattern = new RegExp(`${spacedTrivia}([+-])${spacedTrivia}`, 'y');
 const absoluteUnits = new Map([
   ['px', 1],
   ['in', 96],
@@ -49,23 +64,22 @@ function pixelsPerUnit(unit: string, view: Viewport): number | undefined {
   return undefined;
 }
 
-class LengthExpression {
+class DimensionExpression {
   private index = 0;
 
   constructor(
     private source: string,
-    private view: Viewport,
+    private unitFactor: (unit: string) => number | undefined,
   ) {}
 
-  parse(): number | undefined {
+  parse(allowUnitlessZero: boolean): number | undefined {
     const result = this.atom(false);
     if (
       this.index === this.source.length &&
       result &&
-      (result.length || result.value === 0) &&
-      Number.isFinite(result.value)
+      (result.dimension || (allowUnitlessZero && result.value === 0))
     )
-      return result.value;
+      return Number.isNaN(result.value) ? 0 : result.value;
     return undefined;
   }
 
@@ -77,29 +91,36 @@ class LengthExpression {
   }
 
   private atom(inMath: boolean): Quantity | undefined {
-    const dimension = this.take(lengthPattern);
-    if (dimension) {
-      const value = Number(dimension[1]);
-      const unit = dimension[2]!.toLowerCase();
-      if (!unit) return { value, length: false };
-      const factor = pixelsPerUnit(unit, this.view);
-      if (factor !== undefined) return { value: value * factor, length: true };
+    const quantity = this.take(quantityPattern);
+    if (quantity) {
+      const value = Number(quantity[1]);
+      const unit = quantity[2]!.toLowerCase();
+      if (!unit) return { value, dimension: false };
+      const factor = this.unitFactor(unit);
+      if (factor !== undefined)
+        return { value: value * factor, dimension: true };
       return;
     }
 
+    const constant = inMath && this.take(constantPattern);
+    if (constant)
+      return {
+        value: mathConstants.get(constant[0].toLowerCase())!,
+        dimension: false,
+      };
     const opener = this.take(functionPattern)?.[0].toLowerCase();
     if (!opener || (opener === '(' && !inMath)) return;
     const args: Quantity[] = [];
     do {
-      this.take(/\s*/y);
+      this.take(triviaPattern);
       const result = this.expression(false);
       if (!result) return;
       args.push(result);
-      this.take(/\s*/y);
+      this.take(triviaPattern);
     } while (this.take(/,/y));
     if (!this.take(/\)/y)) return;
     const [first, second, third] = args;
-    if (args.some((arg) => arg.length !== first!.length)) return;
+    if (args.some((arg) => arg.dimension !== first!.dimension)) return;
     switch (opener) {
       case '(':
       case 'calc(':
@@ -107,12 +128,12 @@ class LengthExpression {
       case 'min(':
         return {
           value: Math.min(...args.map((arg) => arg.value)),
-          length: first!.length,
+          dimension: first!.dimension,
         };
       case 'max(':
         return {
           value: Math.max(...args.map((arg) => arg.value)),
-          length: first!.length,
+          dimension: first!.dimension,
         };
       case 'clamp(':
         if (args.length === 3)
@@ -121,7 +142,7 @@ class LengthExpression {
               first!.value,
               Math.min(second!.value, third!.value),
             ),
-            length: first!.length,
+            dimension: first!.dimension,
           };
     }
     return undefined;
@@ -131,33 +152,31 @@ class LengthExpression {
     const operand = () => (product ? this.atom(true) : this.expression(true));
     let result = operand();
     while (result) {
-      const operator = this.take(
-        product ? /\s*([*/])\s*/y : /\s+([+-])\s+/y,
-      )?.[1];
+      const operator = this.take(product ? productPattern : sumPattern)?.[1];
       if (!operator) return result;
       const right = operand();
       if (!right) return;
       const left = result;
       if (operator === '*') {
-        if (left.length && right.length) return;
+        if (left.dimension && right.dimension) return;
         result = {
           value: left.value * right.value,
-          length: left.length || right.length,
+          dimension: left.dimension || right.dimension,
         };
       } else if (operator === '/') {
-        if (!left.length && right.length) return;
+        if (!left.dimension && right.dimension) return;
         result = {
           value: left.value / right.value,
-          length: left.length && !right.length,
+          dimension: left.dimension && !right.dimension,
         };
       } else {
-        if (left.length !== right.length) return;
+        if (left.dimension !== right.dimension) return;
         result = {
           value:
             operator === '+'
               ? left.value + right.value
               : left.value - right.value,
-          length: left.length,
+          dimension: left.dimension,
         };
       }
     }
@@ -170,5 +189,15 @@ export function mediaLengthValue(
   source: string,
   view: Viewport,
 ): number | undefined {
-  return new LengthExpression(source, view).parse();
+  return new DimensionExpression(source, (unit) =>
+    pixelsPerUnit(unit, view),
+  ).parse(true);
+}
+
+export function mediaResolutionMath(
+  source: string,
+  unitFactor: (unit: string) => number | undefined,
+): number | undefined {
+  const result = new DimensionExpression(source, unitFactor).parse(false);
+  return result === undefined ? undefined : Math.max(0, result);
 }

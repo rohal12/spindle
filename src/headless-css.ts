@@ -19,7 +19,11 @@ import {
 import safeParse from 'postcss-safe-parser';
 import valueParser, { type Node } from 'postcss-value-parser';
 import { readHeadAsset } from './headless-assets';
-import { cssMediaNumber, mediaLengthValue } from './media-length';
+import {
+  cssMediaNumber,
+  mediaLengthValue,
+  mediaResolutionMath,
+} from './media-length';
 import { errorMessage } from './utils/error-message';
 import {
   headlessEventListeners,
@@ -78,6 +82,7 @@ type NumericFeature = {
   actual: () => number;
   parse: (value: string) => number | undefined;
   normalize?: (number: number, operand: string) => number;
+  precision?: number;
 };
 
 function negateMedia(test: MediaTest): MediaTest {
@@ -154,26 +159,35 @@ function ratioValue(text: string): number | undefined {
 
 function resolutionValue(text: string): number | undefined {
   const match = mediaResolution.exec(text);
-  if (match) {
-    const value = Number(match[1]);
-    if (Number.isFinite(value))
-      return value / resolutionUnits.get(match[2]!.toLowerCase())!;
-  }
-  return undefined;
+  if (!match)
+    return mediaResolutionMath(text, (unit) => {
+      const divisor = resolutionUnits.get(unit);
+      return divisor === undefined ? undefined : 1 / divisor;
+    });
+  const value = Number(match[1]);
+  return value >= 0 && Number.isFinite(value)
+    ? value / resolutionUnits.get(match[2]!.toLowerCase())!
+    : undefined;
 }
 
-function compareMedia(left: number, operator: string, right: number): boolean {
+function compareMedia(
+  left: number,
+  operator: string,
+  right: number,
+  precision = 0,
+): boolean {
+  const equal = left === right || Math.abs(left - right) < precision;
   switch (operator) {
     case '<':
       return left < right;
     case '<=':
-      return left <= right;
+      return left < right || equal;
     case '>':
       return left > right;
     case '>=':
-      return left >= right;
+      return left > right || equal;
     case '=':
-      return left === right;
+      return equal;
     default:
       return false;
   }
@@ -195,10 +209,17 @@ function parseMediaQueries(
     })[0]!;
   const unknown: MediaTest = () => undefined;
 
-  const length = (value: string) => mediaLengthValue(value, view);
+  const lengthFeature = (
+    axis: 'innerWidth' | 'innerHeight',
+  ): NumericFeature => ({
+    actual: () => view[axis],
+    parse: (value) => mediaLengthValue(value, view),
+    // Chromium allows a LayoutUnit (1/64 of a CSS pixel) for equality.
+    precision: 1 / 64,
+  });
   const numericFeatures = new Map<string, NumericFeature>([
-    ['width', { actual: () => view.innerWidth, parse: length }],
-    ['height', { actual: () => view.innerHeight, parse: length }],
+    ['width', lengthFeature('innerWidth')],
+    ['height', lengthFeature('innerHeight')],
     [
       'aspect-ratio',
       {
@@ -242,8 +263,8 @@ function parseMediaQueries(
       const left = normalize ? normalize(actual, value) : actual;
       const right = normalize ? normalize(limit, value) : limit;
       return reversed
-        ? compareMedia(right, operator, left)
-        : compareMedia(left, operator, right);
+        ? compareMedia(right, operator, left, feature.precision)
+        : compareMedia(left, operator, right, feature.precision);
     };
   }
 
@@ -273,18 +294,26 @@ function parseMediaQueries(
   }
 
   function rangeTest(source: string): MediaTest | undefined {
-    const parts = source.split(/([<>]=?|=)/).map((part) => part.trim());
+    const parts: string[] = [];
+    let start = 0;
+    for (const match of source.matchAll(/\/\*[\s\S]*?\*\/|([<>]=?|=)/g)) {
+      const operator = match[1];
+      if (!operator) continue;
+      parts.push(source.slice(start, match.index).trim(), operator);
+      start = match.index + operator.length;
+    }
+    parts.push(source.slice(start).trim());
     const [left, before, middle, after, right] = parts;
     if (parts.length === 3) {
-      const first = numericFeatures.get(left!.toLowerCase());
-      const second = numericFeatures.get(middle!.toLowerCase());
+      const first = numericFeatures.get(cssUnescape(left!).toLowerCase());
+      const second = numericFeatures.get(cssUnescape(middle!).toLowerCase());
       const feature = first ?? second;
       if (!feature) return;
       return comparison(feature, before!, first ? middle! : left!, !first);
     }
     if (parts.length !== 5 || before![0] !== after![0] || before === '=')
       return;
-    const feature = numericFeatures.get(middle!.toLowerCase());
+    const feature = numericFeatures.get(cssUnescape(middle!).toLowerCase());
     if (!feature) return;
     if (
       feature.parse(left!) === undefined ||

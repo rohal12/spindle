@@ -1,5 +1,9 @@
 import type * as HappyDom from 'happy-dom';
-import { afterControlAttributeChange } from './form-data';
+import { resetInputValue } from '../utils/form-reset-events';
+import {
+  afterControlAttributeChange,
+  afterControlConnection,
+} from './form-data';
 import { sanitizeTemporalValue, temporalInput } from './temporal-input';
 
 type Input = HappyDom.HTMLInputElement;
@@ -13,9 +17,14 @@ const patternTypes = new Set([
   'email',
   'password',
 ]);
-const htmlNumber = /^-?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/i;
+const htmlNumber =
+  /^-?(?:(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?|\d+\.e[+-]?\d+)$/i;
 const htmlEmail =
   /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/;
+
+function sanitizeURL(text: string): string {
+  return text.replace(/[\r\n]/g, '').replace(/^[\t\f ]+|[\t\f ]+$/g, '');
+}
 
 function isNumeric(input: Input): boolean {
   return input.type === 'number' || input.type === 'range';
@@ -242,10 +251,34 @@ export function installInputValidity(
 ): void {
   const inputPrototype = view.HTMLInputElement.prototype;
   const value = Object.getOwnPropertyDescriptor(inputPrototype, 'value')!;
+  const cleanRangeValues = new WeakMap<HappyDom.Element, string>();
+  const cloneNode = inputPrototype[symbols.cloneNode];
+  inputPrototype[symbols.cloneNode] = function (deep) {
+    const clone = cloneNode.call(this, deep);
+    const clean = cleanRangeValues.get(this[symbols.proxy] ?? this);
+    if (clean !== undefined)
+      cleanRangeValues.set(clone[symbols.proxy] ?? clone, clean);
+    return clone;
+  };
+  Object.defineProperty(inputPrototype, resetInputValue, {
+    configurable: true,
+    value(this: Input) {
+      const key = this[symbols.proxy] ?? this;
+      cleanRangeValues.delete(key);
+      if (this.type === 'range')
+        cleanRangeValues.set(key, rangeValue(this, this.defaultValue));
+    },
+  });
   Object.defineProperty(inputPrototype, 'value', {
     ...value,
     get(this: Input) {
-      const current = value.get!.call(this) as string;
+      const raw = value.get!.call(this) as string;
+      const clean =
+        this[symbols.value] === null
+          ? cleanRangeValues.get(this[symbols.proxy] ?? this)
+          : undefined;
+      const current = clean ?? raw;
+      if (this.type === 'url') return sanitizeURL(current);
       if (this.type === 'number' && readNumber(current) === undefined)
         return '';
       const temporal = temporalInput(this.type);
@@ -256,29 +289,66 @@ export function installInputValidity(
     set(this: Input, next: string | null) {
       const type = this.type;
       const temporal = temporalInput(type);
-      const text = String(next ?? '');
       if (temporal || type === 'range') {
+        const text = String(next ?? '');
         this[symbols.value] = temporal
           ? sanitizeTemporalValue(type, text, temporal.parse)
           : rangeValue(this, text);
         return;
       }
-      value.set!.call(
-        this,
-        type === 'number' && readNumber(text) === undefined ? '' : next,
-      );
+      if (type === 'url') {
+        const sanitized = sanitizeURL(String(next ?? ''));
+        value.set!.call(this, sanitized);
+        this[symbols.value] = sanitized;
+        return;
+      }
+      if (type === 'number') {
+        const text = String(next ?? '');
+        next = readNumber(text) === undefined ? '' : text;
+      }
+      value.set!.call(this, next);
     },
   });
-  afterControlAttributeChange(inputPrototype, symbols, (input, attribute) => {
-    const current = input[symbols.value];
-    if (
-      input.type === 'range' &&
-      current !== null &&
-      attribute.namespaceURI === null &&
-      ['min', 'max', 'step', 'value'].includes(attribute.localName)
-    )
-      input[symbols.value] = rangeValue(input, current);
+  afterControlConnection(inputPrototype, symbols.connectedToNode, (input) => {
+    const key = input[symbols.proxy] ?? input;
+    // The HTML parser sets an element's attributes before inserting it.
+    if (input.type === 'range' && !cleanRangeValues.has(key))
+      cleanRangeValues.set(key, rangeValue(input, input.defaultValue));
   });
+  afterControlAttributeChange(
+    inputPrototype,
+    symbols,
+    (input, attribute, previous) => {
+      if (attribute.namespaceURI !== null) return;
+      const name = attribute.localName;
+      const current = input[symbols.value];
+      const key = input[symbols.proxy] ?? input;
+      if (input.type !== 'range') {
+        if (
+          name === 'value' ||
+          (name === 'type' && !patternTypes.has(input.type))
+        )
+          cleanRangeValues.delete(key);
+        return;
+      }
+      if (!['min', 'max', 'step', 'value', 'type'].includes(name)) return;
+      if (current !== null) {
+        input[symbols.value] = rangeValue(input, current);
+      } else {
+        const clean = cleanRangeValues.get(key);
+        if (clean === undefined && !input.parentNode && !previous) return;
+        cleanRangeValues.set(
+          key,
+          rangeValue(
+            input,
+            name === 'value'
+              ? input.defaultValue
+              : (clean ?? input.defaultValue),
+          ),
+        );
+      }
+    },
+  );
   installLengthValidity(view, symbols);
   const checks = {
     badInput: (input: Input) =>

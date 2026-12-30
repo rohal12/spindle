@@ -186,17 +186,21 @@ export function afterControlConnection<Control extends HappyDom.Element>(
 export function afterControlAttributeChange<Control extends HappyDom.Element>(
   control: Control,
   symbols: typeof HappyDom.PropertySymbol,
-  update: (control: Control, attribute: HappyDom.Attr) => void,
+  update: (
+    control: Control,
+    attribute: HappyDom.Attr,
+    previous: HappyDom.Attr | null,
+  ) => void,
 ): void {
   const setAttribute = control[symbols.onSetAttribute];
   control[symbols.onSetAttribute] = function (attribute, previous) {
     setAttribute.call(this, attribute, previous);
-    update(this, attribute);
+    update(this, attribute, previous);
   };
   const removeAttribute = control[symbols.onRemoveAttribute];
   control[symbols.onRemoveAttribute] = function (attribute) {
     removeAttribute.call(this, attribute);
-    update(this, attribute);
+    update(this, attribute, attribute);
   };
 }
 

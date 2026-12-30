@@ -346,13 +346,29 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
         ['range', { max: '0' }, '3', [], '0'],
         ['range', { max: '10', step: '2' }, 'invalid', [], '6'],
         ['range', { max: '10', step: 'any' }, '3.25', [], '3.25'],
+        ['range', {}, '1.e1', [], '10'],
       ],
     },
     {
       name: 'absolute URLs (#1188)',
       cases: [
         ['url', { value: 'mailto:person@example.org' }, null, []],
+        ['url', { value: ' \t ' }, null, [], ''],
+        [
+          'url',
+          { value: ' \nmailto:person@example.org ' },
+          null,
+          [],
+          'mailto:person@example.org',
+        ],
         ['url', {}, 'urn:isbn:9780141036144', []],
+        [
+          'url',
+          {},
+          '\xa0https://example.org',
+          ['typeMismatch'],
+          '\xa0https://example.org',
+        ],
         ['url', {}, '/contact', ['typeMismatch']],
         ['url', {}, 'https://', ['typeMismatch']],
         ['url', {}, '', []],
@@ -402,6 +418,43 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           return [flags, valid, valid, valid, valid, content, content];
         }),
       );
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('keeps sanitized slider values through bound changes and resets (#1186)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        Start:
+          '<form><input type="range" min="0" max="10" step="2" value="3"></form>',
+        StoryInit: `{do}Story.on('passagerender', (name, element) => {
+          const form = element.querySelector('form');
+          const input = form.querySelector('input');
+          const result = [input.value];
+          input.max = '2';
+          result.push(input.value);
+          input.max = '10';
+          result.push(input.value);
+          result.push(input.cloneNode().value);
+          form.reset();
+          result.push(input.value);
+          input.type = 'text';
+          result.push(input.value);
+          input.value = '5';
+          input.type = 'range';
+          input.type = 'text';
+          result.push(input.value);
+          Story.set('result', result);
+        });{/do}`,
+      }),
+    });
+    try {
+      expect(await session.get(['result'])).toEqual({
+        result: ['4', '2', '2', '2', '4', '4', '6'],
+      });
     } finally {
       await session.close();
     }

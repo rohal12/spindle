@@ -419,7 +419,7 @@ async function formatLf(
   );
 }
 
-/** Literal HTML and opaque SVG, whose text can inherit significant whitespace. */
+/** HTML and foreign elements whose text can inherit significant whitespace. */
 const whitespaceSensitiveTags = ['pre', 'textarea', 'svg', 'math'];
 const WHITESPACE_AS_WRITTEN = new RegExp(
   String.raw`<(?:${whitespaceSensitiveTags.join('|')})(?=[\s/>])|white-space\s*:`,

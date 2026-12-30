@@ -2,7 +2,11 @@ import type * as HappyDom from 'happy-dom';
 import { isDisabledOption, selectSize } from './play/form-data';
 import { installFormCollections } from './play/form-collection';
 import { installRadioCheckedness, resetRadioGroup } from './play/radio-group';
-import { headlessResetEvents } from './utils/form-reset-events';
+import {
+  headlessResetEvents,
+  resetInputValue,
+  type FormResetInput,
+} from './utils/form-reset-events';
 
 const installed = new WeakSet<HappyDom.HTMLFormElement>();
 
@@ -142,6 +146,7 @@ export function installHappyDomFormReset(
       const checkedRadios = new Map<string, HappyDom.HTMLInputElement>();
       for (const control of controls) {
         if (control instanceof view.HTMLInputElement) {
+          (control as typeof control & FormResetInput)[resetInputValue]?.();
           if (control.type === 'file') control.value = '';
           if (control.type === 'radio')
             resetRadioGroup(control, checkedRadios, symbols);

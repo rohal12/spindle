@@ -862,6 +862,9 @@ it('shares numeric media features and CSS lengths between queries and styles (#1
     ['(min-resolution: 1dpi)', true],
     ['(max-resolution: 0.5dppx)', false],
     ['(96dpi <= resolution < 2x)', true],
+    ['(resolution > -1dppx)', false],
+    ['not (min-resolution: -1dppx)', false],
+    ['(resolution > calc(1dpi + 1dpi))', true],
     ['(color)', true],
     ['(color: 8)', true],
     ['(min-color: 9)', false],
@@ -875,6 +878,12 @@ it('shares numeric media features and CSS lengths between queries and styles (#1
     ['(width > 1ch)', true],
     ['(min-width: 1dvw)', true],
     ['(min-width: calc(10px + 10px))', true],
+    ['(min-width: calc(10px /* note */ + 10px/**/))', true],
+    ['not (min-width: calc(10px/**/+ 10px))', false],
+    ['(width>=calc(10px /* > 0 */ + 10px))', true],
+    ['(width: calc(100dvw - 0.001px))', true],
+    ['(width < calc(1px/0))', true],
+    [String.raw`(\77 idth > 10px)`, true],
     ['(calc(100dvw - 1px) < width <= calc(2*300px))', true],
     ['(width > calc(10px + 600px))', false],
     ['(height: clamp(200px, 100svh, 450px))', true],
@@ -891,7 +900,7 @@ it('shares numeric media features and CSS lengths between queries and styles (#1
       @media (color) { .color { display: none } }
       @media (resolution: 1dppx) { .resolution { display: none } }
       @media (1/1 < aspect-ratio <= 3/2) { .aspect { display: none } }
-      @media (min-width: calc(10px + 10px)) { .length { display: none } }
+      @media (min-width: calc(10px /* note */ + 10px)) { .length { display: none } }
     </style>
     <script>
       window.happyDOM.setViewport({ width: 600, height: 400 });
