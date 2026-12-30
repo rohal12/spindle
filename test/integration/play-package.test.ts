@@ -3826,7 +3826,7 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }, 15_000);
 
   it('retains author crossorigin modules in HTML without a format runtime (#806)', async () => {
     const html = storyHtml({

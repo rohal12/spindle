@@ -28,7 +28,7 @@ afterAll(async () => {
   await browser?.close();
 });
 
-async function boot(passages: Record<string, string>) {
+async function boot(passages: Record<string, string>, clockPaused = false) {
   const html = storyHtml({ StoryVariables: '', ...passages });
   const data = html.slice(
     html.indexOf('<tw-storydata'),
@@ -43,7 +43,18 @@ async function boot(passages: Record<string, string>) {
   );
   await page.goto(url);
   await page.waitForSelector('.passage');
-  await page.evaluate(() => Story.waitForActions());
+  if (clockPaused) {
+    // Let the initial render effects run before the first typewriter tick.
+    await page.clock.runFor(64);
+  } else {
+    await page.evaluate(() => Story.waitForActions());
+  }
+}
+
+async function bootWithPausedClock(passages: Record<string, string>) {
+  await page.clock.install({ time: 0 });
+  await page.clock.pauseAt(60_000);
+  await boot(passages, true);
 }
 
 it.each(['style="content-visibility:hidden"', 'class="closed"'])(
@@ -164,18 +175,10 @@ it('keeps contents visible where content-visibility cannot apply (#767)', async 
 });
 
 it('observes only the typewriter prefix and offers fully revealed choices (#769)', async () => {
-  // Long intervals let the test stop the clock after measurement, before tick 1.
-  await page.clock.install();
-  await boot({
+  await bootWithPausedClock({
     Start:
       'Before. {type 10s}AB {button "Go"}{/button}<span class="error">Oops</span><input value="secret">{/type}',
   });
-  await page.waitForFunction(() =>
-    document
-      .querySelector<HTMLElement>('.macro-type-inner')
-      ?.style.clipPath.includes('100%'),
-  );
-  await page.clock.pauseAt(new Date());
   const initial = await page.evaluate(() => Story.observe());
   expect(initial.text).toBe('Before.');
   expect(initial.actions).toEqual([]);
@@ -203,18 +206,11 @@ it('observes only the typewriter prefix and offers fully revealed choices (#769)
 it.each([false, true])(
   'waits for typewriters inside control labels (outer typewriter: %s, #769)',
   async (outer) => {
-    await page.clock.install();
     const choice = '{typed-choice}{type 10s}Secret{/type}{/typed-choice}';
-    await boot({
+    await bootWithPausedClock({
       StoryInit: typewriterChoice,
       Start: outer ? `{type 5s}${choice}{/type}` : choice,
     });
-    await page.waitForFunction(() =>
-      [...document.querySelectorAll<HTMLElement>('.macro-type-inner')].every(
-        (el) => el.style.clipPath.includes('100%'),
-      ),
-    );
-    await page.clock.pauseAt(new Date());
     const initial = await page.evaluate(() => Story.observe());
     expect(initial.text).toBe('');
     expect(initial.actions).toEqual([]);
@@ -230,13 +226,11 @@ it.each([false, true])(
 );
 
 it('keeps unrevealed links out of the tab order until typing reaches them (#898)', async () => {
-  await page.clock.install();
-  await boot({
+  await bootWithPausedClock({
     StoryInterface: '{passage}',
     Start: '{type 10s}AB [[Next]] tail{/type}',
     Next: 'Arrived',
   });
-  await page.clock.pauseAt(new Date());
   await page.keyboard.press('Tab');
   const link = page.locator('.macro-type a');
   expect(await link.evaluate((el) => el === document.activeElement)).toBe(
@@ -256,13 +250,11 @@ it('keeps unrevealed links out of the tab order until typing reaches them (#898)
 });
 
 it('preserves changes to authored inert controls during typing', async () => {
-  await page.clock.install();
-  await boot({
+  await bootWithPausedClock({
     StoryInterface: '{passage}',
     Start:
       '{type 1s}AB <a id="keep" href="#">Keep</a> <a id="release" href="#" inert>Release</a>{/type}',
   });
-  await page.clock.pauseAt(new Date());
   await page.evaluate(() => {
     document.querySelector('#keep')!.setAttribute('inert', '');
     document.querySelector('#release')!.removeAttribute('inert');
@@ -281,12 +273,10 @@ it('preserves changes to authored inert controls during typing', async () => {
 it.each([false, true])(
   'blocks new shadow controls until the typewriter finishes (existing root: %s, #910)',
   async (existingRoot) => {
-    await page.clock.install();
-    await boot({
+    await bootWithPausedClock({
       StoryInterface: '{passage}',
       Start: '{type 10s}AB <span id="host"></span>{/type}',
     });
-    await page.clock.pauseAt(new Date());
     if (existingRoot) {
       await page.evaluate(
         () =>
@@ -323,8 +313,7 @@ it.each([false, true])(
 it.each([false, true])(
   'clips and observes shadow text in rendered order (slotted: %s, #1170)',
   async (slotted) => {
-    await page.clock.install();
-    await boot({
+    await bootWithPausedClock({
       StoryInterface: '{passage}',
       StoryInit: `{do}
         customElements.define('typed-title', class extends HTMLElement {
@@ -344,7 +333,6 @@ it.each([false, true])(
       {/do}`,
       Start: '{type 1s}<typed-title></typed-title>{/type}',
     });
-    await page.clock.pauseAt(new Date());
     const typewriter = page.locator('.macro-type-inner');
     expect(await typewriter.getAttribute('data-type-revealed')).toBe('0');
     expect((await page.evaluate(() => Story.observe())).text).toBe('');
@@ -364,8 +352,7 @@ it.each([false, true])(
 );
 
 it('skips hidden shadow text when pacing and clipping the typewriter (#1182)', async () => {
-  await page.clock.install();
-  await boot({
+  await bootWithPausedClock({
     StoryInterface: '{passage}',
     StoryInit: `{do}
       customElements.define('typed-title', class extends HTMLElement {
@@ -377,7 +364,6 @@ it('skips hidden shadow text when pacing and clipping the typewriter (#1182)', a
     {/do}`,
     Start: '{type 1s}<typed-title></typed-title>{/type}',
   });
-  await page.clock.pauseAt(new Date());
   await page.clock.runFor(1_100);
   const inner = page.locator('.macro-type-inner');
   expect(await inner.getAttribute('data-type-revealed')).toBe('1');
