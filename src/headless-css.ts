@@ -19,6 +19,11 @@ import {
 import safeParse from 'postcss-safe-parser';
 import valueParser, { type Node } from 'postcss-value-parser';
 import { readHeadAsset } from './headless-assets';
+import {
+  cssMediaNumber,
+  mediaLengthValue,
+  mediaResolutionMath,
+} from './media-length';
 import { errorMessage } from './utils/error-message';
 import {
   headlessEventListeners,
@@ -73,6 +78,12 @@ const mediaTypes = new Set(['all', 'screen', 'print']);
 const reservedMediaTypes = new Set(['not', 'only', 'and', 'or']);
 
 type MediaTest = () => boolean | undefined;
+type NumericFeature = {
+  actual: () => number;
+  parse: (value: string) => number | undefined;
+  normalize?: (number: number, operand: string) => number;
+  precision?: number;
+};
 
 function negateMedia(test: MediaTest): MediaTest {
   return () => {
@@ -115,32 +126,71 @@ const discreteMediaValues = new Map<string, readonly string[]>([
     ],
   ],
 ]);
-const mediaNumber = String.raw`[+-]?(?:\d*\.\d+|\d+)(?:e[+-]?\d+)?`;
-const mediaLength = new RegExp(`^(${mediaNumber})([a-z]*)$`, 'i');
-const mediaLengthUnits = new Set(
-  'px em rem vw vh vmin vmax cm mm in pt pc q'.split(' '),
-);
 const mediaRatio = new RegExp(
-  `^(${mediaNumber})(?:\\s*/\\s*(${mediaNumber}))?$`,
+  `^(${cssMediaNumber})(?:\\s*/\\s*(${cssMediaNumber}))?$`,
   'i',
 );
-const mediaComparison = String.raw`[<>]=?|=`;
-const mediaRange = new RegExp(
-  `^(?:(\\S+?)\\s*(${mediaComparison})\\s*)?(width|height)(?:\\s*(${mediaComparison})\\s*(\\S+))?$`,
+const mediaResolution = new RegExp(
+  `^(${cssMediaNumber})(dppx|x|dpi|dpcm)$`,
   'i',
 );
 
-function mediaLengthValue(text: string): string | undefined {
-  const match = mediaLength.exec(text.toLowerCase());
+const resolutionUnits = new Map([
+  ['x', 1],
+  ['dppx', 1],
+  ['dpi', 96],
+  ['dpcm', 96 / 2.54],
+]);
+
+function ratioValue(text: string): number | undefined {
+  const match = mediaRatio.exec(text);
   if (!match) return;
-  const number = Number(match[1]);
-  const unit = match[2]!;
-  if (!Number.isFinite(number)) return;
-  if (number === 0)
-    return unit && !mediaLengthUnits.has(unit) ? undefined : '0px';
-  return mediaLengthUnits.has(unit)
-    ? `${number}${unit === 'q' ? 'Q' : unit}`
+  const numerator = Number(match[1]);
+  const denominator = Number(match[2] ?? 1);
+  if (
+    numerator < 0 ||
+    denominator < 0 ||
+    !Number.isFinite(numerator) ||
+    !Number.isFinite(denominator)
+  )
+    return;
+  return denominator === 0 ? Infinity : numerator / denominator;
+}
+
+function resolutionValue(text: string): number | undefined {
+  const match = mediaResolution.exec(text);
+  if (!match)
+    return mediaResolutionMath(text, (unit) => {
+      const divisor = resolutionUnits.get(unit);
+      return divisor === undefined ? undefined : 1 / divisor;
+    });
+  const value = Number(match[1]);
+  return value >= 0 && Number.isFinite(value)
+    ? value / resolutionUnits.get(match[2]!.toLowerCase())!
     : undefined;
+}
+
+function compareMedia(
+  left: number,
+  operator: string,
+  right: number,
+  precision = 0,
+): boolean {
+  const equal = left === right || Math.abs(left - right) < precision;
+  switch (operator) {
+    case '<':
+      return left < right;
+    case '<=':
+      return left < right || equal;
+    case '>':
+      return left > right;
+    case '>=':
+      return left > right || equal;
+    case '=':
+      return equal;
+    default:
+      return false;
+  }
 }
 
 function parseMediaQueries(
@@ -159,34 +209,79 @@ function parseMediaQueries(
     })[0]!;
   const unknown: MediaTest = () => undefined;
 
+  const lengthFeature = (
+    axis: 'innerWidth' | 'innerHeight',
+  ): NumericFeature => ({
+    actual: () => view[axis],
+    parse: (value) => mediaLengthValue(value, view),
+    // Chromium allows a LayoutUnit (1/64 of a CSS pixel) for equality.
+    precision: 1 / 64,
+  });
+  const numericFeatures = new Map<string, NumericFeature>([
+    ['width', lengthFeature('innerWidth')],
+    ['height', lengthFeature('innerHeight')],
+    [
+      'aspect-ratio',
+      {
+        actual: () => view.innerWidth / view.innerHeight,
+        parse: ratioValue,
+      },
+    ],
+    [
+      'resolution',
+      {
+        actual: () => view.devicePixelRatio,
+        parse: resolutionValue,
+        // Chromium compares dpcm values at two decimal places in dppx.
+        normalize: (value, operand) =>
+          /dpcm$/i.test(operand) ? Math.round(value * 100) / 100 : value,
+      },
+    ],
+    [
+      'color',
+      {
+        // Screen.colorDepth is the total RGB depth. The media feature counts
+        // bits per component.
+        actual: () => Math.floor(view.screen.colorDepth / 3),
+        parse: (value: string) =>
+          /^[+-]?\d+$/.test(value) ? Number(value) : undefined,
+      },
+    ],
+  ]);
+
+  function comparison(
+    feature: NumericFeature,
+    operator: string,
+    value: string,
+    reversed = false,
+  ): MediaTest {
+    if (feature.parse(value) === undefined) return unknown;
+    return () => {
+      const limit = feature.parse(value)!;
+      const actual = feature.actual();
+      const normalize = feature.normalize;
+      const left = normalize ? normalize(actual, value) : actual;
+      const right = normalize ? normalize(limit, value) : limit;
+      return reversed
+        ? compareMedia(right, operator, left, feature.precision)
+        : compareMedia(left, operator, right, feature.precision);
+    };
+  }
+
   function featureTest(name: string, value: string | undefined): MediaTest {
+    const prefix = /^(min|max)-/.exec(name)?.[0];
+    const numeric = numericFeatures.get(name.slice(prefix?.length ?? 0));
+    if (numeric) {
+      if (value === undefined)
+        return prefix ? unknown : () => !!numeric.actual();
+      const operator =
+        prefix === 'min-' ? '>=' : prefix === 'max-' ? '<=' : '=';
+      return comparison(numeric, operator, value);
+    }
+    if (!discreteMediaValues.has(name)) return unknown;
     if (value === undefined) {
-      if (name === 'width') return () => view.innerWidth !== 0;
-      if (name === 'height') return () => view.innerHeight !== 0;
-      if (name === 'aspect-ratio' || discreteMediaValues.has(name)) {
-        const item = parseFeature(`(${name})`);
-        return () => item.matches();
-      }
-      return unknown;
-    }
-    if (/^(?:(?:min|max)-)?(?:width|height)$/.test(name)) {
-      const length = mediaLengthValue(value);
-      if (length === undefined) return unknown;
-      const item = parseFeature();
-      item.rules.push({ name, value: length });
+      const item = parseFeature(`(${name})`);
       return () => item.matches();
-    }
-    if (/^(?:(?:min|max)-)?aspect-ratio$/.test(name)) {
-      const ratio = mediaRatio.exec(value);
-      if (!ratio || Number(ratio[1]) < 0 || Number(ratio[2]) < 0)
-        return unknown;
-      const limit = Number(ratio[1]) / Number(ratio[2] ?? 1);
-      return () => {
-        const actual = view.innerWidth / view.innerHeight;
-        if (name === 'min-aspect-ratio') return actual >= limit;
-        if (name === 'max-aspect-ratio') return actual <= limit;
-        return actual === limit;
-      };
     }
     const keyword = cssUnescape(value).toLowerCase();
     if (!discreteMediaValues.get(name)?.includes(keyword)) return unknown;
@@ -199,26 +294,39 @@ function parseMediaQueries(
   }
 
   function rangeTest(source: string): MediaTest | undefined {
-    const match = mediaRange.exec(source.toLowerCase());
-    if (!match) return;
-    const [, left, before, dimension, after, right] = match;
-    if (!before && !after) return;
-    if (before && after && (before[0] !== after[0] || before === '='))
-      return unknown;
-    const first = left && mediaLengthValue(left);
-    const last = right && mediaLengthValue(right);
-    if ((before && !first) || (after && !last)) return unknown;
-    const item = parseFeature();
-    if (before === '=' || after === '=') {
-      item.rules.push({ name: dimension!, value: (first || last)! });
-    } else {
-      item.ranges.push({
-        type: dimension!,
-        before: before && first ? { operator: before, value: first } : null,
-        after: after && last ? { operator: after, value: last } : null,
-      });
+    const parts: string[] = [];
+    let start = 0;
+    for (const match of source.matchAll(/\/\*[\s\S]*?\*\/|([<>]=?|=)/g)) {
+      const operator = match[1];
+      if (!operator) continue;
+      parts.push(source.slice(start, match.index).trim(), operator);
+      start = match.index + operator.length;
     }
-    return () => item.matches();
+    parts.push(source.slice(start).trim());
+    const [left, before, middle, after, right] = parts;
+    if (parts.length === 3) {
+      const first = numericFeatures.get(cssUnescape(left!).toLowerCase());
+      const second = numericFeatures.get(cssUnescape(middle!).toLowerCase());
+      const feature = first ?? second;
+      if (!feature) return;
+      return comparison(feature, before!, first ? middle! : left!, !first);
+    }
+    if (parts.length !== 5 || before![0] !== after![0] || before === '=')
+      return;
+    const feature = numericFeatures.get(cssUnescape(middle!).toLowerCase());
+    if (!feature) return;
+    if (
+      feature.parse(left!) === undefined ||
+      feature.parse(right!) === undefined
+    )
+      return unknown;
+    return combineMedia(
+      [
+        comparison(feature, before!, left!, true),
+        comparison(feature, after!, right!),
+      ],
+      'and',
+    );
   }
 
   function inParens(term: Node): MediaTest {
@@ -228,31 +336,22 @@ function parseMediaQueries(
     const feature = cssKeyword(name);
     if (feature && parts.length === 1 && !/[<>=]/.test(feature))
       return featureTest(feature, undefined);
-    if (
-      feature &&
-      separator?.type === 'div' &&
-      separator.value === ':' &&
-      value &&
-      parts
-        .slice(2)
-        .every(
-          (part) =>
-            part.type === 'word' || (part.type === 'div' && part.value === '/'),
-        )
-    )
-      return featureTest(
-        feature,
-        parts
-          .slice(2)
-          .map((part) => part.value)
-          .join(' '),
-      );
     const source = term.nodes
       .map((node) =>
         node.type === 'comment' ? ' ' : valueParser.stringify(node),
       )
       .join('')
       .trim();
+    if (
+      feature &&
+      separator?.type === 'div' &&
+      separator.value === ':' &&
+      value
+    ) {
+      // Leave function arguments, ratio separators and significant calc()
+      // operator whitespace intact.
+      return featureTest(feature, source.slice(source.indexOf(':') + 1).trim());
+    }
     // General-enclosed syntax is unknown, even when negated.
     return rangeTest(source) ?? condition(parts) ?? unknown;
   }

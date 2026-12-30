@@ -236,11 +236,14 @@ it('keeps media-query onchange in registration order across replacements (#1094)
   }
 });
 
-function html(head: string): string {
+function html(
+  head: string,
+  content = '<span class="secret">SECRET</span>',
+): string {
   return storyHtml({
     StoryVariables:
       '$score = Number(getComputedStyle(document.documentElement).getPropertyValue("--initial-score") || 0)\n$headScore = globalThis.headScore || 0',
-    Start: 'Score: {$score} / {$headScore}<span class="secret">SECRET</span>',
+    Start: `Score: {$score} / {$headScore}${content}`,
   }).replace(
     '<body>',
     `<head><base href="${base}/assets/">${head}
@@ -844,6 +847,73 @@ it('preserves grouped media conditions and discards malformed alternatives (#117
       ],
       media: grouped,
     });
+  } finally {
+    await session.close();
+  }
+});
+
+it('shares numeric media features and CSS lengths between queries and styles (#1189, #1190, #1192)', async () => {
+  const cases = [
+    ['(resolution: 1dppx)', true],
+    ['(resolution: 96dpi)', true],
+    ['(resolution: 37.8dpcm)', true],
+    ['(resolution: 38dpcm)', false],
+    ['(37.8dpcm <= resolution < 2dppx)', true],
+    ['(min-resolution: 1dpi)', true],
+    ['(max-resolution: 0.5dppx)', false],
+    ['(96dpi <= resolution < 2x)', true],
+    ['(resolution > -1dppx)', false],
+    ['not (min-resolution: -1dppx)', false],
+    ['(resolution > calc(1dpi + 1dpi))', true],
+    ['(color)', true],
+    ['(color: 8)', true],
+    ['(min-color: 9)', false],
+    ['(color: 8.5)', false],
+    ['(aspect-ratio > 1/10)', true],
+    ['(1 / 1 < aspect-ratio)', true],
+    ['(1 / 1 < aspect-ratio <= 3 / 2)', true],
+    ['(16 / 9 > aspect-ratio >= 1)', true],
+    ['(aspect-ratio = 3/2)', true],
+    ['(aspect-ratio > 3/2)', false],
+    ['(width > 1ch)', true],
+    ['(min-width: 1dvw)', true],
+    ['(min-width: calc(10px + 10px))', true],
+    ['(min-width: calc(10px /* note */ + 10px/**/))', true],
+    ['not (min-width: calc(10px/**/+ 10px))', false],
+    ['(width>=calc(10px /* > 0 */ + 10px))', true],
+    ['(width: calc(100dvw - 0.001px))', true],
+    ['(width < calc(1px/0))', true],
+    [String.raw`(\77 idth > 10px)`, true],
+    ['(calc(100dvw - 1px) < width <= calc(2*300px))', true],
+    ['(width > calc(10px + 600px))', false],
+    ['(height: clamp(200px, 100svh, 450px))', true],
+    ['(max-height: min(calc(2 * (250px - 20px)), 600px))', true],
+    ['(max-height: calc(100lvh - 1px))', false],
+    ['not (width > calc(1px + 1))', false],
+    ['not (width > calc(1px+2px))', false],
+    ['((width > 1ch) and (aspect-ratio > 1/10))', true],
+  ] as const;
+  const session = await openPlaySession({
+    trusted: true,
+    html: html(
+      `<style>
+      @media (color) { .color { display: none } }
+      @media (resolution: 1dppx) { .resolution { display: none } }
+      @media (1/1 < aspect-ratio <= 3/2) { .aspect { display: none } }
+      @media (min-width: calc(10px /* note */ + 10px)) { .length { display: none } }
+    </style>
+    <script>
+      window.happyDOM.setViewport({ width: 600, height: 400 });
+      window.matches = ${JSON.stringify(cases)}.map(([query]) => matchMedia(query).matches);
+    </script>`,
+      '<span class="color">color</span><span class="resolution">resolution</span><span class="aspect">aspect</span><span class="length">length</span>',
+    ).replace('$score =', '$matches = window.matches\n$score ='),
+  });
+  try {
+    expect(await session.get(['matches'])).toEqual({
+      matches: cases.map(([, expected]) => expected),
+    });
+    expect((await session.observe()).text).toBe('Score: 0 / 0');
   } finally {
     await session.close();
   }
