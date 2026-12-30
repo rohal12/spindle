@@ -68,6 +68,8 @@ const epochWeek = firstWeek(1970n);
 const firstDate = -epoch;
 const lastDate = 100_000_000n;
 const lastYear = 275760n;
+const lastMonth = (lastYear - 1970n) * 12n + 8n;
+const lastWeek = (epoch + lastDate - epochWeek) / 7n;
 // The numeric stepping origin is January 1, three days into ISO week 1.
 export const emptyWeekValue = Number(epoch - epochWeek) / 7;
 
@@ -78,13 +80,15 @@ const temporalTypes = new Map([
     {
       parse(value: string) {
         const parsed = month(value);
-        if (parsed) return (parsed.year - 1970n) * 12n + BigInt(parsed.index);
+        if (!parsed) return;
+        const offset = (parsed.year - 1970n) * 12n + BigInt(parsed.index);
+        if (offset <= lastMonth) return offset;
         return undefined;
       },
       step: 1,
       scale: 1,
       min: (1n - 1970n) * 12n,
-      max: (lastYear - 1970n) * 12n + 8n,
+      max: lastMonth,
     },
   ],
   [
@@ -97,13 +101,14 @@ const temporalTypes = new Map([
         const week = BigInt(match[2]!);
         if (year === 0n || week === 0n) return;
         const monday = firstWeek(year) + (week - 1n) * 7n;
-        if (monday < firstWeek(year + 1n)) return (monday - epochWeek) / 7n;
+        const offset = (monday - epochWeek) / 7n;
+        if (offset <= lastWeek && monday < firstWeek(year + 1n)) return offset;
         return undefined;
       },
       step: 1,
       scale: 1,
       min: -epochWeek / 7n,
-      max: (epoch + lastDate - epochWeek) / 7n,
+      max: lastWeek,
     },
   ],
   [
@@ -132,6 +137,23 @@ const temporalTypes = new Map([
 
 export function temporalInput(type: string) {
   return temporalTypes.get(type);
+}
+
+export function weekTimestamp(value: string): number {
+  const week = temporalTypes.get('week')!.parse(value);
+  return week === undefined
+    ? NaN
+    : Number((epochWeek + week * 7n - epoch) * dayMilliseconds);
+}
+
+export function formatInputTime(milliseconds: number): string {
+  const withinDay = BigInt(milliseconds) % dayMilliseconds;
+  return formatTemporalStep(
+    'time',
+    (withinDay + dayMilliseconds) % dayMilliseconds,
+    0,
+    0n,
+  )!;
 }
 
 export function formatTemporalStep(

@@ -1,7 +1,10 @@
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
 import { chromium, type Browser, type Page } from 'playwright';
 import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { storyHtml } from '../headless/story-html';
+import * as prettier from 'prettier';
 import type { StoryAPI } from '../../types/index';
 
 declare const Story: StoryAPI;
@@ -53,6 +56,33 @@ it.each([
 ])('observes CSS %s text as rendered (#835)', async (mode, expected) => {
   await boot({
     Start: `<span style="white-space:${mode}">A  B\n&#32;&#32;C</span>`,
+  });
+  expect(await page.locator('.passage').innerText()).toBe(expected);
+  expect(await page.evaluate(() => Story.observe().text)).toBe(expected);
+});
+
+it.each([
+  `<p><span id="sample" style="white-space-collapse: preserve">alpha     bravo     charlie     delta</span></p>`,
+  `<p><span id="sample" style="white-space&#58; pre">alpha     bravo     charlie     delta</span></p>`,
+  '<xmp id="sample">alpha     bravo     charlie\n    delta</xmp>',
+])('preserves the rendered text when formatting %s (#1204)', async (Start) => {
+  await boot({ Start });
+  const sample = page.locator('#sample');
+  const before = await sample.innerText();
+  const { formatPassage } = (await import(
+    pathToFileURL(resolve('dist/pkg/tooling.js')).href
+  )) as typeof import('../../types/tooling');
+  const formatted = await formatPassage(Start, { prettier, maxLineLength: 42 });
+  await boot({ Start: formatted });
+  expect(await sample.innerText()).toBe(before);
+});
+
+it.each([
+  ['preserve', 'one    two\nthree   four'],
+  ['preserve-breaks', 'one two\nthree four'],
+])('observes white-space-collapse: %s (#1205)', async (mode, expected) => {
+  await boot({
+    Start: `<p style="white-space-collapse: ${mode}">one    <b>two\nthree</b>   four</p>`,
   });
   expect(await page.locator('.passage').innerText()).toBe(expected);
   expect(await page.evaluate(() => Story.observe().text)).toBe(expected);

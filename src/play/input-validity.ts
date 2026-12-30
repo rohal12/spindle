@@ -1,4 +1,5 @@
 import type * as HappyDom from 'happy-dom';
+import Color from 'colorjs.io';
 import { resetInputValue } from '../utils/form-reset-events';
 import {
   afterControlAttributeChange,
@@ -6,9 +7,11 @@ import {
 } from './form-data';
 import {
   emptyWeekValue,
+  formatInputTime,
   formatTemporalStep,
   sanitizeTemporalValue,
   temporalInput,
+  weekTimestamp,
 } from './temporal-input';
 
 type Input = HappyDom.HTMLInputElement;
@@ -31,6 +34,20 @@ function sanitizeAddress(text: string, list: boolean): string {
   const singleLine = text.replace(/[\r\n]/g, '');
   const trim = (part: string) => part.replace(/^[\t\f ]+|[\t\f ]+$/g, '');
   return list ? singleLine.split(',').map(trim).join(',') : trim(singleLine);
+}
+
+function sanitizeColor(text: string): string {
+  if (/^#[0-9a-f]{6}$/i.test(text)) return text.toLowerCase();
+  // Chromium parses bare color names and hex values as exact tokens.
+  if (!text.includes('(') && text !== text.trim()) return '#000000';
+  try {
+    return new Color(text)
+      .to('srgb')
+      .toGamut({ method: 'clip' })
+      .toString({ format: 'hex', alpha: false, collapse: false });
+  } catch {
+    return '#000000';
+  }
 }
 
 function isNumeric(input: Input): boolean {
@@ -327,11 +344,66 @@ function installLengthValidity(
   }
 }
 
+function installValueConversions(view: HappyDom.BrowserWindow): void {
+  const input = view.HTMLInputElement.prototype;
+  const number = Object.getOwnPropertyDescriptor(input, 'valueAsNumber')!;
+  const date = Object.getOwnPropertyDescriptor(input, 'valueAsDate')!;
+  Object.defineProperties(input, {
+    valueAsNumber: {
+      ...number,
+      get(this: Input) {
+        if (this.type === 'week') return weekTimestamp(this.value);
+        if (this.type === 'month')
+          return Number(temporalInput('month')!.parse(this.value));
+        return number.get!.call(this);
+      },
+      set(this: Input, next: number) {
+        const value = +next;
+        if (Math.abs(value) === Infinity)
+          throw new view.TypeError('valueAsNumber cannot be infinite.');
+        if (this.type === 'month') {
+          const { min, max } = temporalInput('month')!;
+          const rounded = Math.sign(value) * Math.round(Math.abs(value));
+          this.value =
+            rounded >= Number(min) && rounded <= Number(max)
+              ? (formatTemporalStep('month', BigInt(rounded), 0, 0n) ?? '')
+              : '';
+          return;
+        }
+        number.set!.call(this, value);
+      },
+    },
+    valueAsDate: {
+      ...date,
+      get(this: Input) {
+        if (this.type !== 'week') return date.get!.call(this);
+        const monday = new view.Date(weekTimestamp(this.value));
+        return Number.isFinite(monday.getTime()) ? monday : null;
+      },
+      set(this: Input, next: Date | null) {
+        if (this.type !== 'time') return date.set!.call(this, next);
+        let milliseconds = NaN;
+        if (next != null) {
+          try {
+            milliseconds = Date.prototype.getTime.call(next);
+          } catch {
+            throw new view.TypeError('valueAsDate requires a Date or null.');
+          }
+        }
+        this.value = Number.isFinite(milliseconds)
+          ? formatInputTime(milliseconds)
+          : '';
+      },
+    },
+  });
+}
+
 export function installInputValidity(
   view: HappyDom.BrowserWindow,
   symbols: typeof HappyDom.PropertySymbol,
 ): void {
   const inputPrototype = view.HTMLInputElement.prototype;
+  installValueConversions(view);
   inputPrototype.stepUp = function (count = 1) {
     stepInput(this, count | 0, view);
   };
@@ -368,6 +440,7 @@ export function installInputValidity(
       const current = clean ?? raw;
       if (this.type === 'url' || this.type === 'email')
         return sanitizeAddress(current, this.type === 'email' && this.multiple);
+      if (this.type === 'color') return sanitizeColor(current);
       if (this.type === 'number' && readNumber(current) === undefined)
         return '';
       const temporal = temporalInput(this.type);
@@ -398,6 +471,7 @@ export function installInputValidity(
         const text = String(next ?? '');
         next = readNumber(text) === undefined ? '' : text;
       }
+      if (type === 'color') next = sanitizeColor(String(next ?? ''));
       value.set!.call(this, next);
     },
   });
@@ -449,16 +523,15 @@ export function installInputValidity(
         : undefined,
     stepMismatch,
     patternMismatch,
-    // A DNS label or an address list can match the HTML email syntax even
-    // when Happy DOM's single-address check rejects it.
     typeMismatch: (input: Input) => {
       if (input.type === 'url')
         return !!input.value && !URL.canParse(input.value);
-      if (input.type === 'email' && input.multiple)
-        return (
-          !!input.value &&
-          input.value.split(',').some((address) => !htmlEmail.test(address))
-        );
+      if (input.type === 'email') {
+        const value = input.value;
+        if (!value) return false;
+        const addresses = input.multiple ? value.split(',') : [value];
+        return addresses.some((address) => !htmlEmail.test(address));
+      }
       return undefined;
     },
     rangeUnderflow: (input: Input) => rangeMismatch(input, 'min'),

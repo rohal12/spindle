@@ -484,25 +484,27 @@ export async function installFormSubmission(
     select,
     symbols,
     (element, attribute, previous) => {
-      if (
-        attribute.namespaceURI !== null ||
-        attribute.localName !== 'size' ||
-        element.multiple ||
-        element.selectedIndex !== -1
-      )
-        return;
-      const size = reflectedSelectSize(element.getAttribute('size'));
-      if (size > 1 || size === reflectedSelectSize(previous?.value ?? null))
-        return;
-      // A listbox can have no selection. Reapply the dropdown default when its
-      // display size changes to one, without marking the option as dirty.
-      for (const [index, option] of Array.from(element.options).entries()) {
-        if (isDisabledOption(option)) continue;
-        option[symbols.selectedness] = true;
-        element[symbols.selectedIndex] = index;
-        element[symbols.clearCache]();
-        break;
+      if (attribute.namespaceURI !== null || element.multiple) return;
+      const size = selectSize(element);
+      const stoppedAllowingMultiple = attribute.localName === 'multiple';
+      if (!stoppedAllowingMultiple) {
+        if (attribute.localName !== 'size' || element.selectedIndex !== -1)
+          return;
+        const previousSize = reflectedSelectSize(previous?.value ?? null);
+        const currentSize = reflectedSelectSize(element.getAttribute('size'));
+        if (size !== 1 || currentSize === previousSize) return;
       }
+      const options = Array.from(element.options);
+      let selected = options.length - 1;
+      while (selected >= 0 && !options[selected]!.selected) selected--;
+      if (selected === -1 && size === 1)
+        selected = options.findIndex((option) => !isDisabledOption(option));
+      // Keep the last selected option, or the dropdown default when empty,
+      // without marking any option as dirty.
+      for (const [index, option] of options.entries())
+        option[symbols.selectedness] = index === selected;
+      element[symbols.selectedIndex] = selected;
+      element[symbols.clearCache]();
     },
   );
   installInputValidity(view, symbols);

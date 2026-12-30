@@ -276,6 +276,19 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
       ],
     },
     {
+      name: 'single email addresses (#1202)',
+      cases: [
+        ['email', { required: '' }, 'a..b@example.com', []],
+        ['email', { required: '' }, 'a@a-.co', ['typeMismatch']],
+        [
+          'email',
+          { required: '' },
+          'a@example.com,b@example.com',
+          ['typeMismatch'],
+        ],
+      ],
+    },
+    {
       name: 'date bounds (#1181)',
       cases: [
         ['date', { max: '2026-12-31' }, '2027-01-01', ['rangeOverflow']],
@@ -495,6 +508,176 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           0,
         ],
       });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('updates selectedness after removing multiple (#1203)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        Start: `<form>
+          <select multiple required name="choice">
+            <optgroup label="Disabled" disabled><option value="no">No</option></optgroup>
+            <option value="yes">Yes</option>
+          </select>
+          <select multiple required name="choice" size="3">
+            <option value="one" selected>One</option><option value="two">Two</option>
+            <option value="three" selected>Three</option>
+          </select>
+          <select multiple required name="choice" size="2"><option>Empty listbox</option></select>
+        </form>`,
+        StoryInit: `{do}Story.on('passagerender', (name, element) => {
+          const form = element.querySelector('form');
+          const [dropdown, selected, listbox] = form.querySelectorAll('select');
+          const live = selected.selectedOptions;
+          const snapshot = select => [select.selectedIndex, Array.from(select.selectedOptions, o => o.value), select.validity.valueMissing];
+          const initial = [snapshot(dropdown), Array.from(live, o => o.value)];
+          dropdown.multiple = false;
+          selected.removeAttribute('multiple');
+          listbox.multiple = false;
+          Story.set('result', [initial, snapshot(dropdown), snapshot(selected), live.length, snapshot(listbox), new FormData(form).getAll('choice')]);
+        });{/do}`,
+      }),
+    });
+    try {
+      expect(await session.get(['result'])).toEqual({
+        result: [
+          [
+            [-1, [], true],
+            ['one', 'three'],
+          ],
+          [1, ['yes'], false],
+          [2, ['three'], false],
+          1,
+          [-1, [], true],
+          ['yes', 'three'],
+        ],
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('serializes packaged input conversions in forms (#1206–#1210)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        Start: `<form>
+          <input name="week" type="week" value="2026-W09">
+          <input name="month" type="month" required>
+          <input name="time" type="time" step="any">
+          <input name="number" type="number" value="42">
+          <input name="paint" type="color" value="red">
+        </form>`,
+        StoryInit: `{do}Story.on('passagerender', (name, element) => {
+          const form = element.querySelector('form');
+          const [week, month, time, number, paint] = form.querySelectorAll('input');
+          const weeks = [week.value, '2021-W01', '2020-W53', '1970-W01', '0099-W01'].map(value => {
+            week.value = value;
+            return [week.valueAsNumber, week.valueAsDate.toISOString()];
+          });
+          month.valueAsNumber = -23628;
+          const firstMonth = [month.value, month.valueAsNumber];
+          month.valueAsNumber = -1;
+          time.valueAsDate = new Date('1970-01-01T04:15:30.125Z');
+          const numeric = [month.valueAsNumber, time.valueAsNumber];
+          const infinite = [Infinity, -Infinity].map(value => {
+            try { number.valueAsNumber = value; }
+            catch (error) { return [error.name, number.value]; }
+          });
+          number.valueAsNumber = NaN;
+          const authored = [paint.value, new FormData(form).get('paint')];
+          paint.value = 'rebeccapurple';
+          const submitted = Object.fromEntries(new FormData(form));
+          const valid = form.checkValidity();
+          paint.value = 'invalid';
+          const invalidColor = paint.value;
+          paint.value = 'rgb(1 2 3 / 50%)';
+          const rgb = paint.value;
+          paint.value = ' red ';
+          const paddedColor = paint.value;
+          time.valueAsDate = undefined;
+          const clearedTime = time.value;
+          const invalidTemporal = ['275760-W38', '275760-10'].map((value, index) => {
+            const input = [week, month][index];
+            input.value = value;
+            return [input.value, Number.isNaN(input.valueAsNumber), input.valueAsDate];
+          });
+          form.reset();
+          Story.set('result', [weeks, firstMonth, numeric, infinite, authored, submitted, valid, invalidColor, rgb, paddedColor, clearedTime, invalidTemporal, paint.value]);
+        });{/do}`,
+      }),
+    });
+    try {
+      const mondays = [
+        '2026-02-23',
+        '2021-01-04',
+        '2020-12-28',
+        '1969-12-29',
+        '0098-12-29',
+      ];
+      expect(await session.get(['result'])).toEqual({
+        result: [
+          mondays.map((day) => [Date.parse(day), `${day}T00:00:00.000Z`]),
+          ['0001-01', -23628],
+          [-1, 15330125],
+          [
+            ['TypeError', '42'],
+            ['TypeError', '42'],
+          ],
+          ['#ff0000', '#ff0000'],
+          {
+            week: '0099-W01',
+            month: '1969-12',
+            time: '04:15:30.125',
+            number: '',
+            paint: '#663399',
+          },
+          true,
+          '#000000',
+          '#010203',
+          '#000000',
+          '',
+          [
+            ['', true, null],
+            ['', true, null],
+          ],
+          '#ff0000',
+        ],
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('preserves CSS whitespace in packaged observations (#1205)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '',
+        Start: `<style>
+            .poem { white-space-collapse: preserve-breaks }
+            .prose { white-space-collapse: preserve }
+            .prose { white-space: normal }
+          </style>
+          <p style="white-space-collapse: preserve">one    <b>two\nthree</b>   four</p>
+          <p class="poem">one    <b>two\nthree</b>   four</p>
+          <p style="white-space: normal; white-space-collapse: preserve">five    <b>six\nseven</b>   eight</p>
+          <p style="white-space-collapse: preserve; white-space: normal">nine    <b>ten\neleven</b></p>
+          <p style="white-space: pre !important; white-space-collapse: collapse">twelve    <b>thirteen\nfourteen</b></p>
+          <p class="prose">fifteen    <b>sixteen\nseventeen</b></p>`,
+      }),
+    });
+    try {
+      expect((await session.observe()).text).toBe(
+        'one    two\nthree   four\none two\nthree four\n' +
+          'five    six\nseven   eight\nnine ten eleven\n' +
+          'twelve    thirteen\nfourteen\nfifteen sixteen seventeen',
+      );
     } finally {
       await session.close();
     }
@@ -3643,7 +3826,7 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }, 15_000);
 
   it('retains author crossorigin modules in HTML without a format runtime (#806)', async () => {
     const html = storyHtml({

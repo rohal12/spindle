@@ -1,5 +1,6 @@
 import type { BrowserWindow, Window } from 'happy-dom';
 import type HappyDomMediaQueryParser from 'happy-dom/lib/match-media/MediaQueryParser.js';
+import type HappyDomCSSTextParser from 'happy-dom/lib/css/declaration/utilities/CSSTextParser.js';
 import {
   AttributeAction,
   isTraversal,
@@ -29,6 +30,50 @@ import {
   headlessEventListeners,
   orderedEventHandler,
 } from './utils/headless-event-listeners';
+import { whiteSpaceCollapse } from './utils/white-space';
+
+/** Give the shorthand and longhand the same cascade key during style calculation. */
+export async function installHeadlessWhiteSpaceCascade(
+  computedStyle: { element: Element; getComputedStyle(): unknown },
+  isStoryElement: (element: Element) => boolean,
+): Promise<void> {
+  const moduleId = 'happy-dom/lib/css/declaration/utilities/CSSTextParser.js';
+  const { default: parser } = (await import(/* @vite-ignore */ moduleId)) as {
+    default: typeof HappyDomCSSTextParser;
+  };
+  const compute = computedStyle.getComputedStyle;
+  const parse = parser.parse;
+  let computingStoryStyle = false;
+  computedStyle.getComputedStyle = function () {
+    const previous = computingStoryStyle;
+    computingStoryStyle = isStoryElement(this.element);
+    try {
+      return compute.call(this);
+    } finally {
+      computingStoryStyle = previous;
+    }
+  };
+  parser.parse = function (cssText) {
+    const result = parse.call(this, cssText);
+    if (computingStoryStyle && /white-space/i.test(cssText)) {
+      result.rules = result.rules.flatMap((rule) => {
+        const name = rule.name.toLowerCase();
+        const value = rule.value === 'inherit' ? 'unset' : rule.value;
+        if (name === 'white-space-collapse') return [{ ...rule, name, value }];
+        if (name !== 'white-space') return [rule];
+        return [
+          rule,
+          {
+            ...rule,
+            name: 'white-space-collapse',
+            value: value.includes('var(') ? value : whiteSpaceCollapse(value),
+          },
+        ];
+      });
+    }
+    return result;
+  };
+}
 
 /** Apply CSSOM edits without discarding authored fallback declarations. */
 export function updateRuleDeclarations(

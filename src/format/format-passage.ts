@@ -1,4 +1,5 @@
 import { isBlockMacro } from '../markup/ast';
+import { decodeAttributeText } from '../markup/html-references';
 import { isJavaScriptType } from '../utils/script-type';
 import { analyzeMarkup, tokenizeMarkupTolerant } from '../markup/parse';
 import type { PairedNode } from '../markup/pair';
@@ -420,9 +421,9 @@ async function formatLf(
 }
 
 /** HTML and foreign elements whose text can inherit significant whitespace. */
-const whitespaceSensitiveTags = ['pre', 'textarea', 'svg', 'math'];
+const whitespaceSensitiveTags = ['pre', 'textarea', 'xmp', 'svg', 'math'];
 const WHITESPACE_AS_WRITTEN = new RegExp(
-  String.raw`<(?:${whitespaceSensitiveTags.join('|')})(?=[\s/>])|white-space\s*:`,
+  String.raw`<(?:${whitespaceSensitiveTags.join('|')})(?=[\s/>])|white-space(?:-collapse)?\s*:`,
   'i',
 );
 
@@ -493,7 +494,10 @@ function whitespaceSensitiveLines(
   isBlock: (name: string) => boolean,
 ): Set<number> {
   const lines = new Set<number>();
-  if (!WHITESPACE_AS_WRITTEN.test(source) && !/<script[\s>]/i.test(source))
+  if (
+    !WHITESPACE_AS_WRITTEN.test(source) &&
+    !/<script[\s>]|\sstyle\s*=/i.test(source)
+  )
     return lines;
   const lineAt = sourceLines(source);
   const { nodes } = analyzeMarkup(source, { hooks: { isBlock } });
@@ -508,7 +512,8 @@ function whitespaceSensitiveLines(
           whitespaceSensitiveTags.includes(token.tag.toLowerCase()) ||
           Object.entries(token.attributes).some(
             ([name, value]) =>
-              name.toLowerCase() === 'style' && /white-space\s*:/i.test(value),
+              name.toLowerCase() === 'style' &&
+              WHITESPACE_AS_WRITTEN.test(decodeAttributeText(value)),
           ))
       ) {
         const first = lineAt(node.start);
