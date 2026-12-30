@@ -88,3 +88,16 @@ it.each([
   );
   expect(await fmt(output)).toBe(output);
 });
+
+it.each([
+  '<style>p::before { content: "a long string that needs no line breaks"; }</style>',
+  'Before <STYLE>p { background: url("an image with spaces.png"); }</STYLE> after',
+])(
+  'keeps inline CSS strings intact while wrapping prose (#1194)',
+  async (input) => {
+    const expected = input + '\naaa bbb ccc ddd eee\nfff\n';
+    const output = await fmt(input + '\naaa bbb ccc ddd eee fff\n');
+    expect(output).toBe(expected);
+    expect(await fmt(output)).toBe(expected);
+  },
+);

@@ -919,6 +919,68 @@ it('shares numeric media features and CSS lengths between queries and styles (#1
   }
 });
 
+it('shares display capabilities and typed rounding between queries and styles (#1198–#1200)', async () => {
+  const cases = [
+    ['(color-gamut)', true],
+    ['(color-gamut: srgb)', true],
+    ['(color-gamut: p3)', false],
+    ['not (color-gamut: rec2020)', true],
+    ['(update: fast)', true],
+    ['(update: slow)', false],
+    ['(update: none)', false],
+    ['(overflow-block: scroll)', true],
+    ['(overflow-block: paged)', false],
+    ['not (overflow-block: optional-paged)', false],
+    ['(width: calc(100vw * 1px / 1px))', true],
+    ['(width: calc(800px * 800px / 800px))', true],
+    ['(width: calc(1600 * (1 / 2px) * 1px * 1px))', true],
+    ['(width: max(400px * 2px / 1px, 600px))', true],
+    ['not (width: calc(max(400px * 2px, 600px * 1px) / 1px))', false],
+    ['not (width: calc(800px * 1px))', false],
+    ['not (width: calc(800px * 1px + 0px))', false],
+    ['not (width: calc(800px / 1px))', false],
+    ['(width: round(800px, 10px))', true],
+    ['(min-width: round(799px, 10px))', true],
+    ['(width: round(795px, -10px))', true],
+    ['(width: round(nearest, 794px, 10px))', false],
+    ['(width: round(UP, 791px, 10px))', true],
+    ['(width: round(down, 809px, 10px))', true],
+    ['(width: round(to-zero, 809px, 10px))', true],
+    ['(width: calc(round(799.7) * 1px))', true],
+    ['(width: round(799px * 1px / 1px, 10px))', true],
+    ['not (width: round(800px))', false],
+    ['not (width: round(800px, 10))', false],
+  ] as const;
+  const rules = cases.map(
+    ([query], index) => `@media ${query} { .case-${index} { display: none } }`,
+  );
+  const spans = cases.map(
+    (_, index) => `<span class="case-${index}">Case${index}</span>`,
+  );
+  const session = await openPlaySession({
+    trusted: true,
+    html: html(
+      `<style>${rules.join('\n')}</style>
+      <script>
+        window.happyDOM.setViewport({ width: 800, height: 600 });
+        window.matches = ${JSON.stringify(cases)}.map(([query]) => matchMedia(query).matches);
+      </script>`,
+      spans.join(' '),
+    ).replace('$score =', '$matches = window.matches\n$score ='),
+  });
+  try {
+    expect(await session.get(['matches'])).toEqual({
+      matches: cases.map(([, expected]) => expected),
+    });
+    const observation = await session.observe();
+    expect(observation.text.match(/Case\d+/g)).toEqual(
+      cases.flatMap(([, matches], index) => (matches ? [] : [`Case${index}`])),
+    );
+  } finally {
+    await session.close();
+  }
+});
+
 it('treats unknown media types as false before applying negation (#1173)', async () => {
   const session = await openPlaySession({
     trusted: true,

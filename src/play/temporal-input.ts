@@ -3,6 +3,7 @@ const datePattern = /^(\d{4,}-\d{2})-(\d{2})$/;
 const timePattern = /^(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?$/;
 const weekPattern = /^(\d{4,})-W(\d{2})$/;
 const dayMilliseconds = 86_400_000n;
+export const lastTimeOfDay = dayMilliseconds - 1n;
 
 function month(value: string) {
   const [, yearText, monthText] = monthPattern.exec(value) ?? [];
@@ -64,6 +65,10 @@ function firstWeek(year: bigint): bigint {
   return fourth - (fourth % 7n);
 }
 
+const epochWeek = firstWeek(1970n);
+// The numeric stepping origin is January 1, three days into ISO week 1.
+export const emptyWeekValue = Number(epoch - epochWeek) / 7;
+
 const temporalTypes = new Map([
   ['date', { parse: date, step: 1, scale: 1 }],
   [
@@ -88,8 +93,7 @@ const temporalTypes = new Map([
         const week = BigInt(match[2]!);
         if (year === 0n || week === 0n) return;
         const monday = firstWeek(year) + (week - 1n) * 7n;
-        if (monday < firstWeek(year + 1n))
-          return (monday - firstWeek(1970n)) / 7n;
+        if (monday < firstWeek(year + 1n)) return (monday - epochWeek) / 7n;
         return undefined;
       },
       step: 1,
@@ -117,6 +121,40 @@ const temporalTypes = new Map([
 
 export function temporalInput(type: string) {
   return temporalTypes.get(type);
+}
+
+export function formatTemporalStep(
+  type: string,
+  value: bigint,
+  step: number,
+  base: bigint,
+): string | undefined {
+  if (type === 'month') {
+    const months = 1970n * 12n + value;
+    const year = months / 12n;
+    if (year < 1n) return;
+    const month = (months % 12n) + 1n;
+    return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}`;
+  }
+  if (type === 'week') {
+    const monday = epochWeek + value * 7n;
+    const thursday = new Date(Number((monday + 3n - epoch) * dayMilliseconds));
+    const year = thursday.getUTCFullYear();
+    if (!Number.isFinite(year) || year < 1) return;
+    const week = (monday - firstWeek(BigInt(year))) / 7n + 1n;
+    return `${String(year).padStart(4, '0')}-W${String(week).padStart(2, '0')}`;
+  }
+  const milliseconds = type === 'date' ? value * dayMilliseconds : value;
+  const date = new Date(Number(milliseconds));
+  if (!Number.isFinite(date.getTime()) || date.getUTCFullYear() < 1) return;
+  const iso = date.toISOString().replace(/^\+0*/, '');
+  if (type === 'datetime-local') return iso.slice(0, -1);
+  if (type === 'date') return iso.split('T')[0];
+  const time = iso.slice(11, -1);
+  if (step % 1000 || base % 1000n || value % 1000n) return time;
+  if (step % 60_000 || base % 60_000n || value % 60_000n)
+    return time.slice(0, 8);
+  return time.slice(0, 5);
 }
 
 export function sanitizeTemporalValue(

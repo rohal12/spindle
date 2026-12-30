@@ -4,6 +4,7 @@ import {
   formControls,
   formOwner,
   isDisabledControl,
+  reflectedSelectSize,
   selectSize,
   type Control,
   type installFormData,
@@ -466,6 +467,17 @@ export async function installFormSubmission(
   const button = view.HTMLButtonElement.prototype;
   const select = view.HTMLSelectElement.prototype;
   const textarea = view.HTMLTextAreaElement.prototype;
+  Object.defineProperty(select, 'size', {
+    configurable: true,
+    enumerable: true,
+    get(this: HappyDom.HTMLSelectElement) {
+      return reflectedSelectSize(this);
+    },
+    set(this: HappyDom.HTMLSelectElement, value: number) {
+      const size = +value >>> 0;
+      this.setAttribute('size', String(size <= 0x7fffffff ? size : 0));
+    },
+  });
   installInputValidity(view, symbols);
   const validity = view.ValidityState.prototype;
   const valueMissing = Object.getOwnPropertyDescriptor(

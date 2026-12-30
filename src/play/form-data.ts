@@ -104,12 +104,18 @@ export function isDisabledControl(control: Control): boolean {
   return false;
 }
 
-export function selectSize(select: HappyDom.HTMLSelectElement): number {
+export function reflectedSelectSize(
+  select: HappyDom.HTMLSelectElement,
+): number {
   const parsed = /^[\t\n\f\r ]*\+?(\d+)/.exec(
     select.getAttribute('size') ?? '',
   );
   const size = Number(parsed?.[1] ?? 0);
-  return size > 0 && size <= 0xffffffff ? size : select.multiple ? 4 : 1;
+  return size <= 0x7fffffff ? size : 0;
+}
+
+export function selectSize(select: HappyDom.HTMLSelectElement): number {
+  return reflectedSelectSize(select) || (select.multiple ? 4 : 1);
 }
 
 export function isDisabledOption(option: HappyDom.HTMLOptionElement): boolean {

@@ -4,7 +4,13 @@ import {
   afterControlAttributeChange,
   afterControlConnection,
 } from './form-data';
-import { sanitizeTemporalValue, temporalInput } from './temporal-input';
+import {
+  emptyWeekValue,
+  formatTemporalStep,
+  lastTimeOfDay,
+  sanitizeTemporalValue,
+  temporalInput,
+} from './temporal-input';
 
 type Input = HappyDom.HTMLInputElement;
 type Validity = HappyDom.BrowserWindow['ValidityState']['prototype'];
@@ -22,8 +28,10 @@ const htmlNumber =
 const htmlEmail =
   /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/;
 
-function sanitizeURL(text: string): string {
-  return text.replace(/[\r\n]/g, '').replace(/^[\t\f ]+|[\t\f ]+$/g, '');
+function sanitizeAddress(text: string, list: boolean): string {
+  const singleLine = text.replace(/[\r\n]/g, '');
+  const trim = (part: string) => part.replace(/^[\t\f ]+|[\t\f ]+$/g, '');
+  return list ? singleLine.split(',').map(trim).join(',') : trim(singleLine);
 }
 
 function isNumeric(input: Input): boolean {
@@ -49,15 +57,21 @@ function decimalParts(value: number | bigint): [bigint, number] {
   return [BigInt(whole + fraction), Number(exponent) - fraction.length];
 }
 
-function integerScale(values: (number | bigint)[]) {
+function integerScale<const Values extends readonly (number | bigint)[]>(
+  values: Values,
+) {
   const parts = values.map(decimalParts);
   const exponent = Math.min(...parts.map(([, power]) => power));
   return {
     exponent,
     values: parts.map(
       ([mantissa, power]) => mantissa * 10n ** BigInt(power - exponent),
-    ),
+    ) as { [Index in keyof Values]: bigint },
   };
+}
+
+function stepOffset(value: bigint, base: bigint, step: bigint): bigint {
+  return (((value - base) % step) + step) % step;
 }
 
 function allowedStep(
@@ -88,13 +102,13 @@ function stepMismatch(input: Input): boolean | undefined {
   const {
     values: [current, start, increment],
   } = integerScale([value, base, step]);
-  const remainder = (current! - start!) % increment!;
+  const remainder = (current - start) % increment;
   if (temporal) return remainder !== 0n;
   const distance = remainder < 0n ? -remainder : remainder;
   const tolerance = 2n ** 24n;
   return (
-    distance * tolerance > increment! &&
-    (increment! - distance) * tolerance > increment!
+    distance * tolerance > increment &&
+    (increment - distance) * tolerance > increment
   );
 }
 
@@ -110,17 +124,13 @@ function rangeValue(input: Input, text: string): string {
   if (step === undefined || max < min) return String(value);
 
   const base = minimum ?? readNumber(input.defaultValue) ?? 0;
-  const { exponent, values } = integerScale([value, base, step, min, max]);
-  const [current, start, increment, lower, upper] = values as [
-    bigint,
-    bigint,
-    bigint,
-    bigint,
-    bigint,
-  ];
+  const {
+    exponent,
+    values: [current, start, increment, lower, upper],
+  } = integerScale([value, base, step, min, max]);
   // Find the two adjacent steps, including with a negative distance from the
   // step base. At a tie the greater value wins.
-  const offset = (((current - start) % increment) + increment) % increment;
+  const offset = stepOffset(current, start, increment);
   if (offset === 0n) return String(value);
   const down = current - offset;
   const up = down + increment;
@@ -128,6 +138,72 @@ function rangeValue(input: Input, text: string): string {
   const snapped =
     up <= upper && (down < lower || up - current <= offset) ? up : down;
   return String(Number(`${snapped}e${exponent}`));
+}
+
+function stepInput(
+  input: Input,
+  count: number,
+  view: HappyDom.BrowserWindow,
+): void {
+  const parse = constraintParser(input);
+  const temporal = temporalInput(input.type);
+  const step = allowedStep(input, temporal);
+  if (!parse || step === undefined)
+    throw new view.DOMException(
+      'This input has no allowed step.',
+      'InvalidStateError',
+    );
+
+  const minimum = parse(input.min);
+  const base = minimum ?? parse(input.defaultValue) ?? 0;
+  const min =
+    minimum ??
+    (input.type === 'range' || input.type === 'time' ? 0 : undefined);
+  const max =
+    parse(input.max) ??
+    (input.type === 'range'
+      ? 100
+      : input.type === 'time'
+        ? lastTimeOfDay
+        : undefined);
+  if (min !== undefined && max !== undefined && min > max) return;
+
+  const value = parse(input.value);
+  if (count === 0 && value !== undefined) return;
+  const initial = value ?? (input.type === 'week' ? emptyWeekValue : 0);
+  const {
+    exponent,
+    values: [current, start, increment, lower, upper],
+  } = integerScale([initial, base, step, min ?? 0, max ?? 0]);
+  const offset = stepOffset(current, start, increment);
+  let next = current;
+  if (count > 0) next += BigInt(count) * increment - offset;
+  if (count < 0) {
+    next += BigInt(count) * increment;
+    if (offset !== 0n) next += increment - offset;
+  }
+  if (min !== undefined && next < lower)
+    next = lower + stepOffset(start, lower, increment);
+  if (max !== undefined && next > upper)
+    next = upper - stepOffset(upper, start, increment);
+  if (min !== undefined && next < lower) return;
+
+  if (temporal) {
+    const unscaled =
+      exponent >= 0
+        ? next * 10n ** BigInt(exponent)
+        : next / 10n ** BigInt(-exponent);
+    const formatted = formatTemporalStep(
+      input.type,
+      unscaled,
+      step,
+      BigInt(base),
+    );
+    if (formatted !== undefined) input.value = formatted;
+  } else {
+    const number = Number(`${next}e${exponent}`);
+    if (Number.isFinite(number)) input.value = String(number);
+  }
 }
 
 function patternMismatch(input: Input): boolean {
@@ -250,6 +326,12 @@ export function installInputValidity(
   symbols: typeof HappyDom.PropertySymbol,
 ): void {
   const inputPrototype = view.HTMLInputElement.prototype;
+  inputPrototype.stepUp = function (count = 1) {
+    stepInput(this, count | 0, view);
+  };
+  inputPrototype.stepDown = function (count = 1) {
+    stepInput(this, -(count | 0), view);
+  };
   const value = Object.getOwnPropertyDescriptor(inputPrototype, 'value')!;
   const cleanRangeValues = new WeakMap<HappyDom.Element, string>();
   const cloneNode = inputPrototype[symbols.cloneNode];
@@ -278,7 +360,8 @@ export function installInputValidity(
           ? cleanRangeValues.get(this[symbols.proxy] ?? this)
           : undefined;
       const current = clean ?? raw;
-      if (this.type === 'url') return sanitizeURL(current);
+      if (this.type === 'url' || this.type === 'email')
+        return sanitizeAddress(current, this.type === 'email' && this.multiple);
       if (this.type === 'number' && readNumber(current) === undefined)
         return '';
       const temporal = temporalInput(this.type);
@@ -296,8 +379,11 @@ export function installInputValidity(
           : rangeValue(this, text);
         return;
       }
-      if (type === 'url') {
-        const sanitized = sanitizeURL(String(next ?? ''));
+      if (type === 'url' || type === 'email') {
+        const sanitized = sanitizeAddress(
+          String(next ?? ''),
+          type === 'email' && this.multiple,
+        );
         value.set!.call(this, sanitized);
         this[symbols.value] = sanitized;
         return;

@@ -126,6 +126,12 @@ const discreteMediaValues = new Map<string, readonly string[]>([
     ],
   ],
 ]);
+// The emulated viewport represents a scrolling desktop display in sRGB.
+const displayMediaValues = new Map<string, readonly string[]>([
+  ['color-gamut', ['srgb', 'p3', 'rec2020']],
+  ['update', ['fast', 'slow', 'none']],
+  ['overflow-block', ['scroll', 'paged', 'none']],
+]);
 const mediaRatio = new RegExp(
   `^(${cssMediaNumber})(?:\\s*/\\s*(${cssMediaNumber}))?$`,
   'i',
@@ -278,13 +284,17 @@ function parseMediaQueries(
         prefix === 'min-' ? '>=' : prefix === 'max-' ? '<=' : '=';
       return comparison(numeric, operator, value);
     }
-    if (!discreteMediaValues.has(name)) return unknown;
+    const displayValues = displayMediaValues.get(name);
+    const values = displayValues ?? discreteMediaValues.get(name);
+    if (!values) return unknown;
+    if (displayValues && value === undefined) return () => true;
     if (value === undefined) {
       const item = parseFeature(`(${name})`);
       return () => item.matches();
     }
     const keyword = cssUnescape(value).toLowerCase();
-    if (!discreteMediaValues.get(name)?.includes(keyword)) return unknown;
+    if (!values.includes(keyword)) return unknown;
+    if (displayValues) return () => keyword === displayValues[0];
     if (name === 'orientation')
       return () =>
         keyword ===

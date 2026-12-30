@@ -1,6 +1,6 @@
 import { lexJs, lexTemplate } from '../js-lexer';
 import { tokenizeMarkupTolerant } from '../markup/parse';
-import type { Token } from '../markup/tokens';
+import type { HtmlToken, Token } from '../markup/tokens';
 
 export interface TokenMatch {
   start: number;
@@ -25,7 +25,7 @@ export interface MarkupScan {
   /** Macros, variables, expressions and links (also those in attribute values), in source order. */
   tokens: TokenMatch[];
   /** The HTML tags (opening, closing and self-closing). */
-  tags: { start: number; end: number }[];
+  tags: HtmlToken[];
   /** The `{do}…{/do}` blocks. */
   doBlocks: DoBlock[];
 }
@@ -38,7 +38,7 @@ export interface MarkupScan {
  */
 export function scanSpindleMarkup(text: string): MarkupScan {
   const tokens: TokenMatch[] = [];
-  const tags: { start: number; end: number }[] = [];
+  const tags: HtmlToken[] = [];
   const doBlocks: DoBlock[] = [];
   let open: Token | undefined;
 
@@ -54,7 +54,7 @@ export function scanSpindleMarkup(text: string): MarkupScan {
 
   for (const t of tokenizeMarkupTolerant(text).tokens) {
     if (t.type === 'html') {
-      tags.push({ start: t.start, end: t.end });
+      tags.push(t);
       for (const attribute of t.attributeSpans) {
         if (
           attribute.valueStart === undefined ||

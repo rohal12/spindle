@@ -770,7 +770,7 @@ function wrapLines(
   const structured = markdownLines(lines.join('\n'), isBlock, NO_WRAP);
 
   for (const [index, line] of lines.entries()) {
-    // A `{do}` body is JavaScript: a line break there can change the program
+    // Line breaks can change the meaning of code and raw HTML content.
     if (
       line.length <= maxLen ||
       verbatim.has(index) ||
@@ -815,7 +815,7 @@ function wrapLines(
   return result;
 }
 
-/** Lines holding JavaScript or a multiline HTML tag must not be wrapped. */
+/** Keep line breaks out of code, stylesheet content and multiline tags. */
 function verbatimLines(lines: string[]): Set<number> {
   const found = new Set<number>();
   const text = lines.join('\n');
@@ -826,13 +826,25 @@ function verbatimLines(lines: string[]): Set<number> {
     const last = lineAt(block.bodyEnd);
     for (let i = first; i <= last; i++) found.add(i);
   }
+  let styleStart: number | undefined;
   for (const tag of tags) {
     const first = lineAt(tag.start);
     const last = lineAt(tag.end - 1);
-    if (first === last) continue;
-    // Continuation lines cannot be tokenized as HTML on their own.
-    for (let i = first; i <= last; i++) found.add(i);
+    if (tag.tag.toLowerCase() === 'style' && !tag.isSelfClose) {
+      if (tag.isClose) {
+        for (let i = styleStart ?? first; i <= last; i++) found.add(i);
+        styleStart = undefined;
+      } else {
+        styleStart = first;
+      }
+    }
+    if (first !== last) {
+      // Continuation lines cannot be tokenized as HTML on their own.
+      for (let i = first; i <= last; i++) found.add(i);
+    }
   }
+  if (styleStart !== undefined)
+    for (let i = styleStart; i < lines.length; i++) found.add(i);
   return found;
 }
 
