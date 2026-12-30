@@ -122,7 +122,12 @@ function ensureHiddenDefaults(el: Element): void {
 export function styleValue(
   el: Element,
   name:
-    'display' | 'visibility' | 'content-visibility' | 'white-space' | 'opacity',
+    | 'display'
+    | 'visibility'
+    | 'content-visibility'
+    | 'white-space'
+    | 'white-space-collapse'
+    | 'opacity',
 ): string {
   ensureHiddenDefaults(el);
   return (

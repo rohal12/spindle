@@ -23,6 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Passage formatting preserves text in `<xmp>` and inline CSS whitespace declarations, including entity-encoded attributes. Packaged observations honor `white-space-collapse` (#1204, #1205).
+- Packaged forms validate single email addresses using the HTML grammar and normalize selection when a select switches to single selection (#1202, #1203).
+- Packaged inputs return the correct ISO week timestamp, accept pre-1970 month assignments, preserve seconds and milliseconds in time assignments, reject infinite numeric assignments, and normalize CSS colors for scripts and form submissions (#1206–#1210).
+
 - Passage wrapping preserves strings and quoted URLs in inline stylesheets (#1194).
 - Packaged forms sanitize authored email lists on load and reset, reflect scripted select sizes, and support stepping numeric and temporal inputs (#1195–#1197).
 - Headless media queries recognize desktop display capabilities and support typed arithmetic and CSS `round()` (#1198–#1200).

@@ -65,9 +65,16 @@ const PLACEHOLDER_INPUT_TYPES = new Set([
 
 /** DOM hosts without computed inheritance still need native PRE defaults. */
 function effectiveWhiteSpace(el: Element, inherited?: string): string {
-  const value = styleValue(el, 'white-space');
+  const collapse = styleValue(el, 'white-space-collapse');
+  const value = collapse || styleValue(el, 'white-space');
   if (value && value !== 'inherit' && value !== 'unset')
-    return value === 'initial' ? 'normal' : value;
+    return value === 'preserve' || value.startsWith('preserve ')
+      ? 'pre'
+      : value === 'preserve-breaks' || value.startsWith('preserve-breaks ')
+        ? 'pre-line'
+        : value === 'initial'
+          ? 'normal'
+          : value;
   if (el.tagName === 'PRE' && !value) return 'pre';
   if (inherited !== undefined) return inherited;
   const parent = composedParent(el);

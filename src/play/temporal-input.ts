@@ -134,6 +134,23 @@ export function temporalInput(type: string) {
   return temporalTypes.get(type);
 }
 
+export function weekTimestamp(value: string): number {
+  const week = temporalTypes.get('week')!.parse(value);
+  return week === undefined
+    ? NaN
+    : Number((epochWeek + week * 7n - epoch) * dayMilliseconds);
+}
+
+export function formatInputTime(milliseconds: number): string {
+  const withinDay = BigInt(milliseconds) % dayMilliseconds;
+  return formatTemporalStep(
+    'time',
+    (withinDay + dayMilliseconds) % dayMilliseconds,
+    0,
+    0n,
+  )!;
+}
+
 export function formatTemporalStep(
   type: string,
   value: bigint,

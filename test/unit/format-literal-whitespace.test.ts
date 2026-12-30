@@ -78,6 +78,18 @@ describe('whitespace-sensitive HTML survives formatting (#569)', () => {
 });
 
 it.each([
+  '<p><span style="white-space-collapse: preserve">alpha     bravo     charlie     delta</span></p>',
+  '<p><span style="white-space&#58; pre">alpha     bravo     charlie     delta</span></p>',
+  '<p><span style="&#119;hite-space: pre">alpha     bravo     charlie     delta</span></p>',
+  '<xmp>alpha     bravo     charlie\n    delta</xmp>',
+])('preserves literal whitespace in %j (#1204)', async (input) => {
+  const suffix = '\naaa bbb ccc ddd eee fff\n';
+  const output = await fmt(input + suffix);
+  expect(output).toBe(input + '\naaa bbb ccc ddd eee\nfff\n');
+  expect(await fmt(output)).toBe(output);
+});
+
+it.each([
   '<math>\n<mtext>first     second</mtext>\n</math>\n',
   '<div>\n<math><mrow><mtext>first\n\t second    </mtext></mrow></math>\n</div>\n',
   '{if true}\n<math><mtext>first     second</mtext></math>\n{/if}\n',
