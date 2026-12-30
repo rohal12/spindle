@@ -289,6 +289,75 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
         ['date', { min: '2026-01-02' }, '', []],
       ],
     },
+    {
+      name: 'temporal bounds and steps (#1185)',
+      cases: [
+        [
+          'date',
+          { min: '2026-12-01', step: '7', value: '2026-12-02' },
+          null,
+          ['stepMismatch'],
+        ],
+        ['date', { value: '2024-02-28', step: '2' }, '2024-03-01', []],
+        [
+          'datetime-local',
+          { min: '2026-12-01 08:00' },
+          '2026-12-01T07:00',
+          ['rangeUnderflow'],
+        ],
+        [
+          'datetime-local',
+          { min: '2026-12-01T23:59:45', step: '30' },
+          '2026-12-02T00:00:15',
+          [],
+        ],
+        ['datetime-local', {}, '2026-12-02T00:00:15', ['stepMismatch']],
+        ['month', { min: '2026-12' }, '2026-11', ['rangeUnderflow']],
+        ['month', { value: '1969-12', step: '2' }, '1970-01', ['stepMismatch']],
+        ['time', { min: '08:00' }, '07:00', ['rangeUnderflow']],
+        ['time', { min: '23:00', max: '02:00' }, '01:00', []],
+        [
+          'time',
+          { min: '23:00', max: '02:00' },
+          '22:00',
+          ['rangeUnderflow', 'rangeOverflow'],
+        ],
+        ['time', {}, '08:00:00.123', ['stepMismatch']],
+        ['time', { step: '0.001' }, '08:00:00.123', []],
+        ['time', { step: 'any' }, '08:00:00.123', []],
+        ['week', { step: '2' }, '1970-W02', ['stepMismatch']],
+        ['week', { min: '2020-W53', step: '2' }, '2021-W02', []],
+        ['week', { max: '2020-W53' }, '2021-W01', ['rangeOverflow']],
+        ['week', { required: '' }, '2021-W53', ['valueMissing']],
+      ],
+    },
+    {
+      name: 'range sanitization (#1186)',
+      cases: [
+        ['range', { min: '0', max: '10', step: '2' }, '3', [], '4'],
+        [
+          'range',
+          { min: '0', max: '10', step: '3', value: '11' },
+          null,
+          [],
+          '9',
+        ],
+        ['range', { min: '-0.5', max: '0.5', step: '0.2' }, '-0.2', [], '-0.1'],
+        ['range', { max: '0' }, '3', [], '0'],
+        ['range', { max: '10', step: '2' }, 'invalid', [], '6'],
+        ['range', { max: '10', step: 'any' }, '3.25', [], '3.25'],
+      ],
+    },
+    {
+      name: 'absolute URLs (#1188)',
+      cases: [
+        ['url', { value: 'mailto:person@example.org' }, null, []],
+        ['url', {}, 'urn:isbn:9780141036144', []],
+        ['url', {}, '/contact', ['typeMismatch']],
+        ['url', {}, 'https://', ['typeMismatch']],
+        ['url', {}, '', []],
+      ],
+    },
   ])('applies $name to validity and submission', async ({ cases }) => {
     const session = await openPlaySession({
       trusted: true,
@@ -302,7 +371,8 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
             input.type = type;
             for (const [name, attribute] of Object.entries(attributes))
               input.setAttribute(name, attribute);
-            input.value = value;
+            if (value !== null) input.value = value;
+            input.name = "field";
             form.append(input);
             element.querySelector('#forms').append(form);
             let submitted = false;
@@ -310,24 +380,88 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
               submitted = true;
               event.preventDefault();
             });
-            const flags = ['badInput', 'stepMismatch', 'patternMismatch', 'rangeUnderflow', 'rangeOverflow', 'valueMissing']
+            const flags = ['badInput', 'stepMismatch', 'typeMismatch', 'patternMismatch', 'rangeUnderflow', 'rangeOverflow', 'valueMissing']
               .filter(flag => input.validity[flag]);
             const controlValid = input.checkValidity();
             const formValid = form.checkValidity();
             form.requestSubmit();
+            const data = new FormData(form);
             form.remove();
-            return [flags, input.validity.valid, controlValid, formValid, submitted];
+            return [flags, input.validity.valid, controlValid, formValid, submitted, input.value, data.get("field")];
           });
           Story.set('result', result);
         });{/do}`,
       }),
     });
     try {
-      expect(await session.get(['result'])).toEqual({
-        result: cases.map(([, , , flags]) => {
+      const { result } = await session.get(['result']);
+      expect(result).toEqual(
+        cases.map(([, , , flags, value]) => {
           const valid = (flags as string[]).length === 0;
-          return [flags, valid, valid, valid, valid];
+          const content = value ?? expect.any(String);
+          return [flags, valid, valid, valid, valid, content, content];
         }),
+      );
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('validates length only after a user edit of text fields (#1187)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        Start: `<form>
+          <input minlength="5" value="a">
+          <textarea maxlength="2">abcd</textarea>
+        </form>`,
+        StoryInit: `{do}Story.on('passagerender', (name, element) => {
+          const form = element.querySelector('form');
+          const input = form.querySelector('input');
+          const textarea = form.querySelector('textarea');
+          const result = [];
+          let submitted;
+          form.addEventListener('submit', event => {
+            submitted = true;
+            event.preventDefault();
+          });
+          const record = () => {
+            submitted = false;
+            form.requestSubmit();
+            result.push([input.validity.tooShort, textarea.validity.tooLong, submitted]);
+          };
+          record();
+          for (const field of [input, textarea]) {
+            field.value = 'abc';
+            field.dispatchEvent(new InputEvent('input', { bubbles: true }));
+          }
+          record();
+          // Happy DOM has no native text editor. Simulate its notification
+          // after committing the user edit, before dispatching to listeners.
+          for (const field of [input, textarea]) {
+            const event = new InputEvent('input', { bubbles: true });
+            Object.defineProperty(event, 'isTrusted', { value: true });
+            field.dispatchEvent(event);
+          }
+          record();
+          input.value = input.value;
+          record();
+          form.reset();
+          record();
+          Story.set('result', result);
+        });{/do}`,
+      }),
+    });
+    try {
+      expect(await session.get(['result'])).toEqual({
+        result: [
+          [false, false, true],
+          [false, false, true],
+          [true, true, false],
+          [false, true, false],
+          [false, false, true],
+        ],
       });
     } finally {
       await session.close();

@@ -76,3 +76,15 @@ describe('whitespace-sensitive HTML survives formatting (#569)', () => {
     expect(await fmt(await fmt(input))).toBe(input);
   });
 });
+
+it.each([
+  '<math>\n<mtext>first     second</mtext>\n</math>\n',
+  '<div>\n<math><mrow><mtext>first\n\t second    </mtext></mrow></math>\n</div>\n',
+  '{if true}\n<math><mtext>first     second</mtext></math>\n{/if}\n',
+])('preserves MathML text whitespace in %j (#1191)', async (input) => {
+  const output = await fmt(input);
+  expect(output.match(/<math>[\s\S]*?<\/math>/)?.[0]).toBe(
+    input.match(/<math>[\s\S]*?<\/math>/)?.[0],
+  );
+  expect(await fmt(output)).toBe(output);
+});

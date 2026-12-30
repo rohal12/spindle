@@ -1,5 +1,6 @@
 import type * as HappyDom from 'happy-dom';
 import {
+  afterControlAttributeChange,
   afterControlConnection,
   formOwner,
   formTree,
@@ -91,16 +92,9 @@ export function installRadioCheckedness(
     }
     if (input.checked) uncheckPeers(input, symbols);
   };
-  const setAttribute = prototype[symbols.onSetAttribute];
-  prototype[symbols.onSetAttribute] = function (attribute, previous) {
-    setAttribute.call(this, attribute, previous);
-    updateGroup(this, attribute.name);
-  };
-  const removeAttribute = prototype[symbols.onRemoveAttribute];
-  prototype[symbols.onRemoveAttribute] = function (attribute) {
-    removeAttribute.call(this, attribute);
-    updateGroup(this, attribute.name);
-  };
+  afterControlAttributeChange(prototype, symbols, (radio, attribute) =>
+    updateGroup(radio, attribute.name),
+  );
 }
 
 export function resetRadioGroup(

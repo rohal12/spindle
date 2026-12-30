@@ -183,6 +183,23 @@ export function afterControlConnection<Control extends HappyDom.Element>(
   };
 }
 
+export function afterControlAttributeChange<Control extends HappyDom.Element>(
+  control: Control,
+  symbols: typeof HappyDom.PropertySymbol,
+  update: (control: Control, attribute: HappyDom.Attr) => void,
+): void {
+  const setAttribute = control[symbols.onSetAttribute];
+  control[symbols.onSetAttribute] = function (attribute, previous) {
+    setAttribute.call(this, attribute, previous);
+    update(this, attribute);
+  };
+  const removeAttribute = control[symbols.onRemoveAttribute];
+  control[symbols.onRemoveAttribute] = function (attribute) {
+    removeAttribute.call(this, attribute);
+    update(this, attribute);
+  };
+}
+
 type FormIdListener = (control: HappyDom.Element) => void;
 type FormIdObserver = {
   notify: (record: HappyDom.MutationRecord) => void;

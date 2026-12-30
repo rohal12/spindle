@@ -420,7 +420,11 @@ async function formatLf(
 }
 
 /** Literal HTML and opaque SVG, whose text can inherit significant whitespace. */
-const WHITESPACE_AS_WRITTEN = /<(?:pre|textarea|svg)[\s>]|white-space\s*:/i;
+const whitespaceSensitiveTags = ['pre', 'textarea', 'svg', 'math'];
+const WHITESPACE_AS_WRITTEN = new RegExp(
+  String.raw`<(?:${whitespaceSensitiveTags.join('|')})(?=[\s/>])|white-space\s*:`,
+  'i',
+);
 
 /** Data scripts have opaque bodies, even inside a larger HTML region. */
 function isDataScript(token: HtmlToken): boolean {
@@ -501,7 +505,7 @@ function whitespaceSensitiveLines(
         ((token.tag.toLowerCase() === 'script' &&
           (isDataScript(token) ||
             scriptSharesDelimiterLine(source, token, body?.close))) ||
-          ['pre', 'textarea', 'svg'].includes(token.tag.toLowerCase()) ||
+          whitespaceSensitiveTags.includes(token.tag.toLowerCase()) ||
           Object.entries(token.attributes).some(
             ([name, value]) =>
               name.toLowerCase() === 'style' && /white-space\s*:/i.test(value),
