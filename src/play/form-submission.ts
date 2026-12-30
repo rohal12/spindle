@@ -1,9 +1,12 @@
 import type * as HappyDom from 'happy-dom';
 import {
+  afterControlAttributeChange,
   encodeFormSubmission,
   formControls,
   formOwner,
   isDisabledControl,
+  isDisabledOption,
+  reflectedSelectSize,
   selectSize,
   type Control,
   type installFormData,
@@ -466,6 +469,42 @@ export async function installFormSubmission(
   const button = view.HTMLButtonElement.prototype;
   const select = view.HTMLSelectElement.prototype;
   const textarea = view.HTMLTextAreaElement.prototype;
+  Object.defineProperty(select, 'size', {
+    configurable: true,
+    enumerable: true,
+    get(this: HappyDom.HTMLSelectElement) {
+      return reflectedSelectSize(this.getAttribute('size'));
+    },
+    set(this: HappyDom.HTMLSelectElement, value: number) {
+      const size = +value >>> 0;
+      this.setAttribute('size', String(size <= 0x7fffffff ? size : 0));
+    },
+  });
+  afterControlAttributeChange(
+    select,
+    symbols,
+    (element, attribute, previous) => {
+      if (
+        attribute.namespaceURI !== null ||
+        attribute.localName !== 'size' ||
+        element.multiple ||
+        element.selectedIndex !== -1
+      )
+        return;
+      const size = reflectedSelectSize(element.getAttribute('size'));
+      if (size > 1 || size === reflectedSelectSize(previous?.value ?? null))
+        return;
+      // A listbox can have no selection. Reapply the dropdown default when its
+      // display size changes to one, without marking the option as dirty.
+      for (const [index, option] of Array.from(element.options).entries()) {
+        if (isDisabledOption(option)) continue;
+        option[symbols.selectedness] = true;
+        element[symbols.selectedIndex] = index;
+        element[symbols.clearCache]();
+        break;
+      }
+    },
+  );
   installInputValidity(view, symbols);
   const validity = view.ValidityState.prototype;
   const valueMissing = Object.getOwnPropertyDescriptor(

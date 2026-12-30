@@ -23,6 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Passage wrapping preserves strings and quoted URLs in inline stylesheets (#1194).
+- Packaged forms sanitize authored email lists on load and reset, reflect scripted select sizes, and support stepping numeric and temporal inputs (#1195–#1197).
+- Headless media queries recognize desktop display capabilities and support typed arithmetic and CSS `round()` (#1198–#1200).
+
 - Packaged forms enforce temporal bounds and steps, snap sliders to their configured step, honor user edits for length validation, and accept absolute URLs such as `mailto:` links (#1185–#1188).
 - Headless stylesheets and `matchMedia()` evaluate resolution, color and aspect-ratio ranges, and accept font-relative units, viewport units and CSS math in width and height queries (#1189, #1190, #1192).
 - Passage formatting preserves MathML whitespace, including nested elements (#1191).

@@ -423,6 +423,195 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
     }
   });
 
+  it('sanitizes authored multiple addresses on load and reset (#1195)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        Start:
+          '<form><input name="to" type="email" required multiple value="ada@example.com, grace@example.org"></form>',
+        StoryInit: `{do}Story.on('passagerender', (name, element) => {
+          const form = element.querySelector('form');
+          const input = form.querySelector('input');
+          const snapshot = () => [input.value, input.defaultValue, form.checkValidity(), new FormData(form).get('to')];
+          const initial = snapshot();
+          input.value = 'ada@example.com,\\u00a0grace@example.org';
+          const invalid = snapshot();
+          form.reset();
+          Story.set('result', [initial, invalid, snapshot()]);
+        });{/do}`,
+      }),
+    });
+    try {
+      const authored = 'ada@example.com, grace@example.org';
+      const sanitized = 'ada@example.com,grace@example.org';
+      const invalid = 'ada@example.com,\u00a0grace@example.org';
+      expect(await session.get(['result'])).toEqual({
+        result: [
+          [sanitized, authored, true, sanitized],
+          [invalid, authored, false, invalid],
+          [sanitized, authored, true, sanitized],
+        ],
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('reflects scripted select sizes in form validation and reset (#1196)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        Start:
+          '<form><select required><option value="">None</option><option value="yes">Yes</option></select></form>',
+        StoryInit: `{do}Story.on('passagerender', (name, element) => {
+          const form = element.querySelector('form');
+          const select = form.querySelector('select');
+          const initial = [select.size, select.getAttribute('size'), form.checkValidity()];
+          select.size = 3.5;
+          select.selectedIndex = 0;
+          const listbox = [select.size, select.getAttribute('size'), form.checkValidity()];
+          form.reset();
+          const resetIndex = select.selectedIndex;
+          select.setAttribute('size', '1');
+          const dropdown = [select.size, select.selectedIndex, form.checkValidity()];
+          select.size = 3;
+          form.reset();
+          select.size = -1;
+          Story.set('result', [initial, listbox, resetIndex, dropdown, select.size, select.getAttribute('size'), select.selectedIndex]);
+        });{/do}`,
+      }),
+    });
+    try {
+      expect(await session.get(['result'])).toEqual({
+        result: [
+          [0, null, false],
+          [3, '3', true],
+          -1,
+          [1, 0, false],
+          0,
+          '0',
+          0,
+        ],
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('steps numeric and temporal controls via the packaged input methods (#1197)', async () => {
+    const cases = [
+      [
+        'range',
+        { min: '0', max: '10', step: '2', value: '4' },
+        null,
+        'stepUp',
+        null,
+        '6',
+      ],
+      [
+        'range',
+        { min: '0', max: '10', step: '3', value: '6' },
+        null,
+        'stepUp',
+        4,
+        '9',
+      ],
+      [
+        'number',
+        { min: '0.1', step: '0.2', value: '0.3' },
+        null,
+        'stepDown',
+        null,
+        '0.1',
+      ],
+      ['number', { min: '0', step: '2' }, '3', 'stepDown', -2, '6'],
+      ['number', { min: '3', step: '2' }, null, 'stepUp', 2, '3'],
+      ['number', { max: '10', step: '2' }, '14', 'stepUp', 1, '14'],
+      ['number', { min: '0', step: '2' }, '-4', 'stepDown', 1, '-4'],
+      ['number', { max: '9', step: '2' }, '11', 'stepUp', 1, '8'],
+      ['number', { max: '9', step: '2' }, '11', 'stepUp', 2, '11'],
+      ['number', { max: '9', step: '2' }, '11', 'stepUp', 0, '8'],
+      ['number', { min: '0', step: '2' }, '1.99999999', 'stepUp', 1, '4'],
+      [
+        'number',
+        { step: 'any', value: '1' },
+        null,
+        'stepUp',
+        null,
+        '1',
+        'InvalidStateError',
+      ],
+      [
+        'text',
+        { value: '1' },
+        null,
+        'stepDown',
+        null,
+        '1',
+        'InvalidStateError',
+      ],
+      ['date', { value: '2026-12-30' }, null, 'stepUp', null, '2026-12-31'],
+      ['date', { value: '2024-03-01' }, null, 'stepDown', null, '2024-02-29'],
+      ['date', { value: '275760-09-12' }, null, 'stepUp', 2, '275760-09-13'],
+      ['month', { value: '2026-12' }, null, 'stepUp', null, '2027-01'],
+      ['week', { value: '2020-W53' }, null, 'stepUp', null, '2021-W01'],
+      ['week', {}, null, 'stepDown', null, '1970-W01'],
+      [
+        'time',
+        { step: '0.5', value: '00:00:00.500' },
+        null,
+        'stepUp',
+        null,
+        '00:00:01.000',
+      ],
+      [
+        'datetime-local',
+        { step: '30', value: '2026-12-31T23:59:45' },
+        null,
+        'stepUp',
+        null,
+        '2027-01-01T00:00:15',
+      ],
+    ] as const;
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        Start: '<form></form>',
+        StoryInit: `{do}Story.on('passagerender', (name, element) => {
+          const form = element.querySelector('form');
+          const result = ${JSON.stringify(cases)}.map(([type, attributes, value, method, count]) => {
+            const input = document.createElement('input');
+            input.type = type;
+            input.name = 'field';
+            for (const [name, value] of Object.entries(attributes)) input.setAttribute(name, value);
+            if (value !== null) input.value = value;
+            form.replaceChildren(input);
+            let error = null;
+            try { input[method](count ?? undefined); } catch (e) { error = e.name; }
+            const submitted = new FormData(form).get('field');
+            form.reset();
+            return [submitted, input.value, error];
+          });
+          Story.set('result', result);
+        });{/do}`,
+      }),
+    });
+    try {
+      expect(await session.get(['result'])).toEqual({
+        result: cases.map(([, attributes, , , , stepped, error]) => [
+          stepped,
+          'value' in attributes ? attributes.value : '',
+          error ?? null,
+        ]),
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
   it('keeps sanitized slider values through bound changes and resets (#1186)', async () => {
     const session = await openPlaySession({
       trusted: true,

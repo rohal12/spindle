@@ -4,7 +4,12 @@ import {
   afterControlAttributeChange,
   afterControlConnection,
 } from './form-data';
-import { sanitizeTemporalValue, temporalInput } from './temporal-input';
+import {
+  emptyWeekValue,
+  formatTemporalStep,
+  sanitizeTemporalValue,
+  temporalInput,
+} from './temporal-input';
 
 type Input = HappyDom.HTMLInputElement;
 type Validity = HappyDom.BrowserWindow['ValidityState']['prototype'];
@@ -22,8 +27,10 @@ const htmlNumber =
 const htmlEmail =
   /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/;
 
-function sanitizeURL(text: string): string {
-  return text.replace(/[\r\n]/g, '').replace(/^[\t\f ]+|[\t\f ]+$/g, '');
+function sanitizeAddress(text: string, list: boolean): string {
+  const singleLine = text.replace(/[\r\n]/g, '');
+  const trim = (part: string) => part.replace(/^[\t\f ]+|[\t\f ]+$/g, '');
+  return list ? singleLine.split(',').map(trim).join(',') : trim(singleLine);
 }
 
 function isNumeric(input: Input): boolean {
@@ -49,15 +56,27 @@ function decimalParts(value: number | bigint): [bigint, number] {
   return [BigInt(whole + fraction), Number(exponent) - fraction.length];
 }
 
-function integerScale(values: (number | bigint)[]) {
+function integerScale<const Values extends readonly (number | bigint)[]>(
+  values: Values,
+) {
   const parts = values.map(decimalParts);
   const exponent = Math.min(...parts.map(([, power]) => power));
   return {
     exponent,
     values: parts.map(
       ([mantissa, power]) => mantissa * 10n ** BigInt(power - exponent),
-    ),
+    ) as { [Index in keyof Values]: bigint },
   };
+}
+
+function stepOffset(value: bigint, base: bigint, step: bigint): bigint {
+  return (((value - base) % step) + step) % step;
+}
+
+function isStepMismatch(offset: bigint, step: bigint, temporal: boolean) {
+  if (temporal) return offset !== 0n;
+  const tolerance = 2n ** 24n;
+  return offset * tolerance > step && (step - offset) * tolerance > step;
 }
 
 function allowedStep(
@@ -88,13 +107,10 @@ function stepMismatch(input: Input): boolean | undefined {
   const {
     values: [current, start, increment],
   } = integerScale([value, base, step]);
-  const remainder = (current! - start!) % increment!;
-  if (temporal) return remainder !== 0n;
-  const distance = remainder < 0n ? -remainder : remainder;
-  const tolerance = 2n ** 24n;
-  return (
-    distance * tolerance > increment! &&
-    (increment! - distance) * tolerance > increment!
+  return isStepMismatch(
+    stepOffset(current, start, increment),
+    increment,
+    !!temporal,
   );
 }
 
@@ -110,17 +126,13 @@ function rangeValue(input: Input, text: string): string {
   if (step === undefined || max < min) return String(value);
 
   const base = minimum ?? readNumber(input.defaultValue) ?? 0;
-  const { exponent, values } = integerScale([value, base, step, min, max]);
-  const [current, start, increment, lower, upper] = values as [
-    bigint,
-    bigint,
-    bigint,
-    bigint,
-    bigint,
-  ];
+  const {
+    exponent,
+    values: [current, start, increment, lower, upper],
+  } = integerScale([value, base, step, min, max]);
   // Find the two adjacent steps, including with a negative distance from the
   // step base. At a tie the greater value wins.
-  const offset = (((current - start) % increment) + increment) % increment;
+  const offset = stepOffset(current, start, increment);
   if (offset === 0n) return String(value);
   const down = current - offset;
   const up = down + increment;
@@ -128,6 +140,76 @@ function rangeValue(input: Input, text: string): string {
   const snapped =
     up <= upper && (down < lower || up - current <= offset) ? up : down;
   return String(Number(`${snapped}e${exponent}`));
+}
+
+function stepInput(
+  input: Input,
+  count: number,
+  view: HappyDom.BrowserWindow,
+): void {
+  const { type } = input;
+  const temporal = temporalInput(type);
+  const parse = constraintParser(input);
+  const step = allowedStep(input, temporal);
+  if (!parse || step === undefined)
+    throw new view.DOMException(
+      'This input has no allowed step.',
+      'InvalidStateError',
+    );
+
+  const minimum = parse(input.min);
+  const base = minimum ?? parse(input.defaultValue) ?? 0;
+  const min = minimum ?? temporal?.min ?? (type === 'range' ? 0 : undefined);
+  const max =
+    parse(input.max) ?? temporal?.max ?? (type === 'range' ? 100 : undefined);
+  if (min !== undefined && max !== undefined && min > max) return;
+
+  const value = parse(input.value);
+  const initial = value ?? (type === 'week' ? emptyWeekValue : 0);
+  const {
+    exponent,
+    values: [current, start, increment, lower, upper],
+  } = integerScale([initial, base, step, min ?? 0, max ?? 0]);
+  const offset = stepOffset(current, start, increment);
+  const first = lower + stepOffset(start, lower, increment);
+  const last = upper - stepOffset(upper, start, increment);
+  if (min !== undefined && max !== undefined && first > last) return;
+
+  // Snapping an off-step value in the requested direction consumes one step.
+  let remaining = count;
+  let next = current;
+  if (isStepMismatch(offset, increment, !!temporal)) {
+    if (remaining > 0) {
+      next += increment - offset;
+      remaining--;
+    } else if (remaining < 0) {
+      next -= offset;
+      remaining++;
+    }
+  } else {
+    next += offset * 2n < increment ? -offset : increment - offset;
+  }
+  next += BigInt(remaining) * increment;
+  if (min !== undefined && next < lower) next = first;
+  if (max !== undefined && next > upper) next = last;
+  // Clamping may reverse a step when the current value is already out of range.
+  if (
+    value !== undefined &&
+    ((remaining > 0 && next < current) || (remaining < 0 && next > current))
+  )
+    return;
+
+  if (temporal) {
+    const unscaled =
+      exponent >= 0
+        ? next * 10n ** BigInt(exponent)
+        : next / 10n ** BigInt(-exponent);
+    const formatted = formatTemporalStep(type, unscaled, step, BigInt(base));
+    if (formatted !== undefined) input.value = formatted;
+  } else {
+    const number = Number(`${next}e${exponent}`);
+    if (Number.isFinite(number)) input.value = String(number);
+  }
 }
 
 function patternMismatch(input: Input): boolean {
@@ -250,6 +332,12 @@ export function installInputValidity(
   symbols: typeof HappyDom.PropertySymbol,
 ): void {
   const inputPrototype = view.HTMLInputElement.prototype;
+  inputPrototype.stepUp = function (count = 1) {
+    stepInput(this, count | 0, view);
+  };
+  inputPrototype.stepDown = function (count = 1) {
+    stepInput(this, -(count | 0), view);
+  };
   const value = Object.getOwnPropertyDescriptor(inputPrototype, 'value')!;
   const cleanRangeValues = new WeakMap<HappyDom.Element, string>();
   const cloneNode = inputPrototype[symbols.cloneNode];
@@ -278,7 +366,8 @@ export function installInputValidity(
           ? cleanRangeValues.get(this[symbols.proxy] ?? this)
           : undefined;
       const current = clean ?? raw;
-      if (this.type === 'url') return sanitizeURL(current);
+      if (this.type === 'url' || this.type === 'email')
+        return sanitizeAddress(current, this.type === 'email' && this.multiple);
       if (this.type === 'number' && readNumber(current) === undefined)
         return '';
       const temporal = temporalInput(this.type);
@@ -296,8 +385,11 @@ export function installInputValidity(
           : rangeValue(this, text);
         return;
       }
-      if (type === 'url') {
-        const sanitized = sanitizeURL(String(next ?? ''));
+      if (type === 'url' || type === 'email') {
+        const sanitized = sanitizeAddress(
+          String(next ?? ''),
+          type === 'email' && this.multiple,
+        );
         value.set!.call(this, sanitized);
         this[symbols.value] = sanitized;
         return;
