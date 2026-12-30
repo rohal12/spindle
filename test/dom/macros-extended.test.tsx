@@ -146,7 +146,7 @@ describe('extended macro components', () => {
       const el = renderPassage('{type 1ms}{$name}{/type}');
       const inner = () =>
         el.querySelector('.macro-type-inner') as HTMLElement | null;
-      expect(inner()!.style.visibility).toBe('hidden');
+      expect(inner()!.style.opacity).toBe('0');
       await act(async () => {
         useStoryStore.getState().setVariable('name', 'Hello');
       });
@@ -156,7 +156,7 @@ describe('extended macro components', () => {
         });
       }
       expect(inner()!.textContent).toBe('Hello');
-      expect(inner()!.style.visibility).toBe('visible');
+      expect(inner()!.style.opacity).toBe('');
       expect(el.querySelector('.macro-type-done')).not.toBeNull();
     });
   });

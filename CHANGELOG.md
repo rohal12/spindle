@@ -23,6 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Headless media queries preserve nested conditions and ignore malformed alternatives (#1177).
+- Packaged checkboxes dispatch browser-compatible input and change events. Packaged forms validate decimal steps, HTML patterns, and date bounds, and restore authored output defaults on reset (#1178–#1181, #1183).
+- The typewriter skips hidden text when pacing visible characters (#1182).
+
 - Formatting preserves Markdown code-span whitespace inside HTML blocks (#1165).
 - Packaged play loads local browser JavaScript modules as ESM and exposes live nested iframe windows (#1166, #1169).
 - Packaged reset buttons use their current form owner. Radio checks and remembered field names update when form IDs change ownership, and validation eligibility accounts for disabled fieldsets and datalists (#1167, #1168, #1171, #1172).

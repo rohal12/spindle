@@ -72,65 +72,75 @@ const mediaTypeIdentifier = new RegExp(cssIdentifier, 'y');
 const mediaTypes = new Set(['all', 'screen', 'print']);
 const reservedMediaTypes = new Set(['not', 'only', 'and', 'or']);
 
-function mediaTypeName(identifier: string): string {
-  return identifier
-    .replace(new RegExp(identifierEscape, 'g'), (escape: string) => {
-      const value = escape.slice(1);
-      const code = /^[\da-f]/i.test(value) ? parseInt(value, 16) : NaN;
-      if (Number.isNaN(code)) return value;
-      // Known media names and keywords consist entirely of ASCII letters.
-      return code > 0 && code < 128 ? String.fromCharCode(code) : '\uFFFD';
-    })
-    .toLowerCase();
+type MediaTest = () => boolean | undefined;
+
+function negateMedia(test: MediaTest): MediaTest {
+  return () => {
+    const result = test();
+    return result === undefined ? undefined : !result;
+  };
 }
 
-function normalizeMediaTypes(media: string): string {
-  const alternatives: Node[][] = [[]];
-  for (const node of valueParser(media).nodes) {
-    if (node.type === 'div' && node.value === ',') alternatives.push([]);
-    else alternatives[alternatives.length - 1]!.push(node);
-  }
-  return alternatives
-    .map((nodes) => {
-      const tokens = nodes.filter(
-        ({ type }) => type !== 'comment' && type !== 'space',
-      );
-      const modifier = tokens[0]?.value.toLowerCase();
-      const offset = modifier === 'not' || modifier === 'only' ? 1 : 0;
-      const type = tokens[offset];
-      if (type?.type !== 'word') return valueParser.stringify(nodes);
-      // A hex escape can consume whitespace and span several value tokens.
-      mediaTypeIdentifier.lastIndex = type.sourceIndex;
-      const match = mediaTypeIdentifier.exec(media);
-      const end = mediaTypeIdentifier.lastIndex;
-      if (!match || end < type.sourceEndIndex) return 'not all';
-      const name = mediaTypeName(match[0]);
-      if (mediaTypes.has(name)) {
-        const prefix = offset ? `${modifier} ` : '';
-        const last = nodes[nodes.length - 1]!;
-        return prefix + name + media.slice(end, last.sourceEndIndex);
-      }
-      // Negation applies only to a valid alternative. Unknown types match
-      // nothing, including when followed by a valid chain of conditions.
-      const conditions = tokens
-        .slice(offset + 1)
-        .filter((node) => node.sourceIndex >= end);
-      const validConditions =
-        conditions.length % 2 === 0 &&
-        conditions.every((node, i) =>
-          i % 2 === 0
-            ? node.type === 'word' && node.value.toLowerCase() === 'and'
-            : node.type === 'function' &&
-              (node.value.toLowerCase() !== 'url' ||
-                node.nodes[0]?.type === 'string'),
-        );
-      return modifier === 'not' &&
-        !reservedMediaTypes.has(name) &&
-        validConditions
-        ? 'all'
-        : 'not all';
-    })
-    .join(',');
+function combineMedia(tests: MediaTest[], operator: 'and' | 'or'): MediaTest {
+  return () => {
+    let unknown = false;
+    for (const test of tests) {
+      const result = test();
+      if (result === (operator === 'or')) return result;
+      if (result === undefined) unknown = true;
+    }
+    return unknown ? undefined : operator === 'and';
+  };
+}
+
+const discreteMediaValues = new Map<string, readonly string[]>([
+  ['orientation', ['portrait', 'landscape']],
+  ['prefers-color-scheme', ['light', 'dark']],
+  ['prefers-reduced-motion', ['no-preference', 'reduce']],
+  ['forced-colors', ['none', 'active']],
+  ['hover', ['none', 'hover']],
+  ['any-hover', ['none', 'hover']],
+  ['pointer', ['none', 'coarse', 'fine']],
+  ['any-pointer', ['none', 'coarse', 'fine']],
+  [
+    'display-mode',
+    [
+      'browser',
+      'minimal-ui',
+      'standalone',
+      'fullscreen',
+      'picture-in-picture',
+      'window-controls-overlay',
+      'tabbed',
+    ],
+  ],
+]);
+const mediaNumber = String.raw`[+-]?(?:\d*\.\d+|\d+)(?:e[+-]?\d+)?`;
+const mediaLength = new RegExp(`^(${mediaNumber})([a-z]*)$`, 'i');
+const mediaLengthUnits = new Set(
+  'px em rem vw vh vmin vmax cm mm in pt pc q'.split(' '),
+);
+const mediaRatio = new RegExp(
+  `^(${mediaNumber})(?:\\s*/\\s*(${mediaNumber}))?$`,
+  'i',
+);
+const mediaComparison = String.raw`[<>]=?|=`;
+const mediaRange = new RegExp(
+  `^(?:(\\S+?)\\s*(${mediaComparison})\\s*)?(width|height)(?:\\s*(${mediaComparison})\\s*(\\S+))?$`,
+  'i',
+);
+
+function mediaLengthValue(text: string): string | undefined {
+  const match = mediaLength.exec(text.toLowerCase());
+  if (!match) return;
+  const number = Number(match[1]);
+  const unit = match[2]!;
+  if (!Number.isFinite(number)) return;
+  if (number === 0)
+    return unit && !mediaLengthUnits.has(unit) ? undefined : '0px';
+  return mediaLengthUnits.has(unit)
+    ? `${number}${unit === 'q' ? 'Q' : unit}`
+    : undefined;
 }
 
 function parseMediaQueries(
@@ -138,16 +148,180 @@ function parseMediaQueries(
   view: NonNullable<Document['defaultView']>,
   media: string,
 ) {
-  // Media queries use the initial font size. Asking Happy DOM for the
-  // computed root size would reenter the cascade.
-  const queries = parser.parse({
-    window: view as unknown as BrowserWindow,
-    mediaQuery: normalizeMediaTypes(media),
-    rootFontSize: 16,
+  // Delegate individual features and known types to Happy DOM. It cannot
+  // parse logical groups or distinguish invalid syntax from false conditions.
+  const parseFeature = (source = '') =>
+    parser.parse({
+      window: view as unknown as BrowserWindow,
+      mediaQuery: source,
+      // A computed root font size would reenter the stylesheet cascade.
+      rootFontSize: 16,
+    })[0]!;
+  const unknown: MediaTest = () => undefined;
+
+  function featureTest(name: string, value: string | undefined): MediaTest {
+    if (value === undefined) {
+      if (name === 'width') return () => view.innerWidth !== 0;
+      if (name === 'height') return () => view.innerHeight !== 0;
+      if (name === 'aspect-ratio' || discreteMediaValues.has(name)) {
+        const item = parseFeature(`(${name})`);
+        return () => item.matches();
+      }
+      return unknown;
+    }
+    if (/^(?:(?:min|max)-)?(?:width|height)$/.test(name)) {
+      const length = mediaLengthValue(value);
+      if (length === undefined) return unknown;
+      const item = parseFeature();
+      item.rules.push({ name, value: length });
+      return () => item.matches();
+    }
+    if (/^(?:(?:min|max)-)?aspect-ratio$/.test(name)) {
+      const ratio = mediaRatio.exec(value);
+      if (!ratio || Number(ratio[1]) < 0 || Number(ratio[2]) < 0)
+        return unknown;
+      const limit = Number(ratio[1]) / Number(ratio[2] ?? 1);
+      return () => {
+        const actual = view.innerWidth / view.innerHeight;
+        if (name === 'min-aspect-ratio') return actual >= limit;
+        if (name === 'max-aspect-ratio') return actual <= limit;
+        return actual === limit;
+      };
+    }
+    const keyword = cssUnescape(value).toLowerCase();
+    if (!discreteMediaValues.get(name)?.includes(keyword)) return unknown;
+    if (name === 'orientation')
+      return () =>
+        keyword ===
+        (view.innerWidth > view.innerHeight ? 'landscape' : 'portrait');
+    const item = parseFeature(`(${name}: ${keyword})`);
+    return () => item.matches();
+  }
+
+  function rangeTest(source: string): MediaTest | undefined {
+    const match = mediaRange.exec(source.toLowerCase());
+    if (!match) return;
+    const [, left, before, dimension, after, right] = match;
+    if (!before && !after) return;
+    if (before && after && (before[0] !== after[0] || before === '='))
+      return unknown;
+    const first = left && mediaLengthValue(left);
+    const last = right && mediaLengthValue(right);
+    if ((before && !first) || (after && !last)) return unknown;
+    const item = parseFeature();
+    if (before === '=' || after === '=') {
+      item.rules.push({ name: dimension!, value: (first || last)! });
+    } else {
+      item.ranges.push({
+        type: dimension!,
+        before: before && first ? { operator: before, value: first } : null,
+        after: after && last ? { operator: after, value: last } : null,
+      });
+    }
+    return () => item.matches();
+  }
+
+  function inParens(term: Node): MediaTest {
+    if (!isConditionTerm(term) || term.value) return unknown;
+    const parts = cssTokens(term.nodes);
+    const [name, separator, value] = parts;
+    const feature = cssKeyword(name);
+    if (feature && parts.length === 1 && !/[<>=]/.test(feature))
+      return featureTest(feature, undefined);
+    if (
+      feature &&
+      separator?.type === 'div' &&
+      separator.value === ':' &&
+      value &&
+      parts
+        .slice(2)
+        .every(
+          (part) =>
+            part.type === 'word' || (part.type === 'div' && part.value === '/'),
+        )
+    )
+      return featureTest(
+        feature,
+        parts
+          .slice(2)
+          .map((part) => part.value)
+          .join(' '),
+      );
+    const source = term.nodes
+      .map((node) =>
+        node.type === 'comment' ? ' ' : valueParser.stringify(node),
+      )
+      .join('')
+      .trim();
+    // General-enclosed syntax is unknown, even when negated.
+    return rangeTest(source) ?? condition(parts) ?? unknown;
+  }
+
+  function condition(terms: Node[], allowOr = true): MediaTest | undefined {
+    const [first, second] = terms;
+    if (!first) return;
+    if (cssKeyword(first) === 'not') {
+      if (terms.length === 2 && isConditionTerm(second))
+        return negateMedia(inParens(second));
+      return;
+    }
+    if (!isConditionTerm(first)) return;
+    if (terms.length === 1) return inParens(first);
+    const operator = cssKeyword(second);
+    if (operator !== 'and' && !(allowOr && operator === 'or')) return;
+    const operands = conditionOperands(terms, operator);
+    return operands && combineMedia(operands.map(inParens), operator);
+  }
+
+  function alternative(terms: Node[]): MediaTest | undefined {
+    const [first, second] = terms;
+    const modifier = cssKeyword(first);
+    const offset = modifier === 'not' || modifier === 'only' ? 1 : 0;
+    const type = offset ? second : first;
+    if (type?.type !== 'word') return condition(terms);
+    // A hex escape can consume whitespace and span several value tokens.
+    mediaTypeIdentifier.lastIndex = type.sourceIndex;
+    const match = mediaTypeIdentifier.exec(media);
+    const end = mediaTypeIdentifier.lastIndex;
+    if (!match || end < type.sourceEndIndex) return;
+    const name = cssUnescape(match[0]).toLowerCase();
+    if (reservedMediaTypes.has(name)) return;
+    const rest = terms
+      .slice(offset + 1)
+      .filter((term) => term.sourceIndex >= end);
+    const item = mediaTypes.has(name) ? parseFeature(name) : undefined;
+    const test = () => item?.matches() ?? false;
+    let result: MediaTest = test;
+    if (rest.length) {
+      if (cssKeyword(rest[0]) !== 'and') return;
+      const afterType = condition(rest.slice(1), false);
+      if (!afterType || !isConditionTerm(rest[1])) return;
+      result = combineMedia([test, afterType], 'and');
+    }
+    return modifier === 'not' ? negateMedia(result) : result;
+  }
+
+  const alternatives: Node[][] = [[]];
+  const nodes = cssTokens(valueParser(media).nodes);
+  if (!nodes.length) return { matches: () => true, media: '' };
+  for (const node of nodes) {
+    if (node.type === 'div' && node.value === ',') alternatives.push([]);
+    else alternatives[alternatives.length - 1]!.push(node);
+  }
+  const queries = alternatives.map((terms) => {
+    const test = alternative(terms);
+    const source = test
+      ? media.slice(
+          terms[0]!.sourceIndex,
+          terms[terms.length - 1]!.sourceEndIndex,
+        )
+      : 'not all';
+    return { test, source };
   });
-  // Happy DOM represents unrecognized alternatives as empty queries, which
-  // would otherwise match every viewport. An entirely empty list still matches.
-  return media.trim() ? queries.filter((query) => query.toString()) : queries;
+  return {
+    matches: () => queries.some(({ test }) => test?.() === true),
+    media: queries.map(({ source }) => source).join(', '),
+  };
 }
 
 export function stylesheetMediaMatches(doc: Document, media: string): boolean {
@@ -155,7 +329,7 @@ export function stylesheetMediaMatches(doc: Document, media: string): boolean {
   if (!media || !view) return true;
   const parser = headlessMediaParsers.get(doc);
   if (!parser) return view.matchMedia(media).matches;
-  return parser(media).some((query) => query.matches());
+  return parser(media).matches();
 }
 
 export function installHeadlessMediaQueries(
@@ -172,12 +346,10 @@ export function installHeadlessMediaQueries(
     const source = String(media);
     const list: MediaQueryList = native(source);
     let queries: ReturnType<typeof parseMediaQueries> | undefined;
-    Object.defineProperty(list, 'matches', {
-      configurable: true,
-      get() {
-        queries ??= parse(source);
-        return queries.some((query) => query.matches());
-      },
+    const parsed = () => (queries ??= parse(source));
+    Object.defineProperties(list, {
+      matches: { configurable: true, get: () => parsed().matches() },
+      media: { configurable: true, get: () => parsed().media },
     });
 
     // Use one baseline per list. Happy DOM installs a resize callback with
@@ -341,6 +513,37 @@ function cssTokens(nodes: Node[]): Node[] {
   return nodes.filter(
     (node) => node.type !== 'space' && node.type !== 'comment',
   );
+}
+
+function cssKeyword(node: Node | undefined): string | undefined {
+  return node?.type === 'word'
+    ? cssUnescape(node.value).toLowerCase()
+    : undefined;
+}
+
+function isConditionTerm(
+  node: Node | undefined,
+): node is Extract<Node, { type: 'function' }> {
+  return (
+    node?.type === 'function' &&
+    !node.unclosed &&
+    // Unquoted url() is a dedicated token, not a general-enclosed function.
+    (node.value.toLowerCase() !== 'url' || node.nodes[0]?.type === 'string')
+  );
+}
+
+function conditionOperands(
+  terms: Node[],
+  operator: 'and' | 'or',
+): Node[] | undefined {
+  if (
+    terms.length % 2 === 0 ||
+    !terms.every((term, index) =>
+      index % 2 === 0 ? isConditionTerm(term) : cssKeyword(term) === operator,
+    )
+  )
+    return;
+  return terms.filter((_, index) => index % 2 === 0);
 }
 
 function rebaseUrls(source: string, base: URL): string {
@@ -650,32 +853,21 @@ function supportsCondition(
       terms.some((term) => term.type === 'div' && term.value === ':')
     )
       return matchesDeclaration(probe, valueParser.stringify(nodes));
-    if (first?.type === 'word' && first.value.toLowerCase() === 'not') {
+    if (cssKeyword(first) === 'not') {
       return (
-        terms.length === 2 &&
-        second?.type === 'function' &&
-        !second.unclosed &&
-        !evaluate([second])
+        terms.length === 2 && isConditionTerm(second) && !evaluate([second])
       );
     }
-    if (terms.length === 1 && first?.type === 'function' && !first.unclosed) {
+    if (terms.length === 1 && isConditionTerm(first)) {
       if (first.value === '') return evaluate(first.nodes);
       if (first.value.toLowerCase() === 'selector')
         return matchesSelectorSupport(first.nodes);
       return false;
     }
-    const operator = second?.type === 'word' && second.value.toLowerCase();
+    const operator = cssKeyword(second);
     if (operator !== 'and' && operator !== 'or') return false;
-    if (
-      terms.length % 2 === 0 ||
-      !terms.every((term, index) =>
-        index % 2 === 0
-          ? term.type === 'function' && !term.unclosed
-          : term.type === 'word' && term.value.toLowerCase() === operator,
-      )
-    )
-      return false;
-    const operands = terms.filter((_, index) => index % 2 === 0);
+    const operands = conditionOperands(terms, operator);
+    if (!operands) return false;
     return operator === 'and'
       ? operands.every((term) => evaluate([term]))
       : operands.some((term) => evaluate([term]));

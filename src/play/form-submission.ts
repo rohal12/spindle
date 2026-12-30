@@ -10,6 +10,7 @@ import {
   validateSubmitter,
   type Submitter,
 } from './form-data';
+import { installInputValidity } from './input-validity';
 import { radioGroup } from './radio-group';
 
 type Frame = HappyDom.IBrowserFrame;
@@ -465,6 +466,7 @@ export async function installFormSubmission(
   const button = view.HTMLButtonElement.prototype;
   const select = view.HTMLSelectElement.prototype;
   const textarea = view.HTMLTextAreaElement.prototype;
+  installInputValidity(view, symbols);
   const validity = view.ValidityState.prototype;
   const valueMissing = Object.getOwnPropertyDescriptor(
     validity,
@@ -613,6 +615,13 @@ export async function installFormSubmission(
     submit(this);
   };
 
+  function notifyCheckedness(control: HappyDom.HTMLInputElement) {
+    control.dispatchEvent(
+      new view.Event('input', { bubbles: true, composed: true }),
+    );
+    control.dispatchEvent(new view.Event('change', { bubbles: true }));
+  }
+
   const element = view.HTMLElement.prototype;
   for (const control of [button, input]) {
     control.click = function (this: Submitter) {
@@ -655,22 +664,36 @@ export async function installFormSubmission(
           this.isConnected &&
           this.type === 'radio'
         ) {
-          this.dispatchEvent(
-            new view.Event('input', { bubbles: true, composed: true }),
-          );
-          this.dispatchEvent(new view.Event('change', { bubbles: true }));
+          notifyCheckedness(this);
         }
         return allowed;
       }
-      if (
-        this.type !== 'submit' &&
-        this.type !== 'image' &&
-        this.type !== 'reset'
-      )
-        return dispatchEvent.call(this, event);
+      const checkbox =
+        this instanceof view.HTMLInputElement && this.type === 'checkbox'
+          ? this
+          : undefined;
+      const wasChecked = checkbox?.checked;
+      const wasIndeterminate = checkbox?.indeterminate;
+      if (checkbox) {
+        checkbox.checked = !wasChecked;
+        checkbox.indeterminate = false;
+      }
 
       const allowed = element.dispatchEvent.call(this, event);
-      if (!allowed || isDisabledControl(this)) return allowed;
+      if (!allowed) {
+        if (checkbox?.type === 'checkbox') {
+          checkbox.checked = wasChecked!;
+          checkbox.indeterminate = wasIndeterminate!;
+        } else if (checkbox?.type === 'radio') {
+          checkbox.checked = false;
+        }
+        return false;
+      }
+      if (this.type === 'checkbox' || this.type === 'radio') {
+        if (checkbox?.isConnected) notifyCheckedness(checkbox);
+        return true;
+      }
+      if (isDisabledControl(this)) return true;
       const form = this.form;
       if (!form) return allowed;
       const type = this.type; // A click listener can change the control type.

@@ -363,7 +363,7 @@ it.each([false, true])(
   },
 );
 
-it('keeps shadow text clipped when the revealed prefix has no boxes (#1170)', async () => {
+it('skips hidden shadow text when pacing and clipping the typewriter (#1182)', async () => {
   await page.clock.install();
   await boot({
     StoryInterface: '{passage}',
@@ -371,7 +371,7 @@ it('keeps shadow text clipped when the revealed prefix has no boxes (#1170)', as
       customElements.define('typed-title', class extends HTMLElement {
         constructor() {
           super();
-          this.attachShadow({ mode: 'open' }).innerHTML = '<span hidden>H</span>AB';
+          this.attachShadow({ mode: 'open' }).innerHTML = '<span hidden>Hidden before text</span><span style="visibility:hidden">Invisible</span>AB';
         }
       });
     {/do}`,
@@ -381,10 +381,13 @@ it('keeps shadow text clipped when the revealed prefix has no boxes (#1170)', as
   await page.clock.runFor(1_100);
   const inner = page.locator('.macro-type-inner');
   expect(await inner.getAttribute('data-type-revealed')).toBe('1');
-  expect(await inner.evaluate((el) => getComputedStyle(el).clipPath)).toBe(
-    'inset(0px 100% 0px 0px)',
+  expect(await inner.evaluate((el) => getComputedStyle(el).clipPath)).toMatch(
+    /^path\(/,
   );
-  expect((await page.evaluate(() => Story.observe())).text).toBe('');
+  expect((await page.evaluate(() => Story.observe())).text).toBe('A');
+  await page.clock.runFor(1_000);
+  expect(await inner.getAttribute('data-type-revealed')).toBeNull();
+  expect((await page.evaluate(() => Story.observe())).text).toBe('AB');
 });
 
 it('observes text and controls after their transparent parent becomes visible (#907)', async () => {

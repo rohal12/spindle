@@ -232,6 +232,108 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
     }
   });
 
+  it.each([
+    {
+      name: 'numeric steps and bases (#1179)',
+      cases: [
+        ['number', { min: '0.1', step: '0.2' }, '0.3', []],
+        ['number', { step: '0.1' }, '0.3', []],
+        ['number', { min: '', step: '0.1' }, '-0.3', []],
+        ['number', { value: '0.1', step: '0.2' }, '0.4', ['stepMismatch']],
+        ['number', { value: '0.1', step: '0.2' }, '0.5', []],
+        ['number', { step: '0' }, '0.3', ['stepMismatch']],
+        ['number', { step: '0' }, '', []],
+        ['number', { step: 'any' }, '0.3', []],
+        ['number', { min: '-2e-1', step: '1e-1' }, '-1e-1', []],
+        ['number', {}, '1.', []],
+        ['number', { required: '' }, '+1', ['valueMissing']],
+        ['range', { min: '0.1', step: '0.2' }, '0.3', []],
+      ],
+    },
+    {
+      name: 'HTML patterns (#1180)',
+      cases: [
+        ['text', { pattern: '[[A-Z]&&[^AEIOU]]+' }, 'BCD', []],
+        ['text', { pattern: '[[A-Z]&&[^AEIOU]]+' }, 'BAC', ['patternMismatch']],
+        ['text', { pattern: 'a|ab' }, 'ab', []],
+        ['text', { pattern: 'a|ab' }, 'abc', ['patternMismatch']],
+        ['text', { pattern: '[' }, 'BCD', []],
+        ['text', { pattern: '' }, 'BCD', ['patternMismatch']],
+        ['text', { pattern: '' }, '', []],
+        ['number', { pattern: '[a-z]+' }, '123', []],
+        [
+          'email',
+          { multiple: '', pattern: '.+@example[.]com' },
+          'a@example.com, b@example.com',
+          [],
+        ],
+        [
+          'email',
+          { multiple: '', pattern: '.+@example[.]com' },
+          'a@example.com, b@example.net',
+          ['patternMismatch'],
+        ],
+      ],
+    },
+    {
+      name: 'date bounds (#1181)',
+      cases: [
+        ['date', { max: '2026-12-31' }, '2027-01-01', ['rangeOverflow']],
+        ['date', { min: '2026-01-02' }, '2026-01-01', ['rangeUnderflow']],
+        ['date', { min: '2026-01-02', max: '2026-12-31' }, '2026-12-31', []],
+        ['date', { min: '2026-01-02', max: '2026-12-31' }, '2026-01-02', []],
+        ['date', { min: '2026-02-29', max: 'invalid' }, '2026-01-01', []],
+        ['date', { max: '10000-01-01' }, '2027-01-01', []],
+        ['date', { max: '10000-01-01' }, '10000-01-02', ['rangeOverflow']],
+        ['date', { min: '0096-03-01' }, '0096-02-29', ['rangeUnderflow']],
+        ['date', { min: '2026-01-02' }, '', []],
+      ],
+    },
+  ])('applies $name to validity and submission', async ({ cases }) => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        Start: '<div id="forms"></div>',
+        StoryInit: `{do}Story.on('passagerender', (name, element) => {
+          const result = ${JSON.stringify(cases)}.map(([type, attributes, value]) => {
+            const form = document.createElement('form');
+            const input = document.createElement('input');
+            input.type = type;
+            for (const [name, attribute] of Object.entries(attributes))
+              input.setAttribute(name, attribute);
+            input.value = value;
+            form.append(input);
+            element.querySelector('#forms').append(form);
+            let submitted = false;
+            form.addEventListener('submit', event => {
+              submitted = true;
+              event.preventDefault();
+            });
+            const flags = ['badInput', 'stepMismatch', 'patternMismatch', 'rangeUnderflow', 'rangeOverflow', 'valueMissing']
+              .filter(flag => input.validity[flag]);
+            const controlValid = input.checkValidity();
+            const formValid = form.checkValidity();
+            form.requestSubmit();
+            form.remove();
+            return [flags, input.validity.valid, controlValid, formValid, submitted];
+          });
+          Story.set('result', result);
+        });{/do}`,
+      }),
+    });
+    try {
+      expect(await session.get(['result'])).toEqual({
+        result: cases.map(([, , , flags]) => {
+          const valid = (flags as string[]).length === 0;
+          return [flags, valid, valid, valid, valid];
+        }),
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
   it('exposes the requestSubmit submitter to FormData and respects cancellation (#1112)', async () => {
     const session = await openPlaySession({
       trusted: true,
@@ -1380,6 +1482,66 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
     }
   });
 
+  it('activates shadow checkboxes with browser event flags (#1178)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        Start: `<div id="host"></div>`,
+        StoryInit: `{do}Story.on('passagerender', (name, element) => {
+          const host = element.querySelector('#host');
+          const shadow = host.attachShadow({ mode: 'open' });
+          shadow.innerHTML = '<input type="checkbox">';
+          const checkbox = shadow.querySelector('input');
+          const state = () => [checkbox.checked, checkbox.indeterminate];
+          const result = [];
+          for (const [scope, target] of [['inside', shadow], ['outside', host]]) {
+            for (const type of ['input', 'change']) {
+              target.addEventListener(type, event => result.push([
+                scope, event.type, event.bubbles, event.cancelable, event.composed,
+                event.composedPath().includes(checkbox),
+              ]));
+            }
+          }
+          checkbox.indeterminate = true;
+          checkbox.addEventListener('click', event => {
+            result.push(state());
+            event.preventDefault();
+          }, { once: true });
+          checkbox.click();
+          result.push(state());
+          checkbox.click();
+          result.push(state());
+          checkbox.remove();
+          checkbox.click();
+          result.push(state());
+          checkbox.type = 'text';
+          shadow.append(checkbox);
+          checkbox.addEventListener('click', () => { checkbox.type = 'checkbox'; }, { once: true });
+          checkbox.click();
+          result.push(state());
+          Story.set('result', result);
+        });{/do}`,
+      }),
+    });
+    try {
+      expect(await session.get(['result'])).toEqual({
+        result: [
+          [true, false],
+          [false, true],
+          ['inside', 'input', true, false, true, true],
+          ['outside', 'input', true, false, true, true],
+          ['inside', 'change', true, false, false, true],
+          [true, false],
+          [false, false],
+          [false, false],
+        ],
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
   it('groups radios by form owner and preserves selection across clicks and resets (#1154–#1156)', async () => {
     const session = await openPlaySession({
       trusted: true,
@@ -1866,6 +2028,61 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           2,
           false,
           ['e'],
+        ],
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('resets authored output values and restores default mode (#1183)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        Start: `<form id="order">
+          <output name="subtotal"><b>0.00</b></output>
+          <button type="reset">Reset</button>
+        </form><output form="order">External</output>`,
+        StoryInit: `{do}Story.on('passagerender', (name, element) => {
+          const form = element.querySelector('form');
+          const [output, external] = element.querySelectorAll('output');
+          const reset = form.querySelector('button');
+          const state = () => [output.value, output.defaultValue, external.value];
+          const result = [state()];
+          reset.click();
+          result.push(output.firstElementChild?.localName);
+          output.value = '12.00';
+          external.value = 'Changed';
+          form.addEventListener('reset', event => event.preventDefault(), { once: true });
+          reset.click();
+          result.push(state());
+          reset.click();
+          result.push(state());
+          output.textContent = '2.00';
+          output.value = '15.00';
+          result.push(state());
+          output.defaultValue = '3.00';
+          result.push(state());
+          reset.click();
+          result.push(state());
+          output.defaultValue = '4.00';
+          result.push(state());
+          Story.set('result', result);
+        });{/do}`,
+      }),
+    });
+    try {
+      expect(await session.get(['result'])).toEqual({
+        result: [
+          ['0.00', '0.00', 'External'],
+          'b',
+          ['12.00', '0.00', 'Changed'],
+          ['0.00', '0.00', 'External'],
+          ['15.00', '2.00', 'External'],
+          ['15.00', '3.00', 'External'],
+          ['3.00', '3.00', 'External'],
+          ['4.00', '4.00', 'External'],
         ],
       });
     } finally {

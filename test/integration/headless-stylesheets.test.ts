@@ -785,6 +785,70 @@ it('matches media alternatives in story scripts and updates live query lists (#1
   }
 });
 
+it('preserves grouped media conditions and discards malformed alternatives (#1177)', async () => {
+  const grouped = '((min-width: 1px) and (orientation: landscape))';
+  const malformed =
+    'screen and (min-width: 1000px) or (orientation: landscape)';
+  const session = await openPlaySession({
+    trusted: true,
+    html: html(`<style>
+      @media ${grouped} { :root { --initial-score: 12; } .secret { display: none; } }
+      @media ${malformed} { :root { --initial-score: 99; } }
+    </style>
+    <script>
+      window.happyDOM.setViewport({ width: 600, height: 400 });
+      window.groupedMedia = matchMedia(${JSON.stringify(grouped)});
+      window.matches = [
+        groupedMedia.matches,
+        matchMedia(${JSON.stringify(malformed)}).matches,
+        matchMedia('${malformed}, ${grouped}').matches,
+        matchMedia('screen and ((max-width: 0px) or (orientation: landscape))').matches,
+        matchMedia('not ((width) and (height) or (orientation: landscape))').matches,
+        matchMedia('not (orientation: portrait) and (width)').matches,
+        matchMedia('not ((max-width: 0px) or (orientation: portrait))').matches,
+        matchMedia('(width) junk').matches,
+        matchMedia('(100px < width > 200px)').matches,
+        matchMedia('not (orientation: sideways)').matches,
+        matchMedia('not (width: 1px: 2px)').matches,
+        matchMedia('not (min-width)').matches,
+        matchMedia('(min-width/**/: 1px)').matches,
+        matchMedia('(599.5px < width <= 600px)').matches,
+        matchMedia('(width>=600px)').matches,
+        matchMedia('(width = 600px)').matches,
+      ];
+    </script>`).replace(
+      '$score =',
+      '$media = window.groupedMedia.media\n$matches = window.matches\n$score =',
+    ),
+  });
+  try {
+    expect((await session.observe()).text).toBe('Score: 12 / 12');
+    expect(await session.get(['matches', 'media'])).toEqual({
+      matches: [
+        true,
+        false,
+        true,
+        true,
+        false,
+        false,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        true,
+        true,
+        true,
+      ],
+      media: grouped,
+    });
+  } finally {
+    await session.close();
+  }
+});
+
 it('treats unknown media types as false before applying negation (#1173)', async () => {
   const session = await openPlaySession({
     trusted: true,
