@@ -9,12 +9,14 @@ import {
   styleValue,
   type DetailsSummaries,
 } from '../utils/element-visibility';
+import { hasHeadlessStylesheetCollector } from '../utils/cascade-stylesheets';
 import {
   isFullyRevealed,
   revealedText,
   type TypeTextCache,
 } from '../utils/type-reveal';
 import { getAction } from '../action-registry';
+import { whiteSpaceCollapse } from '../utils/white-space';
 import { SvgInstances } from './svg-instances';
 
 /** Elements that start and end a line. */
@@ -65,16 +67,21 @@ const PLACEHOLDER_INPUT_TYPES = new Set([
 
 /** DOM hosts without computed inheritance still need native PRE defaults. */
 function effectiveWhiteSpace(el: Element, inherited?: string): string {
-  const collapse = styleValue(el, 'white-space-collapse');
-  const value = collapse || styleValue(el, 'white-space');
-  if (value && value !== 'inherit' && value !== 'unset')
-    return value === 'preserve' || value.startsWith('preserve ')
-      ? 'pre'
-      : value === 'preserve-breaks' || value.startsWith('preserve-breaks ')
-        ? 'pre-line'
-        : value === 'initial'
-          ? 'normal'
-          : value;
+  let value = styleValue(el, 'white-space-collapse');
+  // The headless cascade supplies the winning local declaration. Its
+  // inherited shorthand may disagree with the collapse mode of the parent.
+  if (
+    !value &&
+    !(el.isConnected && hasHeadlessStylesheetCollector(el.ownerDocument))
+  )
+    value = styleValue(el, 'white-space');
+  if (value) {
+    const collapse = whiteSpaceCollapse(value);
+    if (collapse === 'preserve') return 'pre';
+    if (collapse === 'preserve-breaks') return 'pre-line';
+    if (collapse === 'break-spaces') return collapse;
+    if (collapse !== 'unset') return 'normal';
+  }
   if (el.tagName === 'PRE' && !value) return 'pre';
   if (inherited !== undefined) return inherited;
   const parent = composedParent(el);

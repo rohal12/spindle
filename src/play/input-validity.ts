@@ -38,6 +38,8 @@ function sanitizeAddress(text: string, list: boolean): string {
 
 function sanitizeColor(text: string): string {
   if (/^#[0-9a-f]{6}$/i.test(text)) return text.toLowerCase();
+  // Chromium parses bare color names and hex values as exact tokens.
+  if (!text.includes('(') && text !== text.trim()) return '#000000';
   try {
     return new Color(text)
       .to('srgb')
@@ -381,7 +383,7 @@ function installValueConversions(view: HappyDom.BrowserWindow): void {
       set(this: Input, next: Date | null) {
         if (this.type !== 'time') return date.set!.call(this, next);
         let milliseconds = NaN;
-        if (next !== null) {
+        if (next != null) {
           try {
             milliseconds = Date.prototype.getTime.call(next);
           } catch {

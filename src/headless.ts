@@ -38,6 +38,7 @@ import {
   interceptStylesheetImports,
   installHeadlessCSSSupports,
   installHeadlessMediaQueries,
+  installHeadlessWhiteSpaceCascade,
   stylesheetMediaMatches,
   stylesheetSupportsMatches,
   updateRuleDeclarations,
@@ -332,6 +333,7 @@ async function honorStylesheetCascade(
         import(/* @vite-ignore */ computedStyleModule) as Promise<{
           default: {
             prototype: {
+              getComputedStyle(): unknown;
               getStyleSheets(
                 root: Document | ShadowRoot | null,
               ): CSSStyleSheet[];
@@ -379,6 +381,9 @@ async function honorStylesheetCascade(
         cssRules: matchingRules(options.cssRules),
       });
     };
+    await installHeadlessWhiteSpaceCascade(computedStyle.prototype, (element) =>
+      stylesheetDocuments.has(element.ownerDocument),
+    );
     return mediaQueryParser;
   })();
   const parser = await installStylesheetLookup;

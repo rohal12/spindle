@@ -11,6 +11,10 @@ export function setHeadlessStylesheetCollector(
   headlessCollectors.set(doc, collect);
 }
 
+export function hasHeadlessStylesheetCollector(doc: Document): boolean {
+  return headlessCollectors.has(doc);
+}
+
 /** Sheets to copy when reproducing the current cascade in an isolated tree. */
 export function cascadeStylesheets(root: StylesheetRoot): CSSStyleSheet[] {
   const collect = headlessCollectors.get(

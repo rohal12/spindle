@@ -598,8 +598,17 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           const invalidColor = paint.value;
           paint.value = 'rgb(1 2 3 / 50%)';
           const rgb = paint.value;
+          paint.value = ' red ';
+          const paddedColor = paint.value;
+          time.valueAsDate = undefined;
+          const clearedTime = time.value;
+          const invalidTemporal = ['275760-W38', '275760-10'].map((value, index) => {
+            const input = [week, month][index];
+            input.value = value;
+            return [input.value, Number.isNaN(input.valueAsNumber), input.valueAsDate];
+          });
           form.reset();
-          Story.set('result', [weeks, firstMonth, numeric, infinite, authored, submitted, valid, invalidColor, rgb, paint.value]);
+          Story.set('result', [weeks, firstMonth, numeric, infinite, authored, submitted, valid, invalidColor, rgb, paddedColor, clearedTime, invalidTemporal, paint.value]);
         });{/do}`,
       }),
     });
@@ -631,6 +640,12 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           true,
           '#000000',
           '#010203',
+          '#000000',
+          '',
+          [
+            ['', true, null],
+            ['', true, null],
+          ],
           '#ff0000',
         ],
       });
@@ -644,14 +659,24 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
       trusted: true,
       html: storyHtml({
         StoryVariables: '',
-        Start: `<style>.poem { white-space-collapse: preserve-breaks }</style>
+        Start: `<style>
+            .poem { white-space-collapse: preserve-breaks }
+            .prose { white-space-collapse: preserve }
+            .prose { white-space: normal }
+          </style>
           <p style="white-space-collapse: preserve">one    <b>two\nthree</b>   four</p>
-          <p class="poem">one    <b>two\nthree</b>   four</p>`,
+          <p class="poem">one    <b>two\nthree</b>   four</p>
+          <p style="white-space: normal; white-space-collapse: preserve">five    <b>six\nseven</b>   eight</p>
+          <p style="white-space-collapse: preserve; white-space: normal">nine    <b>ten\neleven</b></p>
+          <p style="white-space: pre !important; white-space-collapse: collapse">twelve    <b>thirteen\nfourteen</b></p>
+          <p class="prose">fifteen    <b>sixteen\nseventeen</b></p>`,
       }),
     });
     try {
       expect((await session.observe()).text).toBe(
-        'one    two\nthree   four\none two\nthree four',
+        'one    two\nthree   four\none two\nthree four\n' +
+          'five    six\nseven   eight\nnine ten eleven\n' +
+          'twelve    thirteen\nfourteen\nfifteen sixteen seventeen',
       );
     } finally {
       await session.close();
