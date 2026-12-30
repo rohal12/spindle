@@ -933,6 +933,8 @@ it('shares display capabilities and typed rounding between queries and styles (#
     ['not (overflow-block: optional-paged)', false],
     ['(width: calc(100vw * 1px / 1px))', true],
     ['(width: calc(800px * 800px / 800px))', true],
+    ['(width: calc(calc(800px * 1px) / 1px))', true],
+    ['(width: calc(max(800px * 1px) / 1px))', true],
     ['(width: calc(1600 * (1 / 2px) * 1px * 1px))', true],
     ['(width: max(400px * 2px / 1px, 600px))', true],
     ['not (width: calc(max(400px * 2px, 600px * 1px) / 1px))', false],

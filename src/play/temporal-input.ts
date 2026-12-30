@@ -3,7 +3,6 @@ const datePattern = /^(\d{4,}-\d{2})-(\d{2})$/;
 const timePattern = /^(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?$/;
 const weekPattern = /^(\d{4,})-W(\d{2})$/;
 const dayMilliseconds = 86_400_000n;
-export const lastTimeOfDay = dayMilliseconds - 1n;
 
 function month(value: string) {
   const [, yearText, monthText] = monthPattern.exec(value) ?? [];
@@ -66,11 +65,14 @@ function firstWeek(year: bigint): bigint {
 }
 
 const epochWeek = firstWeek(1970n);
+const firstDate = -epoch;
+const lastDate = 100_000_000n;
+const lastYear = 275760n;
 // The numeric stepping origin is January 1, three days into ISO week 1.
 export const emptyWeekValue = Number(epoch - epochWeek) / 7;
 
 const temporalTypes = new Map([
-  ['date', { parse: date, step: 1, scale: 1 }],
+  ['date', { parse: date, step: 1, scale: 1, min: firstDate, max: lastDate }],
   [
     'month',
     {
@@ -81,6 +83,8 @@ const temporalTypes = new Map([
       },
       step: 1,
       scale: 1,
+      min: (1n - 1970n) * 12n,
+      max: (lastYear - 1970n) * 12n + 8n,
     },
   ],
   [
@@ -98,9 +102,14 @@ const temporalTypes = new Map([
       },
       step: 1,
       scale: 1,
+      min: -epochWeek / 7n,
+      max: (epoch + lastDate - epochWeek) / 7n,
     },
   ],
-  ['time', { parse: time, step: 60, scale: 1000 }],
+  [
+    'time',
+    { parse: time, step: 60, scale: 1000, min: 0n, max: dayMilliseconds - 1n },
+  ],
   [
     'datetime-local',
     {
@@ -115,6 +124,8 @@ const temporalTypes = new Map([
       },
       step: 60,
       scale: 1000,
+      min: firstDate * dayMilliseconds,
+      max: lastDate * dayMilliseconds,
     },
   ],
 ]);

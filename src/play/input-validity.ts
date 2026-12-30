@@ -7,7 +7,6 @@ import {
 import {
   emptyWeekValue,
   formatTemporalStep,
-  lastTimeOfDay,
   sanitizeTemporalValue,
   temporalInput,
 } from './temporal-input';
@@ -74,6 +73,12 @@ function stepOffset(value: bigint, base: bigint, step: bigint): bigint {
   return (((value - base) % step) + step) % step;
 }
 
+function isStepMismatch(offset: bigint, step: bigint, temporal: boolean) {
+  if (temporal) return offset !== 0n;
+  const tolerance = 2n ** 24n;
+  return offset * tolerance > step && (step - offset) * tolerance > step;
+}
+
 function allowedStep(
   input: Input,
   temporal?: ReturnType<typeof temporalInput>,
@@ -102,13 +107,10 @@ function stepMismatch(input: Input): boolean | undefined {
   const {
     values: [current, start, increment],
   } = integerScale([value, base, step]);
-  const remainder = (current - start) % increment;
-  if (temporal) return remainder !== 0n;
-  const distance = remainder < 0n ? -remainder : remainder;
-  const tolerance = 2n ** 24n;
-  return (
-    distance * tolerance > increment &&
-    (increment - distance) * tolerance > increment
+  return isStepMismatch(
+    stepOffset(current, start, increment),
+    increment,
+    !!temporal,
   );
 }
 
@@ -145,8 +147,9 @@ function stepInput(
   count: number,
   view: HappyDom.BrowserWindow,
 ): void {
+  const { type } = input;
+  const temporal = temporalInput(type);
   const parse = constraintParser(input);
-  const temporal = temporalInput(input.type);
   const step = allowedStep(input, temporal);
   if (!parse || step === undefined)
     throw new view.DOMException(
@@ -156,49 +159,52 @@ function stepInput(
 
   const minimum = parse(input.min);
   const base = minimum ?? parse(input.defaultValue) ?? 0;
-  const min =
-    minimum ??
-    (input.type === 'range' || input.type === 'time' ? 0 : undefined);
+  const min = minimum ?? temporal?.min ?? (type === 'range' ? 0 : undefined);
   const max =
-    parse(input.max) ??
-    (input.type === 'range'
-      ? 100
-      : input.type === 'time'
-        ? lastTimeOfDay
-        : undefined);
+    parse(input.max) ?? temporal?.max ?? (type === 'range' ? 100 : undefined);
   if (min !== undefined && max !== undefined && min > max) return;
 
   const value = parse(input.value);
-  if (count === 0 && value !== undefined) return;
-  const initial = value ?? (input.type === 'week' ? emptyWeekValue : 0);
+  const initial = value ?? (type === 'week' ? emptyWeekValue : 0);
   const {
     exponent,
     values: [current, start, increment, lower, upper],
   } = integerScale([initial, base, step, min ?? 0, max ?? 0]);
   const offset = stepOffset(current, start, increment);
+  const first = lower + stepOffset(start, lower, increment);
+  const last = upper - stepOffset(upper, start, increment);
+  if (min !== undefined && max !== undefined && first > last) return;
+
+  // Snapping an off-step value in the requested direction consumes one step.
+  let remaining = count;
   let next = current;
-  if (count > 0) next += BigInt(count) * increment - offset;
-  if (count < 0) {
-    next += BigInt(count) * increment;
-    if (offset !== 0n) next += increment - offset;
+  if (isStepMismatch(offset, increment, !!temporal)) {
+    if (remaining > 0) {
+      next += increment - offset;
+      remaining--;
+    } else if (remaining < 0) {
+      next -= offset;
+      remaining++;
+    }
+  } else {
+    next += offset * 2n < increment ? -offset : increment - offset;
   }
-  if (min !== undefined && next < lower)
-    next = lower + stepOffset(start, lower, increment);
-  if (max !== undefined && next > upper)
-    next = upper - stepOffset(upper, start, increment);
-  if (min !== undefined && next < lower) return;
+  next += BigInt(remaining) * increment;
+  if (min !== undefined && next < lower) next = first;
+  if (max !== undefined && next > upper) next = last;
+  // Clamping may reverse a step when the current value is already out of range.
+  if (
+    value !== undefined &&
+    ((remaining > 0 && next < current) || (remaining < 0 && next > current))
+  )
+    return;
 
   if (temporal) {
     const unscaled =
       exponent >= 0
         ? next * 10n ** BigInt(exponent)
         : next / 10n ** BigInt(-exponent);
-    const formatted = formatTemporalStep(
-      input.type,
-      unscaled,
-      step,
-      BigInt(base),
-    );
+    const formatted = formatTemporalStep(type, unscaled, step, BigInt(base));
     if (formatted !== undefined) input.value = formatted;
   } else {
     const number = Number(`${next}e${exponent}`);

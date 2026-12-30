@@ -155,14 +155,14 @@ class DimensionExpression {
     const first = args[0]!;
     const [, second, third] = args;
     const { dimension } = first;
-    // Parentheses can group intermediate powers. A math function must
-    // itself resolve to a number or a supported dimension.
-    if (opener !== '(' && dimension !== 0 && dimension !== 1) return;
+    // Grouping and single-argument min/max can carry intermediate powers.
+    if (opener === '(' || opener === 'calc(')
+      return args.length === 1 ? first : undefined;
+    if (args.length === 1 && (opener === 'min(' || opener === 'max('))
+      return first;
+    if (dimension !== 0 && dimension !== 1) return;
     if (args.some((arg) => arg.dimension !== dimension)) return;
     switch (opener) {
-      case '(':
-      case 'calc(':
-        return args.length === 1 ? first : undefined;
       case 'min(':
         return {
           value: Math.min(...args.map((arg) => arg.value)),

@@ -475,16 +475,25 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           form.reset();
           const resetIndex = select.selectedIndex;
           select.setAttribute('size', '1');
-          select.selectedIndex = 0;
-          const dropdown = [select.size, form.checkValidity()];
+          const dropdown = [select.size, select.selectedIndex, form.checkValidity()];
+          select.size = 3;
+          form.reset();
           select.size = -1;
-          Story.set('result', [initial, listbox, resetIndex, dropdown, select.size, select.getAttribute('size')]);
+          Story.set('result', [initial, listbox, resetIndex, dropdown, select.size, select.getAttribute('size'), select.selectedIndex]);
         });{/do}`,
       }),
     });
     try {
       expect(await session.get(['result'])).toEqual({
-        result: [[0, null, false], [3, '3', true], -1, [1, false], 0, '0'],
+        result: [
+          [0, null, false],
+          [3, '3', true],
+          -1,
+          [1, 0, false],
+          0,
+          '0',
+          0,
+        ],
       });
     } finally {
       await session.close();
@@ -519,6 +528,12 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
       ],
       ['number', { min: '0', step: '2' }, '3', 'stepDown', -2, '6'],
       ['number', { min: '3', step: '2' }, null, 'stepUp', 2, '3'],
+      ['number', { max: '10', step: '2' }, '14', 'stepUp', 1, '14'],
+      ['number', { min: '0', step: '2' }, '-4', 'stepDown', 1, '-4'],
+      ['number', { max: '9', step: '2' }, '11', 'stepUp', 1, '8'],
+      ['number', { max: '9', step: '2' }, '11', 'stepUp', 2, '11'],
+      ['number', { max: '9', step: '2' }, '11', 'stepUp', 0, '8'],
+      ['number', { min: '0', step: '2' }, '1.99999999', 'stepUp', 1, '4'],
       [
         'number',
         { step: 'any', value: '1' },
@@ -539,6 +554,7 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
       ],
       ['date', { value: '2026-12-30' }, null, 'stepUp', null, '2026-12-31'],
       ['date', { value: '2024-03-01' }, null, 'stepDown', null, '2024-02-29'],
+      ['date', { value: '275760-09-12' }, null, 'stepUp', 2, '275760-09-13'],
       ['month', { value: '2026-12' }, null, 'stepUp', null, '2027-01'],
       ['week', { value: '2020-W53' }, null, 'stepUp', null, '2021-W01'],
       ['week', {}, null, 'stepDown', null, '1970-W01'],
