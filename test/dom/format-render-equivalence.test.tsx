@@ -135,6 +135,55 @@ const markdownCases = [
 ];
 
 describe('Format keeps what a passage displays', () => {
+  it.each(['tab', 8] as const)(
+    'preserves tab-padded list nesting in blockquotes with indent %s (#1214)',
+    async (indent) => {
+      for (const quote of ['> ', '> > ', '>\t> ']) {
+        const source = `{if true}\n  ${quote}-\tOuter\n  ${quote}  - Inner\n{/if}\n`;
+        const options = { indent };
+        const output = await formatPassage(source, options);
+        expect(output).not.toBe(source);
+        expect(canonical(output)).toBe(canonical(source));
+        expect(await formatPassage(output, options)).toBe(output);
+      }
+    },
+  );
+
+  it.each([undefined, prettier])(
+    'preserves items spanning multiline HTML regions (#1215)',
+    async (formatter) => {
+      const source =
+        '{if true}\n  - Outer\n\n    <div>\n    Hi\n    </div>\n    - Inner\n  - Last\n{/if}\n\n{if true}\nFormat me\n{/if}\n';
+      const rendered = canonical(source);
+      expect(rendered).toContain(
+        '<li>|<p>|Outer|</p>|<div>|<p>|Hi|</p>|</div>',
+      );
+      for (const indent of ['tab', 8] as const) {
+        const options = { indent, prettier: formatter };
+        const output = await formatPassage(source, options);
+        const unit = indent === 'tab' ? '\t' : ' '.repeat(indent);
+        expect(output).toContain(`{if true}\n${unit}Format me\n{/if}`);
+        expect(canonical(output)).toBe(rendered);
+        expect(await formatPassage(output, options)).toBe(output);
+      }
+    },
+  );
+
+  it.each(['-', '1.', '1)'])(
+    'keeps multiline HTML inside a list item with a bare %s marker (#1215)',
+    async (marker) => {
+      const source = `{if true}\n  ${marker}\n     <div>\n     Hi\n     </div>\n{/if}\n`;
+      const rendered = canonical(source);
+      expect(rendered).toContain('<li>|<div>');
+      for (const indent of ['tab', 8] as const) {
+        const options = { indent };
+        const output = await formatPassage(source, options);
+        expect(canonical(output)).toBe(rendered);
+        expect(await formatPassage(output, options)).toBe(output);
+      }
+    },
+  );
+
   it.each([3, 'tab'] as const)(
     'preserves the nesting of lists with tab padding after a marker (%s)',
     async (indent) => {

@@ -132,6 +132,33 @@ function html(head: string): string {
   );
 }
 
+it('continues boot and fires an error for scripts with empty sources (#1223)', async () => {
+  const firstRequest = requests.length;
+  const session = await openPlaySession({
+    trusted: true,
+    documentUrl: `${base}/empty-source-story.html`,
+    html: html(`
+      <script>globalThis.errors = [];</script>
+      <script src="" onerror="errors.push('classic')">throw new Error('inline');</script>
+      <script type="module" src="" onerror="errors.push('module')">throw new Error('inline');</script>
+      <script async src="" onerror="errors.push('async')"></script>
+      <script>
+        window.addEventListener('load', () => {
+          Story.set('health', errors.sort().join(','));
+        });
+      </script>
+    `),
+  });
+  try {
+    expect(await session.get(['health'])).toEqual({
+      health: 'async,classic,module',
+    });
+    expect(requests.slice(firstRequest)).toEqual([]);
+  } finally {
+    await session.close();
+  }
+});
+
 it('rejects packaged play when embedded Story JavaScript throws (#1060)', async () => {
   await expect(
     openPlaySession({

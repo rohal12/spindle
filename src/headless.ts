@@ -115,12 +115,6 @@ async function startHeadModule(
   }
 }
 
-/** Resolve explicitly: some DOM shims ignore <base> in script.src. */
-function headScriptUrl(script: HTMLScriptElement): string | undefined {
-  const src = script.getAttribute('src');
-  return src === null ? undefined : new URL(src, document.baseURI).href;
-}
-
 type ModuleUpdate =
   | { url: string; inline?: { source: string; base: string } }
   | { importMap: string; base: string }
@@ -1000,7 +994,8 @@ async function initializeHead(
     if (types[i] === null) script.removeAttribute('type');
     else script.type = type;
     const kind = type.trim().toLowerCase();
-    const external = script.hasAttribute('src');
+    const src = script.getAttribute('src');
+    const external = src !== null;
     if (kind === 'importmap') {
       if (!external)
         await update({
@@ -1017,12 +1012,26 @@ async function initializeHead(
       if (installResourceHandlers(script, handlerBase))
         await update({ url: handlerBase });
     }
+    if (src === '') {
+      // Empty sources fail asynchronously without fetching the document or
+      // executing any inline text on the same script element.
+      asynchronous.push(
+        new Promise<void>((resolve) => {
+          setImmediate(() => {
+            script.dispatchEvent(new Event('error'));
+            resolve();
+          });
+        }),
+      );
+      continue;
+    }
     const async = (module || external) && script.async;
     // Blocking scripts wait for earlier sheets. Later sheets resolve their
     // URLs after preceding classic scripts have had a chance to change <base>.
     if (!async) await loadStylesheets({ before: script });
     const base = document.baseURI;
-    const sourceUrl = headScriptUrl(script);
+    // Happy DOM's script.src can ignore the document's <base>.
+    const sourceUrl = external ? new URL(src, base).href : undefined;
     let moduleUrl: string | undefined;
     if (module) {
       // Capture the base in script order: preceding classic scripts may

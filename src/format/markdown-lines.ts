@@ -8,6 +8,7 @@ export function markdownLines(
   source: string,
   isBlock: (name: string) => boolean,
   types: ReadonlySet<string>,
+  intersect?: ReadonlySet<number>,
 ): Set<number> {
   const found = new Set<number>();
   // Most passages contain no fence; avoid parsing their Markdown again.
@@ -38,6 +39,7 @@ export function markdownLines(
     }
     for (const [event, token] of markdownEvents(markdown)) {
       if (event !== 'enter' || !types.has(token.type)) continue;
+      const lines = intersect ? new Set<number>() : found;
       // Spans are ordered and disjoint. Locate only those this token overlaps.
       let low = 0;
       let high = spans.length;
@@ -57,7 +59,10 @@ export function markdownLines(
         const b = text ? span.node.start + end - span.start : span.node.end;
         const first = lineAt(a);
         const last = lineAt(Math.max(a, b - 1));
-        for (let line = first; line <= last; line++) found.add(line);
+        for (let line = first; line <= last; line++) lines.add(line);
+      }
+      if (intersect && [...lines].some((line) => intersect.has(line))) {
+        for (const line of lines) found.add(line);
       }
     }
   }
