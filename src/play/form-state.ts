@@ -62,7 +62,7 @@ export async function installFormState(
         (element instanceof view.HTMLTextAreaElement ||
           (element instanceof view.HTMLInputElement &&
             placeholderTypes.has(element.type))) &&
-        element.placeholder !== '' &&
+        element.hasAttribute('placeholder') &&
         element.value === '';
       return showsPlaceholder ? { priorityWeight: 10 } : null;
     }

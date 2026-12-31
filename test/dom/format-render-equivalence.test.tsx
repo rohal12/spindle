@@ -169,6 +169,21 @@ describe('Format keeps what a passage displays', () => {
     },
   );
 
+  it.each(['-', '1.', '1)'])(
+    'keeps multiline HTML inside a list item with a bare %s marker (#1215)',
+    async (marker) => {
+      const source = `{if true}\n  ${marker}\n     <div>\n     Hi\n     </div>\n{/if}\n`;
+      const rendered = canonical(source);
+      expect(rendered).toContain('<li>|<div>');
+      for (const indent of ['tab', 8] as const) {
+        const options = { indent };
+        const output = await formatPassage(source, options);
+        expect(canonical(output)).toBe(rendered);
+        expect(await formatPassage(output, options)).toBe(output);
+      }
+    },
+  );
+
   it.each([3, 'tab'] as const)(
     'preserves the nesting of lists with tab padding after a marker (%s)',
     async (indent) => {

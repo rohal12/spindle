@@ -124,7 +124,7 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
         StoryVariables: '$result = []',
         Start: `<form id="state"><fieldset>
           <input required placeholder="Hint"><p class="ready">Ready</p>
-          <textarea placeholder="Notes"></textarea><p class="notes">Notes entered</p>
+          <textarea placeholder=""></textarea><p class="notes">Notes entered</p>
         </fieldset></form>
         <input form="state" required disabled>`,
         StoryInit: `{do}Story.on('passagerender', (_, element) => {
@@ -151,6 +151,8 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           result.push(read());
           form.reset();
           result.push(read());
+          textarea.removeAttribute('placeholder');
+          result.push(read());
           Story.set('result', result);
         });{/do}`,
       }).replace(
@@ -168,6 +170,7 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           [false, true, 0, true, 'none', 'block'],
           [false, false, 0, false, 'block', 'block'],
           [false, true, 2, true, 'none', 'none'],
+          [false, true, 1, true, 'none', 'block'],
         ],
       });
     } finally {

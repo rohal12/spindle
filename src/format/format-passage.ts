@@ -292,7 +292,7 @@ async function formatLf(
   // and subsequent markers. Keep those lists together as authored.
   const mixedListLines =
     regionLines.size &&
-    /(?:^|[\n>])[ \t]*(?:[-+*]|\d{1,9}[.)])[ \t]/.test(protectedBody)
+    /(?:^|[\n>])[ \t]*(?:[-+*]|\d{1,9}[.)])(?=[ \t\n]|$)/.test(protectedBody)
       ? markdownLines(protectedBody, isBlock, LIST_CONTAINERS, regionLines)
       : new Set<number>();
   lineNumber = 0;
