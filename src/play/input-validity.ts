@@ -399,14 +399,20 @@ function installValueConversions(view: HappyDom.BrowserWindow): void {
       ...number,
       get(this: Input) {
         if (this.type === 'week') return weekTimestamp(this.value);
-        if (this.type === 'month')
-          return Number(temporalInput('month')!.parse(this.value));
+        if (this.type === 'month' || this.type === 'datetime-local')
+          return Number(temporalInput(this.type)!.parse(this.value));
         return number.get!.call(this);
       },
       set(this: Input, next: number) {
         const value = +next;
         if (Math.abs(value) === Infinity)
           throw new view.TypeError('valueAsNumber cannot be infinite.');
+        if (this.type === 'time') {
+          this.value = Number.isNaN(value)
+            ? ''
+            : formatInputTime(Math.floor(value));
+          return;
+        }
         if (this.type === 'month') {
           const { min, max } = temporalInput('month')!;
           const rounded = Math.sign(value) * Math.round(Math.abs(value));
@@ -527,6 +533,14 @@ export function installInputValidity(
       const name = attribute.localName;
       const current = input[symbols.value];
       const key = input[symbols.proxy] ?? input;
+      if (
+        name === 'type' &&
+        input.type === 'file' &&
+        previous?.value?.toLowerCase() !== 'file'
+      ) {
+        input[symbols.value] = null;
+        input[symbols.files] = new view.FileList();
+      }
       if (name === 'type' && attributeValueTypes.has(input.type)) {
         const oldType = previous?.value?.toLowerCase() ?? 'text';
         if (!attributeValueTypes.has(oldType) && oldType !== 'file') {

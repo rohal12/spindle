@@ -59,6 +59,26 @@ async function installDom(): Promise<void> {
   // It must reuse the destination frame instead of creating a detached browser.
   Object.defineProperty(window, 'constructor', { value: BrowserWindow });
   installWindowEvents(window);
+  function Option(
+    text = '',
+    value?: string,
+    defaultSelected = false,
+    selected = false,
+  ) {
+    if (!new.target) throw new TypeError("Option requires 'new'.");
+    const option = window.document.createElement('option');
+    option.textContent = `${text}`;
+    if (value !== undefined) option.value = `${value}`;
+    if (defaultSelected) option.setAttribute('selected', '');
+    option.selected = selected;
+    return option;
+  }
+  Option.prototype = window.HTMLOptionElement.prototype;
+  Object.defineProperty(window, 'Option', {
+    configurable: true,
+    writable: true,
+    value: Option,
+  });
   const global = globalThis as Record<string, unknown>;
   const source = window as unknown as Record<string, unknown>;
   global.document = window.document;

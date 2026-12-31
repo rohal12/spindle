@@ -88,7 +88,9 @@ function directionOf(element: HappyDom.Element): 'ltr' | 'rtl' {
   return parent ? directionOf(parent) : 'ltr';
 }
 
-export function isDisabledControl(control: Control): boolean {
+export function isDisabledControl(
+  control: Control | HappyDom.HTMLFieldSetElement,
+): boolean {
   if (control.disabled) return true;
   for (
     let parent = control.parentElement;

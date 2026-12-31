@@ -223,14 +223,32 @@ async function formatLf(
   }
 
   const isBlock = options.isBlock ?? defaultIsBlock(body, options.blockMacros);
+  const { tokens, errors } = analyzeMarkup(body, { hooks: { isBlock } });
   // Pairing retains a tolerant tree beyond the runtime's nesting limit.
   // Leave unsupported passages intact before any recursive formatter walks.
-  if (
-    analyzeMarkup(body, { hooks: { isBlock } }).errors.some(
-      (error) => error.code === 'nesting-limit',
-    )
-  ) {
+  if (errors.some((error) => error.code === 'nesting-limit')) {
     return text;
+  }
+  // A passage stylesheet can preserve whitespace anywhere in the passage.
+  // Selectors can depend on the runtime DOM and the property is inherited.
+  if (WHITESPACE_DECLARATION.test(body)) {
+    let cssStart: number | undefined;
+    for (const token of tokens) {
+      if (token.type !== 'html' || token.tag.toLowerCase() !== 'style')
+        continue;
+      if (!token.isClose && !token.isSelfClose) {
+        cssStart = token.end;
+      } else if (token.isClose && cssStart !== undefined) {
+        if (WHITESPACE_DECLARATION.test(body.slice(cssStart, token.start)))
+          return text;
+        cssStart = undefined;
+      }
+    }
+    if (
+      cssStart !== undefined &&
+      WHITESPACE_DECLARATION.test(body.slice(cssStart))
+    )
+      return text;
   }
   const isDedenting =
     options.isDedentingSubMacro ??
@@ -477,8 +495,9 @@ async function formatLf(
 
 /** HTML and foreign elements whose text can inherit significant whitespace. */
 const whitespaceSensitiveTags = ['pre', 'textarea', 'xmp', 'svg', 'math'];
+const WHITESPACE_DECLARATION = /\bwhite-space(?:-collapse)?\s*:/i;
 const WHITESPACE_AS_WRITTEN = new RegExp(
-  String.raw`<(?:${whitespaceSensitiveTags.join('|')})(?=[\s/>])|white-space(?:-collapse)?\s*:`,
+  String.raw`<(?:${whitespaceSensitiveTags.join('|')})(?=[\s/>])|${WHITESPACE_DECLARATION.source}`,
   'i',
 );
 
@@ -902,11 +921,15 @@ function wrapLines(
     }
 
     const wrapped = wordWrap(trimmed, maxLen, indent);
+    const wrappedText = wrapped.join('\n');
     // A wrap can turn inline punctuation into block syntax or make a literal
     // backslash escape the new line. Keep the source line in those cases.
+    // Also keep single-line HTML out of the multiline Prettier path on reruns.
     if (
       wrapped.length > 1 &&
-      markdownLines(wrapped.join('\n'), isBlock, WRAP_BOUNDARIES).size
+      (markdownLines(wrappedText, isBlock, WRAP_BOUNDARIES).size ||
+        (/^<[a-z]/i.test(trimmed) &&
+          segmentRegions(wrappedText).some((region) => region.type === 'html')))
     ) {
       result.push(line);
       continue;

@@ -153,7 +153,8 @@ defineMacro({
     }, []);
     useLayoutEffect(() => {
       const inner = innerRef.current;
-      if (!inner) return;
+      const container = containerRef.current;
+      if (!inner || !container) return;
       const graphemes = (segmenter ??= new Intl.Segmenter(undefined, {
         granularity: 'grapheme',
       }));
@@ -215,6 +216,16 @@ defineMacro({
       };
       const observer = new MutationObserver(sync);
       observer.observe(inner, options);
+      // Ancestor attributes can change which text participates in the reveal
+      // even after all currently visible text has finished typing.
+      const ancestorObserver = new MutationObserver(sync);
+      for (
+        let ancestor = composedParent(container);
+        ancestor;
+        ancestor = composedParent(ancestor)
+      ) {
+        ancestorObserver.observe(ancestor, { attributes: true });
+      }
       window.addEventListener('resize', sync);
       const stopWatching = watchShadowAttachments((host) => {
         for (let ancestor: Element | null = host; ancestor;) {
@@ -230,6 +241,7 @@ defineMacro({
         stopWatching();
         window.removeEventListener('resize', sync);
         observer.disconnect();
+        ancestorObserver.disconnect();
         for (const root of observed)
           root.removeEventListener('slotchange', sync);
         updateInert(inner, heldControls, undefined);

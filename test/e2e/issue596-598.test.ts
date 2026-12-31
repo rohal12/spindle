@@ -24,6 +24,9 @@ beforeAll(async () => {
     toolingUrl
   )) as typeof import('../../src/tooling');
   const formatted = await formatPassage(original, { prettier });
+  const literal =
+    '<style>.literal { white-space: pre }</style>\n<div class="literal">\n   first line\n   second line\n</div>';
+  const formattedLiteral = await formatPassage(literal, { prettier });
   writeFileSync(
     source,
     `:: StoryTitle
@@ -48,6 +51,12 @@ ${original}
 
 :: Formatted
 ${formatted}
+
+:: Literal
+${literal}
+
+:: Formatted literal
+${formattedLiteral}
 
 :: Protected
 Protected
@@ -168,3 +177,48 @@ it('keeps the callback redirect and drops the guarded destination (#598)', async
     after: ['Redirect'],
   });
 });
+
+it('preserves text styled as preformatted by a passage stylesheet (#1225)', async () => {
+  const results = [];
+  for (const passage of ['Literal', 'Formatted literal']) {
+    await page.evaluate(
+      (target) => (window as any).Story.goto(target),
+      passage,
+    );
+    const literal = page.locator('.passage .literal');
+    expect(
+      await literal.evaluate((el) => getComputedStyle(el).whiteSpace),
+    ).toBe('pre');
+    results.push(await literal.innerText());
+  }
+  expect(results[0]).toBe('first line\nsecond line');
+  expect(results[1]).toBe(results[0]);
+});
+
+it.each(['goto', 'back', 'forward'] as const)(
+  'drops %s when its before-handler loads a checkpoint (#1235)',
+  async (move) => {
+    const result = await page.evaluate(async (move) => {
+      const Story = (window as any)
+        .Story as import('../../types/index').StoryAPI;
+      await Story.save('checkpoint');
+      Story.goto('Protected');
+      Story.goto('Redirect');
+      if (move === 'forward') Story.back();
+      const from = Story.passage;
+      const after: string[] = [];
+      let loading: Promise<void> | undefined;
+      Story.on('afternavigate', (to) => after.push(to));
+      Story.on('beforenavigate', () => {
+        loading = Story.load('checkpoint');
+      });
+      if (move === 'goto') Story.goto('Protected');
+      else Story[move]();
+      const interim = Story.passage;
+      await loading;
+      return { from, interim, loaded: Story.passage, after };
+    }, move);
+    const from = move === 'forward' ? 'Protected' : 'Redirect';
+    expect(result).toEqual({ from, interim: from, loaded: 'Start', after: [] });
+  },
+);

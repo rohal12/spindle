@@ -57,6 +57,29 @@ async function bootWithPausedClock(passages: Record<string, string>) {
   await boot(passages, true);
 }
 
+it('starts typing when an ancestor reveals initially hidden text (#1236)', async () => {
+  await bootWithPausedClock({
+    StoryInit: "{do}document.body.classList.add('concealed');{/do}",
+    Start:
+      '<style>.concealed .secret { display: none }</style>Ready. ' +
+      '{type 1s}<span class="secret">Answer</span>{/type}',
+  });
+  const typewriter = page.locator('.macro-type-inner');
+  expect(await typewriter.getAttribute('data-type-revealed')).toBeNull();
+
+  await page.evaluate(() => document.body.classList.remove('concealed'));
+  await page.clock.runFor(64);
+  expect(await typewriter.getAttribute('data-type-revealed')).toBe('0');
+  expect(await typewriter.evaluate((el) => getComputedStyle(el).clipPath)).toBe(
+    'inset(0px 100% 0px 0px)',
+  );
+  expect((await page.evaluate(() => Story.observe())).text).toBe('Ready.');
+
+  await page.clock.runFor(1_000);
+  expect(await typewriter.getAttribute('data-type-revealed')).toBe('1');
+  expect((await page.evaluate(() => Story.observe())).text).toBe('Ready. A');
+});
+
 it.each(['style="content-visibility:hidden"', 'class="closed"'])(
   'omits content-visibility descendants and observes changes (%s, #767)',
   async (gate) => {
