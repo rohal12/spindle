@@ -1264,7 +1264,7 @@ export interface PassageFormatOptions {
   isDedentingSubMacro?: (name: string) => boolean;
   /** Wrap prose lines longer than this many characters. */
   maxLineLength?: number;
-  /** Indent each block macro level with one tab or a positive number of spaces (default: 2). */
+  /** Indent each block macro level with one tab or 1–256 spaces (default: 2). */
   indent?: 'tab' | number;
 }
 

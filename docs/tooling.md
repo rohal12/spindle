@@ -270,7 +270,7 @@ The options:
 
 - `kind`: `'normal'` (default) for story markup; `'script'` or `'stylesheet'` formats the whole text as JavaScript or CSS.
 - `prettier`: Prettier, as `{ format(code, options): Promise<string> }`. It is injected, not imported, so the tooling bundle holds no copy of it: pass `prettier`, or `prettier/standalone` with the babel, estree, postcss and html plugins in a browser. Without it, or where it throws on a piece of code (a half-typed `<script>`), that code stays as written and the rest is formatted. `prettierOptions` (default `{ tabWidth: 2 }`) are its options.
-- `indent`: one `'tab'` or a positive integer number of spaces per block macro level. Omit it for two spaces. Use `prettierOptions` to set indentation for code and HTML formatted by Prettier.
+- `indent`: `'tab'` or an integer from 1 to 256 spaces per block macro level. The default is two spaces, including when given a width outside this range. Use `prettierOptions` to set indentation for code and HTML formatted by Prettier.
 - `isBlock(name)`: which macros take a body. By default the built-in block macros and the names the passage itself closes with `{/name}`; pass your own to replace that default whole.
 - `blockMacros`: names of block macros to add to that default, such as the ones the story or an editor knows (`['dialog', 'my-widget']`). Ignored when `isBlock` is given.
 - `isDedentingSubMacro(name)`: default `else`, `elseif`, `next`, `case` and `default`.

@@ -123,6 +123,20 @@ describe('formatPassage', () => {
     expect(await formatPassage(expected, options)).toBe(expected);
   });
 
+  it('keeps tabs in list-like text within a Markdown code span', async () => {
+    const input = '{if true}\n  `before\n  2.\tafter`\n{/if}\n';
+    expect(await formatPassage(input, { indent: 3 })).toContain('2.\tafter`');
+  });
+
+  it.each([0, -1, 1.5, 257, Infinity, Number.MAX_SAFE_INTEGER])(
+    'defaults to two spaces for an unsupported indent width (%s)',
+    async (indent) => {
+      expect(await formatPassage('{if true}\nyes\n{/if}', { indent })).toBe(
+        '{if true}\n  yes\n{/if}\n',
+      );
+    },
+  );
+
   it('preserves multiline payloads with a custom indent (#1212)', async () => {
     const literal = 'line one\n  line two\t';
     const source = '{do}\n$text = `' + literal + '`;\n{/do}\n';

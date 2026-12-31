@@ -136,6 +136,19 @@ const markdownCases = [
 
 describe('Format keeps what a passage displays', () => {
   it.each([3, 'tab'] as const)(
+    'preserves the nesting of lists with tab padding after a marker (%s)',
+    async (indent) => {
+      const source = '{if true}\n  -\tOuter\n    - Inner\n{/if}\n';
+      const output = await formatPassage(source, { indent });
+      const unit = indent === 'tab' ? '\t' : '   ';
+      expect(output).toContain(`${unit}- Outer\n${unit}  - Inner\n`);
+      expect(canonical(source)).toContain('<ul>|<li>|Outer|<ul>');
+      expect(canonical(output)).toBe(canonical(source));
+      expect(await formatPassage(output, { indent })).toBe(output);
+    },
+  );
+
+  it.each([3, 'tab'] as const)(
     'preserves nested lists and fence indentation with indent %s (#1212)',
     async (indent) => {
       const source = [
