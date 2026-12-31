@@ -13,6 +13,11 @@ let server: ReturnType<typeof createServer>;
 let browser: Browser;
 let page: Page;
 let baseUrl: string;
+const whitespaceProperties = [
+  'white-space',
+  'white-space/**/',
+  'white-\\73pace',
+];
 
 beforeAll(async () => {
   directory = mkdtempSync(resolve(tmpdir(), 'spindle-596-598-'));
@@ -24,9 +29,21 @@ beforeAll(async () => {
     toolingUrl
   )) as typeof import('../../src/tooling');
   const formatted = await formatPassage(original, { prettier });
-  const literal =
-    '<style>.literal { white-space: pre }</style>\n<div class="literal">\n   first line\n   second line\n</div>';
-  const formattedLiteral = await formatPassage(literal, { prettier });
+  const literals = await Promise.all(
+    whitespaceProperties.map(async (property, index) => {
+      const literal = `<style>.literal { ${property}: pre }</style>
+<div class="literal">
+   first line
+   second line
+</div>`;
+      const formatted = await formatPassage(literal, { prettier });
+      return `:: Literal ${index}
+${literal}
+
+:: Formatted literal ${index}
+${formatted}`;
+    }),
+  );
   writeFileSync(
     source,
     `:: StoryTitle
@@ -52,11 +69,7 @@ ${original}
 :: Formatted
 ${formatted}
 
-:: Literal
-${literal}
-
-:: Formatted literal
-${formattedLiteral}
+${literals.join('\n\n')}
 
 :: Protected
 Protected
@@ -178,22 +191,25 @@ it('keeps the callback redirect and drops the guarded destination (#598)', async
   });
 });
 
-it('preserves text styled as preformatted by a passage stylesheet (#1225)', async () => {
-  const results = [];
-  for (const passage of ['Literal', 'Formatted literal']) {
-    await page.evaluate(
-      (target) => (window as any).Story.goto(target),
-      passage,
-    );
-    const literal = page.locator('.passage .literal');
-    expect(
-      await literal.evaluate((el) => getComputedStyle(el).whiteSpace),
-    ).toBe('pre');
-    results.push(await literal.innerText());
-  }
-  expect(results[0]).toBe('first line\nsecond line');
-  expect(results[1]).toBe(results[0]);
-});
+it.each(whitespaceProperties.map((property, index) => ({ property, index })))(
+  'preserves text styled as preformatted by $property (#1225)',
+  async ({ index }) => {
+    const results = [];
+    for (const passage of [`Literal ${index}`, `Formatted literal ${index}`]) {
+      await page.evaluate(
+        (target) => (window as any).Story.goto(target),
+        passage,
+      );
+      const literal = page.locator('.passage .literal');
+      expect(
+        await literal.evaluate((el) => getComputedStyle(el).whiteSpace),
+      ).toBe('pre');
+      results.push(await literal.innerText());
+    }
+    expect(results[0]).toBe('first line\nsecond line');
+    expect(results[1]).toBe(results[0]);
+  },
+);
 
 it.each(['goto', 'back', 'forward'] as const)(
   'drops %s when its before-handler loads a checkpoint (#1235)',

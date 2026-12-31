@@ -63,6 +63,10 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           const selection = [before, listbox.selectedIndex, listbox.value, listbox.options[1].selected];
           const forest = new Option(' Forest  Trail ', '  forest  ', true);
           const inherited = new Option('Old  Mill', undefined, false, true);
+          const changed = new Option('Changed', undefined, true);
+          changed.defaultSelected = false;
+          changed.defaultSelected = true;
+          const pristine = changed.selected;
           const flags = [
             forest instanceof Option, forest instanceof HTMLOptionElement, window.Option === Option,
             forest.textContent, forest.text, forest.label, forest.value, forest.defaultSelected, forest.selected,
@@ -73,7 +77,11 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           const constructed = [city.value, city.selectedIndex];
           forest.selected = true;
           constructed.push(city.value, new FormData(form).get('city'));
-          Story.set('result', { authored, selection, flags, constructed });
+          city.multiple = true;
+          city.add(new Option('New York City'));
+          city.value = 'New York City';
+          const duplicates = [city.selectedIndex, new FormData(form).getAll('city')];
+          Story.set('result', { authored, selection, flags, constructed, pristine, duplicates });
         });{/do}`,
       }),
     });
@@ -105,6 +113,8 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
             true,
           ],
           constructed: ['Old Mill', 2, '  forest  ', '  forest  '],
+          pristine: true,
+          duplicates: [0, ['New York City']],
         },
       });
     } finally {

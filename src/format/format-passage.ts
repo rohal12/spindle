@@ -1,5 +1,7 @@
+import safeParse from 'postcss-safe-parser';
 import { isBlockMacro } from '../markup/ast';
 import { decodeAttributeText } from '../markup/html-references';
+import { cssUnescape } from '../utils/css-unescape';
 import { isJavaScriptType } from '../utils/script-type';
 import { analyzeMarkup, tokenizeMarkupTolerant } from '../markup/parse';
 import type { PairedNode } from '../markup/pair';
@@ -231,25 +233,22 @@ async function formatLf(
   }
   // A passage stylesheet can preserve whitespace anywhere in the passage.
   // Selectors can depend on the runtime DOM and the property is inherited.
-  if (WHITESPACE_DECLARATION.test(body)) {
-    let cssStart: number | undefined;
-    for (const token of tokens) {
-      if (token.type !== 'html' || token.tag.toLowerCase() !== 'style')
-        continue;
-      if (!token.isClose && !token.isSelfClose) {
-        cssStart = token.end;
-      } else if (token.isClose && cssStart !== undefined) {
-        if (WHITESPACE_DECLARATION.test(body.slice(cssStart, token.start)))
-          return text;
-        cssStart = undefined;
-      }
+  let cssStart: number | undefined;
+  for (const token of tokens) {
+    if (token.type !== 'html' || token.tag.toLowerCase() !== 'style') continue;
+    if (!token.isClose && !token.isSelfClose) {
+      cssStart = token.end;
+    } else if (token.isClose && cssStart !== undefined) {
+      if (stylesheetControlsWhitespace(body.slice(cssStart, token.start)))
+        return text;
+      cssStart = undefined;
     }
-    if (
-      cssStart !== undefined &&
-      WHITESPACE_DECLARATION.test(body.slice(cssStart))
-    )
-      return text;
   }
+  if (
+    cssStart !== undefined &&
+    stylesheetControlsWhitespace(body.slice(cssStart))
+  )
+    return text;
   const isDedenting =
     options.isDedentingSubMacro ??
     ((name: string) => DEFAULT_DEDENTING.has(name.toLowerCase()));
@@ -493,11 +492,21 @@ async function formatLf(
   );
 }
 
+function stylesheetControlsWhitespace(css: string): boolean {
+  let preservesWhitespace = false;
+  safeParse(css).walkDecls((declaration) => {
+    preservesWhitespace = /^white-space(?:-collapse)?$/i.test(
+      cssUnescape(declaration.prop),
+    );
+    return preservesWhitespace ? false : undefined;
+  });
+  return preservesWhitespace;
+}
+
 /** HTML and foreign elements whose text can inherit significant whitespace. */
 const whitespaceSensitiveTags = ['pre', 'textarea', 'xmp', 'svg', 'math'];
-const WHITESPACE_DECLARATION = /\bwhite-space(?:-collapse)?\s*:/i;
 const WHITESPACE_AS_WRITTEN = new RegExp(
-  String.raw`<(?:${whitespaceSensitiveTags.join('|')})(?=[\s/>])|${WHITESPACE_DECLARATION.source}`,
+  String.raw`<(?:${whitespaceSensitiveTags.join('|')})(?=[\s/>])|white-space(?:-collapse)?\s*:`,
   'i',
 );
 

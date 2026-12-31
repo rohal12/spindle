@@ -152,9 +152,17 @@ export async function installFormState(
   trackSetter(input, 'value');
   trackSetter(input, 'checked');
   trackSetter(input, 'files');
-  trackSetter(select, 'value');
   trackSetter(select, 'selectedIndex');
   trackSetter(option, 'selected');
+  Object.defineProperty(select, 'value', {
+    ...Object.getOwnPropertyDescriptor(select, 'value'),
+    set(this: HappyDom.HTMLSelectElement, value: string) {
+      const expected = `${value}`;
+      this.selectedIndex = Array.from(this.options).findIndex(
+        (option) => option.value === expected,
+      );
+    },
+  });
   select[symbols.updateSelectedness] = function (preferred) {
     const options = Array.from(this.options);
     if (this.multiple) {

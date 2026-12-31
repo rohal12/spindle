@@ -70,7 +70,9 @@ async function installDom(): Promise<void> {
     option.textContent = `${text}`;
     if (value !== undefined) option.value = `${value}`;
     if (defaultSelected) option.setAttribute('selected', '');
-    option.selected = selected;
+    // The constructor sets selectedness without making it independent of the
+    // selected attribute. A later assignment to .selected makes it dirty.
+    option[PropertySymbol.selectedness] = Boolean(selected);
     return option;
   }
   Option.prototype = window.HTMLOptionElement.prototype;
