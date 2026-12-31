@@ -51,7 +51,12 @@ export interface PassageFormatOptions {
   isDedentingSubMacro?: (name: string) => boolean;
   /** If set, wrap prose lines exceeding this character count. */
   maxLineLength?: number;
+  /** Indent each block macro level with one tab or 1–256 spaces (default: 2). */
+  indent?: 'tab' | number;
 }
+
+// Editor settings can supply arbitrary numbers. Bound the generated padding.
+const MAX_INDENT_WIDTH = 256;
 
 /** Default dedenting sub-macros. */
 const DEFAULT_DEDENTING = new Set([
@@ -85,7 +90,7 @@ function defaultIsBlock(
  * Format the text of one passage.
  *
  * Rules:
- *  1. Indent content inside block macros by 2 spaces per nesting level
+ *  1. Indent content inside block macros by the requested amount (default: 2 spaces)
  *  2. Dedenting sub-macros (else, elseif, next, case, default) snap to parent indent level
  *  3. Remove trailing whitespace from each line, keeping Markdown hard breaks
  *     (two trailing spaces) and list/code-fence indentation in prose
@@ -230,6 +235,18 @@ async function formatLf(
   const isDedenting =
     options.isDedentingSubMacro ??
     ((name: string) => DEFAULT_DEDENTING.has(name.toLowerCase()));
+  const width = options.indent;
+  const indent =
+    width === 'tab'
+      ? '\t'
+      : ' '.repeat(
+          typeof width === 'number' &&
+            Number.isInteger(width) &&
+            width >= 1 &&
+            width <= MAX_INDENT_WIDTH
+            ? width
+            : 2,
+        );
   const sentinel = newlineSentinel(body);
   // Hide literal lines before any token joining, HTML segmentation or prose
   // formatting. Restore whole lines, including their original indentation.
@@ -383,6 +400,7 @@ async function formatLf(
       region.lines,
       isBlock,
       isDedenting,
+      indent,
       literalMarkers,
       breakAtBoundary,
     );
@@ -530,16 +548,13 @@ function whitespaceSensitiveLines(
 }
 
 /** A Markdown list item line (`- a`, `* a`, `+ a`, `1. a`, `1) a`). */
-const LIST_ITEM_REGEX = /^(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)/;
+const LIST_ITEM_REGEX = /^([-+*]|\d{1,9}[.)])([ \t]+|$)/;
+const LIST_ITEM_PREFIX = new Set(['listItemPrefix']);
 
 /** A fenced code block delimiter. */
 const CODE_FENCE_REGEX = /^(?:`{3,}|~{3,})/;
 
-/**
- * A block macro body. Spindle renders each body's children as a separate
- * Markdown document, so shifting all of a body's lines by the same amount
- * never changes how it renders.
- */
+/** A block macro body, whose children render as a separate Markdown document. */
 interface MacroBody {
   /** Index of the line that opened this body; -1 for the region root. */
   openLine: number;
@@ -554,7 +569,7 @@ interface MacroBody {
 /**
  * Re-indent macro bodies by nesting depth.
  *
- * Each body is re-based so its least-indented line sits 2 spaces inside the
+ * Each body is re-based so its least-indented line sits one indent inside the
  * line that opened it. When the body contains Markdown whose meaning depends
  * on indentation (list items and their continuations, fenced code), every
  * line keeps its indentation relative to that base (top-level lines keep
@@ -570,6 +585,7 @@ function indentMacros(
   lines: string[],
   isBlock: (name: string) => boolean,
   isDedenting: (name: string) => boolean,
+  indent: string,
   literalMarkers: ReadonlySet<string>,
   breakAtBoundary: boolean,
 ): string[] {
@@ -658,35 +674,61 @@ function indentMacros(
   }
 
   // Pass 2: compute output indentation.
-  const outCol: number[] = [];
+  const prefixes: string[] = [];
   const result: string[] = [];
+  let listItems: Set<number> | undefined;
   for (let i = 0; i < info.length; i++) {
     const line = info[i];
     if (!line) {
-      outCol.push(0);
+      prefixes.push('');
       result.push('');
       continue;
     }
-    let col: number;
+    let prefix: string;
     if (line.closes !== undefined) {
-      col = outCol[bodies[line.closes]!.openLine]!;
+      prefix = prefixes[bodies[line.closes]!.openLine]!;
     } else {
       // The region root keeps its original indentation when it matters
       const body = bodies[line.body]!;
       const isRoot = body.openLine === -1;
-      const base = isRoot ? 0 : outCol[body.openLine]! + 2;
-      col = body.keepOriginal
-        ? line.col
-        : base +
-          (body.keepRelative ? line.col - (isRoot ? 0 : body.minCol) : 0);
+      const relative = body.keepRelative
+        ? line.col - (isRoot ? 0 : body.minCol)
+        : 0;
+      prefix = body.keepOriginal
+        ? ' '.repeat(line.col)
+        : (isRoot ? '' : prefixes[body.openLine]! + indent) +
+          ' '.repeat(relative);
     }
-    outCol.push(col);
+    prefixes.push(prefix);
     const hardBreak =
       lines[i]!.endsWith('  ') &&
       (i + 1 === info.length ? breakAtBoundary : info[i + 1])
         ? '  '
         : '';
-    result.push(' '.repeat(col) + line.text + hardBreak);
+    let text = line.text;
+    const listItem = LIST_ITEM_REGEX.exec(text);
+    if (listItem?.[2]?.includes('\t')) {
+      // Tab stops after a list marker affect the indentation required of its
+      // continuations. Keep the original padding width if the line moved.
+      const marker = listItem[1]!;
+      const originalStart = line.col + marker.length;
+      const formattedStart = indentColumn(prefix) + marker.length;
+      const paddingWidth =
+        indentColumn(listItem[2], originalStart) - originalStart;
+      if (
+        indentColumn(listItem[2], formattedStart) - formattedStart !==
+          paddingWidth &&
+        (listItems ??= markdownLines(
+          lines.join('\n'),
+          isBlock,
+          LIST_ITEM_PREFIX,
+        )).has(i)
+      ) {
+        text =
+          marker + ' '.repeat(paddingWidth) + text.slice(listItem[0].length);
+      }
+    }
+    result.push(prefix + text + hardBreak);
   }
 
   return result;
@@ -720,8 +762,7 @@ function macroTokensByLine(lines: string[]): MacroToken[][] {
 }
 
 /** Column of the first non-whitespace character, expanding tabs to 4-column stops. */
-function indentColumn(line: string): number {
-  let col = 0;
+function indentColumn(line: string, col = 0): number {
   for (const ch of line) {
     if (ch === ' ') col++;
     else if (ch === '\t') col += 4 - (col % 4);
@@ -775,9 +816,10 @@ function wrapLines(
   const structured = markdownLines(lines.join('\n'), isBlock, NO_WRAP);
 
   for (const [index, line] of lines.entries()) {
+    const indent = line.match(/^[ \t]*/)?.[0] ?? '';
     // Line breaks can change the meaning of code and raw HTML content.
     if (
-      line.length <= maxLen ||
+      line.length - indent.length + indentColumn(indent) <= maxLen ||
       verbatim.has(index) ||
       structured.has(index) ||
       literalLines.has(line.trim())
@@ -786,7 +828,6 @@ function wrapLines(
       continue;
     }
 
-    const indent = line.match(/^[ \t]*/)?.[0] ?? '';
     const trimmed = trimLineEnd(line, indent.length);
 
     // Don't wrap empty lines, or lines that are purely structural (macros,

@@ -135,6 +135,50 @@ const markdownCases = [
 ];
 
 describe('Format keeps what a passage displays', () => {
+  it.each([3, 'tab'] as const)(
+    'preserves the nesting of lists with tab padding after a marker (%s)',
+    async (indent) => {
+      const source = '{if true}\n  -\tOuter\n    - Inner\n{/if}\n';
+      const output = await formatPassage(source, { indent });
+      const unit = indent === 'tab' ? '\t' : '   ';
+      expect(output).toContain(`${unit}- Outer\n${unit}  - Inner\n`);
+      expect(canonical(source)).toContain('<ul>|<li>|Outer|<ul>');
+      expect(canonical(output)).toBe(canonical(source));
+      expect(await formatPassage(output, { indent })).toBe(output);
+    },
+  );
+
+  it.each([3, 'tab'] as const)(
+    'preserves nested lists and fence indentation with indent %s (#1212)',
+    async (indent) => {
+      const source = [
+        '{if true}',
+        '- Outer',
+        '  - Inner',
+        '',
+        '    {if true}',
+        '    Nested macro',
+        '    {/if}',
+        '{/if}',
+        '',
+        '{if true}',
+        '- Code',
+        '  ```',
+        '    two leading spaces',
+        '  ```',
+        '{/if}',
+        '',
+      ].join('\n');
+      const options = { indent };
+      const output = await formatPassage(source, options);
+      const unit = indent === 'tab' ? '\t' : ' '.repeat(indent);
+      expect(output).toContain(`${unit}- Outer\n${unit}  - Inner\n`);
+      expect(output).toContain('  ```\n    two leading spaces\n  ```\n');
+      expect(canonical(output)).toBe(canonical(source));
+      expect(await formatPassage(output, options)).toBe(output);
+    },
+  );
+
   it.each([undefined, prettier])(
     'preserves a hard break before multiline inline HTML (#974)',
     async (formatter) => {

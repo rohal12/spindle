@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `formatPassage` supports tabs and configurable space widths for block macro indentation (#1212).
 - Package consumers can import the YAML parser and runner from `@rohal12/spindle/automation` (#895).
 
 - Tooling exposes `htmlExecutableSources` for native HTML handlers, scripts and executable URLs, with decoded source maps and explicit uncertainty for code that cannot be extracted completely (#854).
