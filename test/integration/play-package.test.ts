@@ -38,6 +38,191 @@ const html = storyHtml({
 });
 
 describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
+  it('keeps edited values when inputs switch to attribute-backed types (#1216)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        Start:
+          '<form><input name="choice" value="first"><input name="empty" value="default"></form>',
+        StoryInit: `{do}Story.on('passagerender', (_, element) => {
+          const form = element.querySelector('form');
+          const choice = form.elements.namedItem('choice');
+          const empty = form.elements.namedItem('empty');
+          choice.value = 'second';
+          choice.type = 'hidden';
+          empty.value = '';
+          empty.setAttribute('type', 'hidden');
+          const result = [choice.value, choice.defaultValue, [...new FormData(form)]];
+          choice.value = 'third';
+          choice.removeAttribute('type');
+          result.push(choice.value);
+          Story.set('result', result);
+        });{/do}`,
+      }),
+    });
+    try {
+      expect(await session.get(['result'])).toEqual({
+        result: [
+          'second',
+          'second',
+          [
+            ['choice', 'second'],
+            ['empty', 'default'],
+          ],
+          'third',
+        ],
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('normalizes textarea values and wraps only hard-wrapped form entries (#1218, #1222)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        Start: `<form>
+          <textarea name="soft" cols="3"></textarea>
+          <textarea name="hard" cols="3" wrap="HARD">abcdefghij</textarea>
+        </form>`,
+        StoryInit: String.raw`{do}Story.on('passagerender', (_, element) => {
+          const form = element.querySelector('form');
+          const soft = form.elements.namedItem('soft');
+          const hard = form.elements.namedItem('hard');
+          soft.value = 'a\rb\r\ncdefghij';
+          const data = new FormData(form);
+          const result = [soft.value, soft.textLength, data.get('soft'), hard.value, data.get('hard')];
+          form.addEventListener('formdata', event => result.push(event.formData.get('hard')));
+          hard.value = 'ab cd ef\r\n123456';
+          new FormData(form);
+          Story.set('result', result);
+        });{/do}`,
+      }),
+    });
+    try {
+      expect(await session.get(['result'])).toEqual({
+        result: [
+          'a\nb\ncdefghij',
+          12,
+          'a\nb\ncdefghij',
+          'abcdefghij',
+          'abcd\nefgh\nij',
+          'ab \ncd \nef\n1234\n56',
+        ],
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('keeps form selectors and computed styles live as field state changes (#1219, #1221)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        Start: `<form id="state"><fieldset>
+          <input required placeholder="Hint"><p class="ready">Ready</p>
+          <textarea placeholder="Notes"></textarea><p class="notes">Notes entered</p>
+        </fieldset></form>
+        <input form="state" required disabled>`,
+        StoryInit: `{do}Story.on('passagerender', (_, element) => {
+          const form = element.querySelector('form');
+          const fieldset = form.querySelector('fieldset');
+          const input = form.querySelector('input');
+          const textarea = form.querySelector('textarea');
+          const ready = form.querySelector('.ready');
+          const notes = form.querySelector('.notes');
+          const read = () => [
+            form.matches(':valid'), fieldset.matches(':invalid'),
+            form.querySelectorAll(':is(input, textarea):placeholder-shown').length,
+            form.querySelector('input:invalid') === input,
+            getComputedStyle(ready).display, getComputedStyle(notes).display,
+          ];
+          const result = [read()];
+          input.value = 'ok';
+          textarea.value = 'text';
+          result.push(read());
+          input.setCustomValidity('Try again');
+          result.push(read());
+          input.setCustomValidity('');
+          element.querySelector('[form=state]').disabled = false;
+          result.push(read());
+          form.reset();
+          result.push(read());
+          Story.set('result', result);
+        });{/do}`,
+      }).replace(
+        '<body>',
+        `<head><style>
+        input:invalid + .ready, textarea:placeholder-shown + .notes { display: none; }
+      </style></head><body>`,
+      ),
+    });
+    try {
+      expect(await session.get(['result'])).toEqual({
+        result: [
+          [false, true, 2, true, 'none', 'none'],
+          [true, false, 0, false, 'block', 'block'],
+          [false, true, 0, true, 'none', 'block'],
+          [false, false, 0, false, 'block', 'block'],
+          [false, true, 2, true, 'none', 'none'],
+        ],
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('classifies command buttons consistently for activation and requestSubmit (#1220)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        Start: `<form>
+          <button commandfor="help" command="toggle-popover">Help</button>
+          <button command="">Command</button>
+          <button commandfor="help" type="invalid">Auto</button>
+          <button commandfor="help" type="SUBMIT">Send</button>
+          <div id="help" popover>Help text</div>
+        </form>`,
+        StoryInit: `{do}Story.on('passagerender', (_, element) => {
+          const form = element.querySelector('form');
+          const submitted = [];
+          form.addEventListener('submit', event => {
+            submitted.push(event.submitter.textContent);
+            event.preventDefault();
+          });
+          const result = Array.from(form.querySelectorAll('button'), button => {
+            button.click();
+            let error;
+            try { form.requestSubmit(button); } catch (caught) { error = caught.name; }
+            let formDataError;
+            try { new FormData(form, button); } catch (caught) { formDataError = caught.name; }
+            return [button.type, error ?? null, formDataError ?? null];
+          });
+          Story.set('result', [result, submitted]);
+        });{/do}`,
+      }),
+    });
+    try {
+      expect(await session.get(['result'])).toEqual({
+        result: [
+          [
+            ['button', 'TypeError', 'TypeError'],
+            ['button', 'TypeError', 'TypeError'],
+            ['button', 'TypeError', 'TypeError'],
+            ['submit', null, null],
+          ],
+          ['Send', 'Send'],
+        ],
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
   it('uses authored form controls in multipart request bodies (#1098)', async () => {
     const session = await openPlaySession({
       trusted: true,
@@ -286,6 +471,34 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           'a@example.com,b@example.com',
           ['typeMismatch'],
         ],
+      ],
+    },
+    {
+      name: 'internationalized email domains (#1217)',
+      cases: [
+        [
+          'email',
+          { required: '' },
+          'a@éxample.org',
+          [],
+          'a@xn--xample-9ua.org',
+        ],
+        ['email', { value: 'a@éxample.org' }, null, [], 'a@xn--xample-9ua.org'],
+        [
+          'email',
+          { multiple: '' },
+          ' a@éxample.org, b@EXAMPLE.org ',
+          [],
+          'a@xn--xample-9ua.org,b@EXAMPLE.org',
+        ],
+        [
+          'email',
+          {},
+          'a@éxample.org/path',
+          ['typeMismatch'],
+          'a@éxample.org/path',
+        ],
+        ['email', {}, 'é@éxample.org', ['typeMismatch'], 'é@éxample.org'],
       ],
     },
     {

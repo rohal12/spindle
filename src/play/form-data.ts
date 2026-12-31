@@ -5,6 +5,7 @@ import type * as HappyDom from 'happy-dom';
 import arabicLetter from '@unicode/unicode-17.0.0/Bidi_Class/Arabic_Letter/regex.mjs';
 import leftToRight from '@unicode/unicode-17.0.0/Bidi_Class/Left_To_Right/regex.mjs';
 import rightToLeft from '@unicode/unicode-17.0.0/Bidi_Class/Right_To_Left/regex.mjs';
+import { textareaEntry } from './textarea-value';
 
 export type Submitter = HappyDom.HTMLInputElement | HappyDom.HTMLButtonElement;
 
@@ -313,10 +314,7 @@ export function validateSubmitter(
 ): asserts submitter is Submitter | null | undefined {
   if (submitter == null) return;
   const isButton =
-    submitter instanceof view.HTMLButtonElement &&
-    !['reset', 'button'].includes(
-      submitter.getAttribute('type')?.toLowerCase() ?? '',
-    );
+    submitter instanceof view.HTMLButtonElement && submitter.type === 'submit';
   const isInput =
     submitter instanceof view.HTMLInputElement &&
     (submitter.type === 'submit' || submitter.type === 'image');
@@ -431,12 +429,13 @@ export function installFormData(
           control.type === 'submit'
         ) {
           if (control === submitter) entries.append(name, value);
+        } else if (control instanceof view.HTMLTextAreaElement) {
+          entries.append(name, textareaEntry(control, value));
         } else if (
-          control instanceof view.HTMLTextAreaElement ||
-          (control.type !== 'reset' &&
-            control.type !== 'button' &&
-            ((control.type !== 'checkbox' && control.type !== 'radio') ||
-              control.checked))
+          control.type !== 'reset' &&
+          control.type !== 'button' &&
+          ((control.type !== 'checkbox' && control.type !== 'radio') ||
+            control.checked)
         ) {
           entries.append(
             name,

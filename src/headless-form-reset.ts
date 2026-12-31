@@ -1,6 +1,7 @@
 import type * as HappyDom from 'happy-dom';
 import { isDisabledOption, selectSize } from './play/form-data';
 import { installFormCollections } from './play/form-collection';
+import { invalidateFormState } from './play/form-state';
 import { installRadioCheckedness, resetRadioGroup } from './play/radio-group';
 import {
   headlessResetEvents,
@@ -154,6 +155,7 @@ export function installHappyDomFormReset(
         if (control instanceof view.HTMLSelectElement)
           resetSelect(control, symbols);
         if (control instanceof view.HTMLOutputElement) resetOutput(control);
+        invalidateFormState(control, symbols);
       }
     } finally {
       resetting.delete(this);

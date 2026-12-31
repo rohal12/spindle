@@ -24,6 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Passage formatting preserves tab-padded list nesting in blockquotes and keeps Markdown lists together across multiline HTML (#1214, #1215).
+- Packaged forms preserve edited values when inputs become hidden, accept internationalized email domains, and normalize textarea line endings (#1216–#1218).
+- Packaged forms wrap `wrap="hard"` textarea entries using the authored column count and an estimate of the default monospace layout (#1222).
+- Packaged play updates validity and placeholder selectors as form state changes, recognizes native command buttons, and continues startup after empty head script sources (#1219–#1221, #1223).
+
 - Passage formatting preserves text in `<xmp>` and inline CSS whitespace declarations, including entity-encoded attributes. Packaged observations honor `white-space-collapse` (#1204, #1205).
 - Packaged forms validate single email addresses using the HTML grammar and normalize selection when a select switches to single selection (#1202, #1203).
 - Packaged inputs return the correct ISO week timestamp, accept pre-1970 month assignments, preserve seconds and milliseconds in time assignments, reject infinite numeric assignments, and normalize CSS colors for scripts and form submissions (#1206–#1210).

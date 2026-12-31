@@ -6,6 +6,7 @@ import {
   formTree,
   watchFormIds,
 } from './form-data';
+import { invalidateFormState } from './form-state';
 
 type Input = HappyDom.HTMLInputElement;
 type Symbols = typeof HappyDom.PropertySymbol;
@@ -26,7 +27,7 @@ export function radioGroup(input: Input, symbols: Symbols): Input[] {
 
 function setChecked(input: Input, checked: boolean, symbols: Symbols) {
   input[symbols.checked] = checked;
-  input[symbols.clearCache]();
+  invalidateFormState(input, symbols);
 }
 
 function uncheckPeers(input: Input, symbols: Symbols) {

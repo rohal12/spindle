@@ -1,3 +1,4 @@
+import { domainToASCII } from 'node:url';
 import type * as HappyDom from 'happy-dom';
 import Color from 'colorjs.io';
 import { resetInputValue } from '../utils/form-reset-events';
@@ -30,10 +31,33 @@ const htmlNumber =
 const htmlEmail =
   /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/;
 
-function sanitizeAddress(text: string, list: boolean): string {
+function asciiEmail(address: string): string {
+  const at = address.lastIndexOf('@');
+  if (at < 0) return address;
+  const domain = address.slice(at + 1);
+  if (
+    !/[^\x00-\x7F]/.test(domain) ||
+    /[^a-zA-Z0-9.\-\u0080-\u{10FFFF}]/u.test(domain)
+  )
+    return address;
+  // The suffix prevents the URL parser from interpreting a numeric final
+  // label as IPv4. Validate the result as an email address afterwards.
+  const suffix = '.example';
+  const ascii = domainToASCII(domain + suffix);
+  if (!ascii.endsWith(suffix)) return address;
+  const converted = address.slice(0, at + 1) + ascii.slice(0, -suffix.length);
+  return htmlEmail.test(converted) ? converted : address;
+}
+
+function sanitizeAddress(text: string, email: boolean, list: boolean): string {
   const singleLine = text.replace(/[\r\n]/g, '');
-  const trim = (part: string) => part.replace(/^[\t\f ]+|[\t\f ]+$/g, '');
-  return list ? singleLine.split(',').map(trim).join(',') : trim(singleLine);
+  const sanitize = (part: string) => {
+    const trimmed = part.replace(/^[\t\f ]+|[\t\f ]+$/g, '');
+    return email ? asciiEmail(trimmed) : trimmed;
+  };
+  return list
+    ? singleLine.split(',').map(sanitize).join(',')
+    : sanitize(singleLine);
 }
 
 function sanitizeColor(text: string): string {
@@ -157,6 +181,28 @@ function rangeValue(input: Input, text: string): string {
   const snapped =
     up <= upper && (down < lower || up - current <= offset) ? up : down;
   return String(Number(`${snapped}e${exponent}`));
+}
+
+const attributeValueTypes = new Set([
+  'hidden',
+  'submit',
+  'image',
+  'reset',
+  'button',
+  'checkbox',
+  'radio',
+]);
+
+function sanitizedValue(input: Input, type: string, current: string): string {
+  const email = type === 'email';
+  if (type === 'url' || email)
+    return sanitizeAddress(current, email, email && input.multiple);
+  if (type === 'color') return sanitizeColor(current);
+  if (type === 'number' && readNumber(current) === undefined) return '';
+  const temporal = temporalInput(type);
+  if (temporal) return sanitizeTemporalValue(type, current, temporal.parse);
+  if (type === 'range') return rangeValue(input, current);
+  return current;
 }
 
 function stepInput(
@@ -437,16 +483,7 @@ export function installInputValidity(
         this[symbols.value] === null
           ? cleanRangeValues.get(this[symbols.proxy] ?? this)
           : undefined;
-      const current = clean ?? raw;
-      if (this.type === 'url' || this.type === 'email')
-        return sanitizeAddress(current, this.type === 'email' && this.multiple);
-      if (this.type === 'color') return sanitizeColor(current);
-      if (this.type === 'number' && readNumber(current) === undefined)
-        return '';
-      const temporal = temporalInput(this.type);
-      if (temporal)
-        return sanitizeTemporalValue(this.type, current, temporal.parse);
-      return this.type === 'range' ? rangeValue(this, current) : current;
+      return sanitizedValue(this, this.type, clean ?? raw);
     },
     set(this: Input, next: string | null) {
       const type = this.type;
@@ -461,6 +498,7 @@ export function installInputValidity(
       if (type === 'url' || type === 'email') {
         const sanitized = sanitizeAddress(
           String(next ?? ''),
+          type === 'email',
           type === 'email' && this.multiple,
         );
         value.set!.call(this, sanitized);
@@ -489,6 +527,18 @@ export function installInputValidity(
       const name = attribute.localName;
       const current = input[symbols.value];
       const key = input[symbols.proxy] ?? input;
+      if (name === 'type' && attributeValueTypes.has(input.type)) {
+        const oldType = previous?.value?.toLowerCase() ?? 'text';
+        if (!attributeValueTypes.has(oldType) && oldType !== 'file') {
+          const oldValue = sanitizedValue(
+            input,
+            oldType,
+            current ?? cleanRangeValues.get(key) ?? input.defaultValue,
+          );
+          input[symbols.value] = null;
+          if (oldValue) input.setAttribute('value', oldValue);
+        }
+      }
       if (input.type !== 'range') {
         if (
           name === 'value' ||

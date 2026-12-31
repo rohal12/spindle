@@ -254,18 +254,20 @@ async function formatLf(
   const literalSentinel = newlineSentinel(body + sentinel);
   const literalLines = new Map<string, string>();
   const literalMarkers = new Set<string>();
+  const protectLine = (line: string) => {
+    const marker = `${literalSentinel}L${literalLines.size}${literalSentinel}`;
+    literalLines.set(marker, line);
+    literalMarkers.add(marker);
+    return (line.match(/^[ \t]*/)?.[0] ?? '') + marker;
+  };
   const fenced = markdownLines(body, isBlock, new Set(['codeFenced']));
   const literalHtml = whitespaceSensitiveLines(body, isBlock);
   body = trimBlankLines(
     body
       .split('\n')
-      .map((line, index) => {
-        if (!fenced.has(index) && !literalHtml.has(index)) return line;
-        const marker = `${literalSentinel}L${literalLines.size}${literalSentinel}`;
-        literalLines.set(marker, line);
-        literalMarkers.add(marker);
-        return (line.match(/^[ \t]*/)?.[0] ?? '') + marker;
-      })
+      .map((line, index) =>
+        fenced.has(index) || literalHtml.has(index) ? protectLine(line) : line,
+      )
       .join('\n'),
   );
   const lines: string[] = [];
@@ -277,15 +279,41 @@ async function formatLf(
   // one line first, so their inner lines are never taken for markup.
   const protectedBody = protectMultilineTokens(body, sentinel);
   const regions = segmentRegions(protectedBody);
+  const regionLines = new Set<number>();
+  let lineNumber = 0;
+  for (const region of regions) {
+    if (region.type !== 'spindle') {
+      for (let i = 0; i < region.lines.length; i++)
+        regionLines.add(lineNumber + i);
+    }
+    lineNumber += region.lines.length;
+  }
+  // A region within a Markdown list shares its indentation with the item
+  // and subsequent markers. Keep those lists together as authored.
+  const mixedListLines =
+    regionLines.size &&
+    /(?:^|[\n>])[ \t]*(?:[-+*]|\d{1,9}[.)])[ \t]/.test(protectedBody)
+      ? markdownLines(protectedBody, isBlock, LIST_CONTAINERS, regionLines)
+      : new Set<number>();
+  lineNumber = 0;
   let authoredBreaks: Set<number> | undefined;
   let originalLineAt: ReturnType<typeof sourceLines> | undefined;
   let offset = 0;
 
   for (const [index, region] of regions.entries()) {
+    const startLine = lineNumber;
+    lineNumber += region.lines.length;
     for (const line of region.lines) offset += line.length + 1;
     if (region.type !== 'spindle') {
       // Their text is verbatim, JS or HTML (protected by placeholders): undo the joining
       region.lines = region.lines.map((l) => replaceAll(l, sentinel, '\n'));
+      if (region.lines.some((_, i) => mixedListLines.has(startLine + i))) {
+        for (const line of region.lines) {
+          preservedLines.add(lines.length);
+          lines.push(line);
+        }
+        continue;
+      }
     }
 
     if (region.type === 'script') {
@@ -396,8 +424,17 @@ async function formatLf(
       originalLineAt ??= sourceLines(replaceAll(protectedBody, sentinel, '\n'));
       breakAtBoundary = authoredBreaks.has(originalLineAt(offset - 1));
     }
+    const spindleLines = mixedListLines.size
+      ? region.lines.map((line, i) =>
+          mixedListLines.has(startLine + i) &&
+          line.trim() &&
+          !literalMarkers.has(line.trim())
+            ? protectLine(line)
+            : line,
+        )
+      : region.lines;
     let indented = indentMacros(
-      region.lines,
+      spindleLines,
       isBlock,
       isDedenting,
       indent,
@@ -550,6 +587,8 @@ function whitespaceSensitiveLines(
 /** A Markdown list item line (`- a`, `* a`, `+ a`, `1. a`, `1) a`). */
 const LIST_ITEM_REGEX = /^([-+*]|\d{1,9}[.)])([ \t]+|$)/;
 const LIST_ITEM_PREFIX = new Set(['listItemPrefix']);
+const LIST_CONTAINERS = new Set(['listOrdered', 'listUnordered']);
+const QUOTE_PREFIX = /^(?:>[ \t]*)+/;
 
 /** A fenced code block delimiter. */
 const CODE_FENCE_REGEX = /^(?:`{3,}|~{3,})/;
@@ -613,7 +652,11 @@ function indentMacros(
   const addLine = (col: number, text: string) => {
     const body = bodies[currentBody()]!;
     body.minCol = Math.min(body.minCol, col);
-    if (LIST_ITEM_REGEX.test(text) || CODE_FENCE_REGEX.test(text))
+    if (
+      LIST_ITEM_REGEX.test(text) ||
+      QUOTE_PREFIX.test(text) ||
+      CODE_FENCE_REGEX.test(text)
+    )
       body.keepRelative = true;
     if (literalMarkers.has(text)) body.keepOriginal = true;
     info.push({ body: currentBody(), col, text });
@@ -706,13 +749,25 @@ function indentMacros(
         ? '  '
         : '';
     let text = line.text;
-    const listItem = LIST_ITEM_REGEX.exec(text);
-    if (listItem?.[2]?.includes('\t')) {
+    let quote = QUOTE_PREFIX.exec(text)?.[0] ?? '';
+    const formattedCol = indentColumn(prefix);
+    if (formattedCol % 4 !== line.col % 4 && quote.includes('\t')) {
+      let column = line.col;
+      const expanded = quote.replace(/>([ \t]*)/g, (_, padding: string) => {
+        const start = column + 1;
+        column = indentColumn(padding, start);
+        return '>' + ' '.repeat(column - start);
+      });
+      text = expanded + text.slice(quote.length);
+      quote = expanded;
+    }
+    const listItem = LIST_ITEM_REGEX.exec(text.slice(quote.length));
+    if (listItem?.[2]?.includes('\t') && formattedCol % 4 !== line.col % 4) {
       // Tab stops after a list marker affect the indentation required of its
       // continuations. Keep the original padding width if the line moved.
       const marker = listItem[1]!;
-      const originalStart = line.col + marker.length;
-      const formattedStart = indentColumn(prefix) + marker.length;
+      const originalStart = line.col + quote.length + marker.length;
+      const formattedStart = formattedCol + quote.length + marker.length;
       const paddingWidth =
         indentColumn(listItem[2], originalStart) - originalStart;
       if (
@@ -725,7 +780,10 @@ function indentMacros(
         )).has(i)
       ) {
         text =
-          marker + ' '.repeat(paddingWidth) + text.slice(listItem[0].length);
+          quote +
+          marker +
+          ' '.repeat(paddingWidth) +
+          text.slice(quote.length + listItem[0].length);
       }
     }
     result.push(prefix + text + hardBreak);

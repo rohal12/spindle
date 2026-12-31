@@ -14,6 +14,7 @@ import {
   type Submitter,
 } from './form-data';
 import { installInputValidity } from './input-validity';
+import { installFormState } from './form-state';
 import { radioGroup } from './radio-group';
 
 type Frame = HappyDom.IBrowserFrame;
@@ -555,7 +556,11 @@ export async function installFormSubmission(
     ...buttonType,
     get(this: HappyDom.HTMLButtonElement) {
       const type = this.getAttribute('type')?.toLowerCase();
-      return type === 'reset' || type === 'button' ? type : 'submit';
+      if (type === 'reset' || type === 'button' || type === 'submit')
+        return type;
+      return this.hasAttribute('command') || this.hasAttribute('commandfor')
+        ? 'button'
+        : 'submit';
     },
   });
   for (const control of [input, button, select, textarea]) {
@@ -585,6 +590,7 @@ export async function installFormSubmission(
       return !this.willValidate || this.validity.valid || reportInvalid(this);
     };
   }
+  await installFormState(view, symbols);
 
   const prototype = view.HTMLFormElement.prototype;
   prototype.checkValidity = function () {
