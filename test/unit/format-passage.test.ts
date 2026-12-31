@@ -92,6 +92,45 @@ describe('formatPassage', () => {
     expect(lines[4]).toBe('{/if}');
   });
 
+  it.each([
+    [3, '   '],
+    ['tab', '\t'],
+  ] as const)(
+    'indents nested macro branches with %s (#1212)',
+    async (indent, unit) => {
+      const input = '{if $x}\n{if $y}\nYes\n{else}\nNo\n{/if}\n{/if}\n';
+      const expected = [
+        '{if $x}',
+        unit + '{if $y}',
+        unit + unit + 'Yes',
+        unit + '{else}',
+        unit + unit + 'No',
+        unit + '{/if}',
+        '{/if}',
+        '',
+      ].join('\n');
+      expect(await formatPassage(input, { indent })).toBe(expected);
+      expect(await formatPassage(expected, { indent })).toBe(expected);
+    },
+  );
+
+  it('counts indentation tabs when wrapping prose (#1212)', async () => {
+    const options = { indent: 'tab', maxLineLength: 14 } as const;
+    const expected = '{if true}\n\tone two\n\tthree\n{/if}\n';
+    expect(
+      await formatPassage('{if true}\none two three\n{/if}', options),
+    ).toBe(expected);
+    expect(await formatPassage(expected, options)).toBe(expected);
+  });
+
+  it('preserves multiline payloads with a custom indent (#1212)', async () => {
+    const literal = 'line one\n  line two\t';
+    const source = '{do}\n$text = `' + literal + '`;\n{/do}\n';
+    expect(await fmt(source, { indent: 'tab' })).toBe(
+      '{do}\n\t$text = `' + literal + '`;\n{/do}\n',
+    );
+  });
+
   it('removes trailing whitespace from lines', async () => {
     expect(await fmt('Hello world   \n')).toBe('Hello world\n');
   });

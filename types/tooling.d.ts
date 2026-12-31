@@ -1264,11 +1264,13 @@ export interface PassageFormatOptions {
   isDedentingSubMacro?: (name: string) => boolean;
   /** Wrap prose lines longer than this many characters. */
   maxLineLength?: number;
+  /** Indent each block macro level with one tab or a positive number of spaces (default: 2). */
+  indent?: 'tab' | number;
 }
 
 /**
- * Format the text of a passage: indent the bodies of block macros by two
- * spaces per level, snap `{else}`, `{case}` and the like back to their
+ * Format the text of a passage: indent the bodies of block macros (two spaces
+ * per level by default), snap `{else}`, `{case}` and the like back to their
  * macro, strip trailing whitespace (keeping Markdown hard breaks, lists and
  * code fences), and format `<script>` and HTML blocks with Prettier. What the
  * runtime executes is never touched: a macro, a link or a `{do}` body keeps

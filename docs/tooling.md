@@ -260,7 +260,7 @@ validateStoryMarkup(passages, [...builtinMacros, ...macros]);
 
 `formatPassage(body, options?)` formats the text of one passage and resolves to the formatted text. It is what an editor's Format command needs, without a language server:
 
-- The bodies of block macros are indented by two spaces per level. `{else}`, `{elseif}`, `{next}`, `{case}` and `{default}` snap back to their macro. Trailing spaces and tabs are removed, except for Markdown hard breaks. Nonbreaking spaces are preserved at line edges, and list and code-fence indentation stays relative to the body.
+- The bodies of block macros are indented by two spaces per level by default. `{else}`, `{elseif}`, `{next}`, `{case}` and `{default}` snap back to their macro. Trailing spaces and tabs are removed, except for Markdown hard breaks. Nonbreaking spaces are preserved at line edges, and list and code-fence indentation stays relative to the body.
 - What the runtime executes is not touched: a macro, a link, an expression or a `{do}` body keeps its text, line breaks and the whitespace after them included. These are the spans `tokenizeMarkupTolerant` reads, so the formatter agrees with the runtime on where a macro ends. A string or template literal that spans lines, in a `{do}` body or a `<script>`, keeps its value: only the lines of code around it are re-indented.
 - JavaScript `<script>` blocks (including `type="module"`) and multi-line HTML are formatted with Prettier, with the macros inside kept as written. Scripts with other types, such as `application/json`, `application/ld+json` and `text/plain`, keep their bodies and whitespace as written, including when nested in HTML. A block whose macros Prettier would lose, move or rewrite (CSS in a `<style>` such as `a{color:red}`, which the runtime reads as a macro, or `{$a}` in a script) stays as written. `<svg>` and `<math>` blocks keep their whitespace, including nested elements.
 - What a passage displays does not change. Prettier formats HTML with `htmlWhitespaceSensitivity: 'css'`, so whitespace is added or removed only where it does not render (`<b>a</b>, b` keeps its comma against the `</b>`). HTML holding a `<pre>`, a `<textarea>` or a `white-space` style, whose whitespace renders as written, stays as written. HTML that a story stylesheet gives another `display` than its default is formatted for the default.
@@ -270,6 +270,7 @@ The options:
 
 - `kind`: `'normal'` (default) for story markup; `'script'` or `'stylesheet'` formats the whole text as JavaScript or CSS.
 - `prettier`: Prettier, as `{ format(code, options): Promise<string> }`. It is injected, not imported, so the tooling bundle holds no copy of it: pass `prettier`, or `prettier/standalone` with the babel, estree, postcss and html plugins in a browser. Without it, or where it throws on a piece of code (a half-typed `<script>`), that code stays as written and the rest is formatted. `prettierOptions` (default `{ tabWidth: 2 }`) are its options.
+- `indent`: one `'tab'` or a positive integer number of spaces per block macro level. Omit it for two spaces. Use `prettierOptions` to set indentation for code and HTML formatted by Prettier.
 - `isBlock(name)`: which macros take a body. By default the built-in block macros and the names the passage itself closes with `{/name}`; pass your own to replace that default whole.
 - `blockMacros`: names of block macros to add to that default, such as the ones the story or an editor knows (`['dialog', 'my-widget']`). Ignored when `isBlock` is given.
 - `isDedentingSubMacro(name)`: default `else`, `elseif`, `next`, `case` and `default`.
@@ -281,6 +282,8 @@ import { formatPassage } from '@rohal12/spindle/tooling';
 
 await formatPassage('{if $a}\nyes\n{/if}\n', { prettier });
 // '{if $a}\n  yes\n{/if}\n'
+await formatPassage('{if $a}\nyes\n{/if}\n', { indent: 'tab' });
+// '{if $a}\n\tyes\n{/if}\n'
 await formatPassage('const   x=1', { kind: 'script', prettier });
 // 'const x = 1;\n'
 ```

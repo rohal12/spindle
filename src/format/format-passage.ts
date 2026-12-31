@@ -51,6 +51,8 @@ export interface PassageFormatOptions {
   isDedentingSubMacro?: (name: string) => boolean;
   /** If set, wrap prose lines exceeding this character count. */
   maxLineLength?: number;
+  /** Indent each block macro level with one tab or a positive number of spaces (default: 2). */
+  indent?: 'tab' | number;
 }
 
 /** Default dedenting sub-macros. */
@@ -85,7 +87,7 @@ function defaultIsBlock(
  * Format the text of one passage.
  *
  * Rules:
- *  1. Indent content inside block macros by 2 spaces per nesting level
+ *  1. Indent content inside block macros by the requested amount (default: 2 spaces)
  *  2. Dedenting sub-macros (else, elseif, next, case, default) snap to parent indent level
  *  3. Remove trailing whitespace from each line, keeping Markdown hard breaks
  *     (two trailing spaces) and list/code-fence indentation in prose
@@ -230,6 +232,13 @@ async function formatLf(
   const isDedenting =
     options.isDedentingSubMacro ??
     ((name: string) => DEFAULT_DEDENTING.has(name.toLowerCase()));
+  const width = options.indent;
+  const indent =
+    width === 'tab'
+      ? '\t'
+      : ' '.repeat(
+          width && Number.isSafeInteger(width) && width > 0 ? width : 2,
+        );
   const sentinel = newlineSentinel(body);
   // Hide literal lines before any token joining, HTML segmentation or prose
   // formatting. Restore whole lines, including their original indentation.
@@ -383,6 +392,7 @@ async function formatLf(
       region.lines,
       isBlock,
       isDedenting,
+      indent,
       literalMarkers,
       breakAtBoundary,
     );
@@ -554,7 +564,7 @@ interface MacroBody {
 /**
  * Re-indent macro bodies by nesting depth.
  *
- * Each body is re-based so its least-indented line sits 2 spaces inside the
+ * Each body is re-based so its least-indented line sits one indent inside the
  * line that opened it. When the body contains Markdown whose meaning depends
  * on indentation (list items and their continuations, fenced code), every
  * line keeps its indentation relative to that base (top-level lines keep
@@ -570,6 +580,7 @@ function indentMacros(
   lines: string[],
   isBlock: (name: string) => boolean,
   isDedenting: (name: string) => boolean,
+  indent: string,
   literalMarkers: ReadonlySet<string>,
   breakAtBoundary: boolean,
 ): string[] {
@@ -658,35 +669,37 @@ function indentMacros(
   }
 
   // Pass 2: compute output indentation.
-  const outCol: number[] = [];
+  const prefixes: string[] = [];
   const result: string[] = [];
   for (let i = 0; i < info.length; i++) {
     const line = info[i];
     if (!line) {
-      outCol.push(0);
+      prefixes.push('');
       result.push('');
       continue;
     }
-    let col: number;
+    let prefix: string;
     if (line.closes !== undefined) {
-      col = outCol[bodies[line.closes]!.openLine]!;
+      prefix = prefixes[bodies[line.closes]!.openLine]!;
     } else {
       // The region root keeps its original indentation when it matters
       const body = bodies[line.body]!;
       const isRoot = body.openLine === -1;
-      const base = isRoot ? 0 : outCol[body.openLine]! + 2;
-      col = body.keepOriginal
-        ? line.col
-        : base +
-          (body.keepRelative ? line.col - (isRoot ? 0 : body.minCol) : 0);
+      const relative = body.keepRelative
+        ? line.col - (isRoot ? 0 : body.minCol)
+        : 0;
+      prefix = body.keepOriginal
+        ? ' '.repeat(line.col)
+        : (isRoot ? '' : prefixes[body.openLine]! + indent) +
+          ' '.repeat(relative);
     }
-    outCol.push(col);
+    prefixes.push(prefix);
     const hardBreak =
       lines[i]!.endsWith('  ') &&
       (i + 1 === info.length ? breakAtBoundary : info[i + 1])
         ? '  '
         : '';
-    result.push(' '.repeat(col) + line.text + hardBreak);
+    result.push(prefix + line.text + hardBreak);
   }
 
   return result;
@@ -775,9 +788,10 @@ function wrapLines(
   const structured = markdownLines(lines.join('\n'), isBlock, NO_WRAP);
 
   for (const [index, line] of lines.entries()) {
+    const indent = line.match(/^[ \t]*/)?.[0] ?? '';
     // Line breaks can change the meaning of code and raw HTML content.
     if (
-      line.length <= maxLen ||
+      line.length - indent.length + indentColumn(indent) <= maxLen ||
       verbatim.has(index) ||
       structured.has(index) ||
       literalLines.has(line.trim())
@@ -786,7 +800,6 @@ function wrapLines(
       continue;
     }
 
-    const indent = line.match(/^[ \t]*/)?.[0] ?? '';
     const trimmed = trimLineEnd(line, indent.length);
 
     // Don't wrap empty lines, or lines that are purely structural (macros,
