@@ -77,6 +77,24 @@ it.each([
   expect(await sample.innerText()).toBe(before);
 });
 
+it.each([String.raw`white\2d space`, 'white-space/**/'])(
+  'preserves rendered whitespace from %s when formatting (#1240)',
+  async (property) => {
+    const text = 'alpha    bravo     charlie     delta\nsecond   line';
+    const Start = `<div id="sample" style="${property}: pre-wrap">${text}</div>`;
+    await boot({ Start });
+    const sample = page.locator('#sample');
+    expect(await sample.innerText()).toBe(text);
+    const { formatPassage } = (await import(
+      pathToFileURL(resolve('dist/pkg/tooling.js')).href
+    )) as typeof import('../../types/tooling');
+    await boot({
+      Start: await formatPassage(Start, { prettier, maxLineLength: 42 }),
+    });
+    expect(await sample.innerText()).toBe(text);
+  },
+);
+
 it.each([
   ['preserve', 'one    two\nthree   four'],
   ['preserve-breaks', 'one two\nthree four'],

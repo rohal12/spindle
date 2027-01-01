@@ -199,6 +199,8 @@ function sanitizedValue(input: Input, type: string, current: string): string {
     return sanitizeAddress(current, email, email && input.multiple);
   if (type === 'color') return sanitizeColor(current);
   if (type === 'number' && readNumber(current) === undefined) return '';
+  if (['text', 'search', 'tel', 'password'].includes(type))
+    return current.replace(/[\r\n]/g, '');
   const temporal = temporalInput(type);
   if (temporal) return sanitizeTemporalValue(type, current, temporal.parse);
   if (type === 'range') return rangeValue(input, current);
@@ -463,22 +465,22 @@ export function installInputValidity(
     stepInput(this, -(count | 0), view);
   };
   const value = Object.getOwnPropertyDescriptor(inputPrototype, 'value')!;
-  const cleanRangeValues = new WeakMap<HappyDom.Element, string>();
+  const cleanValues = new WeakMap<HappyDom.Element, string>();
   const cloneNode = inputPrototype[symbols.cloneNode];
   inputPrototype[symbols.cloneNode] = function (deep) {
     const clone = cloneNode.call(this, deep);
-    const clean = cleanRangeValues.get(this[symbols.proxy] ?? this);
+    const clean = cleanValues.get(this[symbols.proxy] ?? this);
     if (clean !== undefined)
-      cleanRangeValues.set(clone[symbols.proxy] ?? clone, clean);
+      cleanValues.set(clone[symbols.proxy] ?? clone, clean);
     return clone;
   };
   Object.defineProperty(inputPrototype, resetInputValue, {
     configurable: true,
     value(this: Input) {
       const key = this[symbols.proxy] ?? this;
-      cleanRangeValues.delete(key);
+      cleanValues.delete(key);
       if (this.type === 'range')
-        cleanRangeValues.set(key, rangeValue(this, this.defaultValue));
+        cleanValues.set(key, rangeValue(this, this.defaultValue));
     },
   });
   Object.defineProperty(inputPrototype, 'value', {
@@ -487,7 +489,7 @@ export function installInputValidity(
       const raw = value.get!.call(this) as string;
       const clean =
         this[symbols.value] === null
-          ? cleanRangeValues.get(this[symbols.proxy] ?? this)
+          ? cleanValues.get(this[symbols.proxy] ?? this)
           : undefined;
       return sanitizedValue(this, this.type, clean ?? raw);
     },
@@ -522,8 +524,8 @@ export function installInputValidity(
   afterControlConnection(inputPrototype, symbols.connectedToNode, (input) => {
     const key = input[symbols.proxy] ?? input;
     // The HTML parser sets an element's attributes before inserting it.
-    if (input.type === 'range' && !cleanRangeValues.has(key))
-      cleanRangeValues.set(key, rangeValue(input, input.defaultValue));
+    if (input.type === 'range' && !cleanValues.has(key))
+      cleanValues.set(key, rangeValue(input, input.defaultValue));
   });
   afterControlAttributeChange(
     inputPrototype,
@@ -531,49 +533,73 @@ export function installInputValidity(
     (input, attribute, previous) => {
       if (attribute.namespaceURI !== null) return;
       const name = attribute.localName;
-      const current = input[symbols.value];
       const key = input[symbols.proxy] ?? input;
-      if (
-        name === 'type' &&
-        input.type === 'file' &&
-        previous?.value?.toLowerCase() !== 'file'
-      ) {
-        input[symbols.value] = null;
-        input[symbols.files] = new view.FileList();
-      }
-      if (name === 'type' && attributeValueTypes.has(input.type)) {
+      const type = input.type;
+      const current = input[symbols.value];
+      const clean = cleanValues.get(key);
+      if (name === 'type') {
         const oldType = previous?.value?.toLowerCase() ?? 'text';
-        if (!attributeValueTypes.has(oldType) && oldType !== 'file') {
+        const oldValueMode =
+          !attributeValueTypes.has(oldType) && oldType !== 'file';
+        if (type === 'file' || attributeValueTypes.has(type)) {
+          cleanValues.delete(key);
+          if (type === 'file' && oldType !== 'file') {
+            input[symbols.value] = null;
+            input[symbols.files] = new view.FileList();
+          } else if (type !== 'file' && oldValueMode) {
+            const oldValue = sanitizedValue(
+              input,
+              oldType,
+              current ?? clean ?? input.defaultValue,
+            );
+            input[symbols.value] = null;
+            if (oldValue) input.setAttribute('value', oldValue);
+          }
+          return;
+        }
+        if (!oldValueMode) {
+          // Entering value mode starts with the attribute and a clean value.
+          input[symbols.value] = null;
+          cleanValues.delete(key);
+        } else if (current !== null) {
+          input[symbols.value] = sanitizedValue(
+            input,
+            type,
+            sanitizedValue(input, oldType, current),
+          );
+          return;
+        } else if (
+          type !== 'range' ||
+          clean !== undefined ||
+          input.parentNode ||
+          previous
+        ) {
           const oldValue = sanitizedValue(
             input,
             oldType,
-            current ?? cleanRangeValues.get(key) ?? input.defaultValue,
+            clean ?? input.defaultValue,
           );
-          input[symbols.value] = null;
-          if (oldValue) input.setAttribute('value', oldValue);
+          cleanValues.set(key, sanitizedValue(input, type, oldValue));
+          return;
         }
       }
-      if (input.type !== 'range') {
-        if (
-          name === 'value' ||
-          (name === 'type' && !patternTypes.has(input.type))
-        )
-          cleanRangeValues.delete(key);
+      if (type !== 'range') {
+        if (name === 'value') cleanValues.delete(key);
         return;
       }
       if (!['min', 'max', 'step', 'value', 'type'].includes(name)) return;
-      if (current !== null) {
+      if (current !== null && name !== 'type') {
         input[symbols.value] = rangeValue(input, current);
       } else {
-        const clean = cleanRangeValues.get(key);
-        if (clean === undefined && !input.parentNode && !previous) return;
-        cleanRangeValues.set(
+        const live = cleanValues.get(key);
+        if (live === undefined && !input.parentNode && !previous) return;
+        cleanValues.set(
           key,
           rangeValue(
             input,
             name === 'value'
               ? input.defaultValue
-              : (clean ?? input.defaultValue),
+              : (live ?? input.defaultValue),
           ),
         );
       }

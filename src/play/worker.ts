@@ -28,7 +28,7 @@ const port = parentPort!;
 const data = workerData as WorkerData;
 
 /** Install happy-dom's DOM in the global environment Spindle runs in. */
-async function installDom(): Promise<void> {
+async function installDom(): Promise<HappyDom.CSSStyleSheet> {
   const happyDom = await loadOptional<typeof HappyDom>(
     'happy-dom',
     'play sessions',
@@ -119,7 +119,7 @@ async function installDom(): Promise<void> {
       return Reflect.construct(target, args, newTarget);
     },
   });
-  await installFormSubmission(
+  const userAgentStylesheet = await installFormSubmission(
     window,
     happyDom,
     installFormData(window, PropertySymbol),
@@ -149,6 +149,7 @@ async function installDom(): Promise<void> {
     writable: true,
     value: undefined,
   });
+  return userAgentStylesheet;
 }
 
 /** happy-dom has no idle scheduler; yield to a timer with a 50 ms budget. */
@@ -221,14 +222,14 @@ function encodeAll(values: Record<string, unknown>): Record<string, unknown> {
 }
 
 async function start(): Promise<void> {
-  await installDom();
+  const userAgentStylesheet = await installDom();
   const headless = (await import(
     /* @vite-ignore */ data.headlessUrl
   )) as HeadlessModule;
-  const story = await headless.bootStory({
-    html: data.html,
-    transitions: data.transitions,
-  });
+  const story = await headless.bootStory(
+    { html: data.html, transitions: data.transitions },
+    userAgentStylesheet,
+  );
   const transcript = headless.createTranscript(story, data.transcript);
 
   const ops: Record<Op, (args: unknown[]) => unknown> = {

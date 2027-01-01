@@ -165,7 +165,7 @@ export function formTree(
   return (root[symbols.proxy] ?? root) as FormTree;
 }
 
-function findExactId(root: FormTree, id: string) {
+export function findExactId(root: FormTree, id: string) {
   return 'id' in root && root.id === id
     ? root
     : [...root.querySelectorAll('[id]')].find((element) => element.id === id);
@@ -181,6 +181,7 @@ export function afterControlConnection<Control extends HappyDom.Element>(
   hook:
     | typeof HappyDom.PropertySymbol.connectedToNode
     | typeof HappyDom.PropertySymbol.connectedToDocument
+    | typeof HappyDom.PropertySymbol.disconnectedFromDocument
     | typeof HappyDom.PropertySymbol.disconnectedFromNode,
   update: (control: Control) => void,
 ): void {
@@ -426,11 +427,15 @@ export function installFormData(
                   }),
             );
           }
-        } else if (
-          control instanceof view.HTMLButtonElement ||
-          control.type === 'submit'
-        ) {
+        } else if (control instanceof view.HTMLButtonElement) {
           if (control === submitter) entries.append(name, value);
+        } else if (control.type === 'submit') {
+          if (control === submitter) {
+            const dirname = control.getAttribute('dirname');
+            if (dirname) entries.append(dirname, directionOf(control));
+            entries.append(name, value);
+          }
+          continue;
         } else if (control instanceof view.HTMLTextAreaElement) {
           entries.append(name, textareaEntry(control, value));
         } else if (
@@ -453,8 +458,7 @@ export function installFormData(
             (control instanceof view.HTMLInputElement &&
               directionInputTypes.has(control.type) &&
               control.type !== 'reset' &&
-              control.type !== 'button' &&
-              (control.type !== 'submit' || control === submitter)))
+              control.type !== 'button'))
         ) {
           entries.append(dirname, directionOf(control));
         }

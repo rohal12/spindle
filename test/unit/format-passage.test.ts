@@ -7,6 +7,21 @@ const fmt = (body: string, options: Parameters<typeof formatPassage>[1] = {}) =>
   formatPassage(body, { prettier, ...options });
 
 describe('formatPassage', () => {
+  it('formats after a long run of byte order marks (#1242)', async () => {
+    const prefix = '\uFEFF'.repeat(8000);
+    expect(await fmt(prefix + 'Opening line\t\r\n\r\n')).toBe(
+      prefix + 'Opening line\r\n',
+    );
+  });
+
+  it('preserves passages that exhaust the private-use stand-ins (#1246)', async () => {
+    const text = Array.from({ length: 6399 }, (_, index) =>
+      String.fromCharCode(0xe000 + index),
+    ).join('');
+    expect(await fmt(text)).toBe(text);
+    expect(await fmt(text + '\uF8FF\r\n')).toBe(text + '\uF8FF\r\n');
+  });
+
   it('bounds long interior whitespace while preserving hard breaks (#790)', async () => {
     const line = 'a' + ' '.repeat(80_000) + 'z';
     const source = line + '  \nnext\t \n \t\n\t';

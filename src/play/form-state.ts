@@ -8,6 +8,7 @@ import {
   type Control,
 } from './form-data';
 import { textareaLineEndings } from './textarea-value';
+import { radioGroup } from './radio-group';
 
 type Symbols = typeof HappyDom.PropertySymbol;
 const controlSelector = 'input, button, select, textarea';
@@ -38,6 +39,7 @@ export function invalidateFormState(
 export async function installFormState(
   view: HappyDom.BrowserWindow,
   symbols: Symbols,
+  isPopoverOpen: (element: HappyDom.Element) => boolean,
 ) {
   const { default: SelectorItem } =
     await import('happy-dom/lib/query-selector/SelectorItem.js');
@@ -65,6 +67,18 @@ export async function installFormState(
     pseudo,
     ignoreErrors,
   ) {
+    if (pseudo.name === 'popover-open' && !pseudo.arguments)
+      return isPopoverOpen(element) ? { priorityWeight: 10 } : null;
+    if (pseudo.name === 'indeterminate' && !pseudo.arguments) {
+      const mixed =
+        element instanceof view.HTMLInputElement
+          ? (element.type === 'checkbox' && element.indeterminate) ||
+            (element.type === 'radio' &&
+              !radioGroup(element, symbols).some((radio) => radio.checked))
+          : element instanceof view.HTMLProgressElement &&
+            !element.hasAttribute('value');
+      return mixed ? { priorityWeight: 10 } : null;
+    }
     if (
       (pseudo.name === 'enabled' || pseudo.name === 'disabled') &&
       !pseudo.arguments
@@ -151,6 +165,7 @@ export async function installFormState(
   }
   trackSetter(input, 'value');
   trackSetter(input, 'checked');
+  trackSetter(input, 'indeterminate');
   trackSetter(input, 'files');
   trackSetter(select, 'selectedIndex');
   trackSetter(option, 'selected');
