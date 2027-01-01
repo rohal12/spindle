@@ -5,6 +5,7 @@ import type {
   SaveInfo,
   PlaythroughRecord,
   SaveExport,
+  StorageBackend,
   StorageInfo,
 } from './types';
 import { randomUUID } from '../utils/uuid';
@@ -428,6 +429,15 @@ async function newSaveRecord(
   const requested = await playthroughPromise;
   if (!requested) throw new Error('No playthrough');
   const playthroughId = await livePlaythroughNow(ifid, requested);
+  return createStoredSave(ifid, playthroughId, payload, custom);
+}
+
+function createStoredSave(
+  ifid: string,
+  playthroughId: string,
+  payload: SavePayload,
+  custom: Record<string, unknown>,
+): SaveRecord {
   const now = new Date().toISOString();
   const meta: SaveMeta = {
     id: randomUUID(),
@@ -479,7 +489,20 @@ async function overwriteSaveNow(
     ? await livePlaythroughNow(existing.meta.ifid, requested)
     : undefined;
 
-  const updated = storedRecord(
+  const updated = updatedSaveRecord(existing, captured, custom, playthroughId);
+  await backend.putSave(updated);
+  // The saves listed elsewhere (open dialogs) are out of date (#428)
+  announceSlots(updated.meta.ifid);
+  return updated;
+}
+
+function updatedSaveRecord(
+  existing: SaveRecord,
+  captured: SavePayload,
+  custom: Record<string, unknown> | undefined,
+  playthroughId: string | undefined,
+): SaveRecord {
+  return storedRecord(
     {
       ...existing.meta,
       ...(playthroughId ? { playthroughId } : {}),
@@ -493,10 +516,6 @@ async function overwriteSaveNow(
     },
     captured,
   );
-  await backend.putSave(updated);
-  // The saves listed elsewhere (open dialogs) are out of date (#428)
-  announceSlots(updated.meta.ifid);
-  return updated;
 }
 
 /** Older IndexedDB saves could carry fields JSON cannot represent. */
@@ -659,6 +678,15 @@ function slotMetaKey(ifid: string, slot?: string): string {
 
 const slotIndexKey = (ifid: string) => `${SLOT_INDEX_KEY_PREFIX}${ifid}`;
 
+function slotKeys(ifid: string, slot?: string) {
+  return {
+    pointer: slotMetaKey(ifid, slot),
+    named: isNamedSlot(slot)
+      ? { index: slotIndexKey(ifid), name: slot }
+      : undefined,
+  };
+}
+
 /**
  * Run `op` holding the browser's lock `name`, so other tabs of the story
  * (the operation queue only orders this document's operations) wait for it.
@@ -688,6 +716,16 @@ async function withTabLock<T>(name: string, op: () => Promise<T>): Promise<T> {
 
 function withSlotIndexLock<T>(ifid: string, op: () => Promise<T>): Promise<T> {
   return withTabLock(`spindle-slot-index:${ifid}`, op);
+}
+
+function editStoredSlot(
+  editSlot: NonNullable<StorageBackend['editSlot']>,
+  ifid: string,
+  slot: string | undefined,
+  edit: Parameters<NonNullable<StorageBackend['editSlot']>>[1],
+) {
+  const write = () => editSlot(slotKeys(ifid, slot), edit);
+  return isNamedSlot(slot) ? withSlotIndexLock(ifid, write) : write();
 }
 
 /**
@@ -810,9 +848,17 @@ async function emptySlotsHolding(
   ifid: string,
   test: (saveId: string) => boolean,
 ): Promise<void> {
+  const backend = await getBackend();
   for (const slot of await allSlots(ifid)) {
     const id = await slotSaveId(ifid, slot);
-    if (id && test(id)) await emptySlot(ifid, slot);
+    if (!id || !test(id)) continue;
+    if (backend.editSlot) {
+      await editStoredSlot(backend.editSlot, ifid, slot, (current) =>
+        current && !test(current.meta.id) ? current : undefined,
+      );
+    } else {
+      await emptySlot(ifid, slot);
+    }
   }
 }
 
@@ -925,6 +971,25 @@ export async function quickSave(
     const metadata =
       typeof payload === 'function' ? snapshot() : capturedMetadata;
     const ptId = await playthroughId;
+    const backend = await getBackend();
+    if (backend.editSlot) {
+      if (!ptId) throw new Error('No playthrough');
+      const id = await livePlaythroughNow(ifid, ptId);
+      const saved = await editStoredSlot(
+        backend.editSlot,
+        ifid,
+        slot,
+        (existing) =>
+          existing
+            ? updatedSaveRecord(existing, captured, metadata, id)
+            : createStoredSave(ifid, id, captured, {
+                ...slotCustom(slot),
+                ...metadata,
+              }),
+      );
+      announceSlots(ifid);
+      return saved!;
+    }
     const existingId = await slotSaveId(ifid, slot);
 
     if (existingId) {
@@ -1054,9 +1119,15 @@ export const listSlotSaves = queued(async (ifid: string) => {
  * Delete a save by slot name. Removes from slot index if named.
  */
 export const deleteSlotSave = queued(async (ifid: string, slot?: string) => {
+  const backend = await getBackend();
+  if (backend.editSlot) {
+    await editStoredSlot(backend.editSlot, ifid, slot, () => undefined);
+    announceSlots(ifid);
+    return;
+  }
   const existingId = await slotSaveId(ifid, slot);
   if (!existingId) return;
-  await (await getBackend()).deleteSave(existingId);
+  await backend.deleteSave(existingId);
   await emptySlot(ifid, slot);
 });
 
@@ -1265,8 +1336,14 @@ export function importSlotSave(
     const { slot: _exportedSlot, ...custom } = record.meta.custom ?? {};
     record.meta.custom = { ...custom, ...slotCustom(slot) };
 
-    const previousId = await slotSaveId(ifid, slot);
-    await writeSlotSave(ifid, slot, record, previousId);
+    const backend = await getBackend();
+    if (backend.editSlot) {
+      await editStoredSlot(backend.editSlot, ifid, slot, () => record);
+      announceSlots(ifid);
+    } else {
+      const previousId = await slotSaveId(ifid, slot);
+      await writeSlotSave(ifid, slot, record, previousId);
+    }
 
     return toSaveInfo(record, slot);
   });

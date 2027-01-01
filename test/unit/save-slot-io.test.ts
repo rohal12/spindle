@@ -79,6 +79,31 @@ describe.each(BACKENDS)('Story.exportSave / importSave ($name)', (backend) => {
     resetBackend();
   });
 
+  it.runIf(backend.name === 'localstorage')(
+    'updates an existing localStorage slot stored as a pointer and save (#1255)',
+    async () => {
+      await saveTo('source');
+      const source = (await Story.exportSave('source'))!;
+      const storage = await getBackend();
+      const record = (await storage.getSave(source.save.meta.id))!;
+      const id = record.meta.id + '-legacy';
+      await storage.putSave({ ...record, meta: { ...record.meta, id } });
+      await storage.setMeta(`slot.legacy.${ifid}`, id);
+      await storage.setMeta(`slotIndex.${ifid}`, ['legacy']);
+      await Story.deleteSave('source');
+      expect((await Story.listSaves()).map((save) => save.slot)).toEqual([
+        'legacy',
+      ]);
+
+      await Story.save('legacy');
+      expect((await Story.exportSave('legacy'))?.save.meta.id).toBe(id);
+      expect((await Story.storage.getInfo()).saveCount).toBe(1);
+      await Story.deleteSave('legacy');
+      expect(await storage.getSave(id)).toBeUndefined();
+      expect(await Story.listSaves()).toEqual([]);
+    },
+  );
+
   it.skipIf(backend.name === 'memory')(
     'resets preferences across stories before restart and keeps new startup writes (#928)',
     async () => {

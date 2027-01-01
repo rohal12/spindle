@@ -25,7 +25,7 @@ import {
   type Page,
 } from 'playwright';
 import { createServer } from 'http';
-import { mkdtempSync, writeFileSync } from 'fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { resolve } from 'path';
 import { sendFile } from './serve';
@@ -325,6 +325,80 @@ describe('a quick save made in another tab (#404)', () => {
     await other.close();
   });
 });
+
+it.each(['indexeddb', 'localstorage'])(
+  'saves and deletes shared %s slots on HTTP without Web Locks (#1255)',
+  async (backend) => {
+    const isolated = await browser.newContext();
+    try {
+      if (backend === 'localstorage')
+        await isolated.addInitScript(() =>
+          Object.defineProperty(window, 'indexedDB', { value: undefined }),
+        );
+      const url = 'http://spindle.test/saves.html';
+      await isolated.route(url, (route) =>
+        route.fulfill({
+          contentType: 'text/html',
+          body: readFileSync(resolve(dir, 'saves.html')),
+        }),
+      );
+      const tabs = await Promise.all([isolated.newPage(), isolated.newPage()]);
+      await Promise.all(
+        tabs.map(async (tab) => {
+          await tab.goto(url);
+          await tab.waitForSelector('.passage');
+          expect(await tab.evaluate(() => navigator.locks)).toBeUndefined();
+        }),
+      );
+      const first = tabs[0]!;
+      const second = tabs[1]!;
+      const slots = Array.from({ length: 8 }, (_, i) => 'shared-' + i);
+      await Promise.all(
+        tabs.map((tab) =>
+          tab.evaluate(
+            (names) =>
+              Promise.all(names.map((name) => window.Story.save(name))),
+            slots,
+          ),
+        ),
+      );
+      const readStorage = (tab: Page) =>
+        tab.evaluate(async () => {
+          const storage = await window.Story.storage.getInfo();
+          return {
+            slots: (await window.Story.listSaves())
+              .map(({ slot }) => slot)
+              .sort(),
+            count: storage.saveCount,
+            backend: storage.backend,
+          };
+        });
+      expect(await readStorage(first)).toEqual({
+        slots,
+        count: slots.length,
+        backend,
+      });
+      await Promise.all([
+        first.evaluate(() => window.Story.save('shared-0')),
+        second.evaluate(() => window.Story.deleteSave('shared-0')),
+      ]);
+      const afterRace = await readStorage(first);
+      expect(afterRace.count).toBe(afterRace.slots.length);
+      await first.evaluate(
+        (names) =>
+          Promise.all(names.map((name) => window.Story.deleteSave(name))),
+        slots,
+      );
+      expect(await readStorage(second)).toEqual({
+        slots: [],
+        count: 0,
+        backend,
+      });
+    } finally {
+      await isolated.close();
+    }
+  },
+);
 
 describe('a cyclic default (#405)', () => {
   it('boots and keeps the backreference', async () => {

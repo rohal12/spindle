@@ -200,6 +200,11 @@ export interface StorageQuota {
 }
 
 /** Abstract storage backend for saves, playthroughs, and metadata. */
+export interface SaveSlotKeys {
+  pointer: string;
+  named?: { index: string; name: string };
+}
+
 export interface StorageBackend {
   putSave(record: SaveRecord): Promise<void>;
   getSave(id: string): Promise<SaveRecord | undefined>;
@@ -207,6 +212,10 @@ export interface StorageBackend {
   getSavesByIfid(ifid: string): Promise<SaveRecord[]>;
   deleteSavesByIfid(ifid: string): Promise<void>;
   deleteSavesByPlaythrough(playthroughId: string): Promise<string[]>;
+  editSlot?(
+    keys: SaveSlotKeys,
+    edit: (existing: SaveRecord | undefined) => SaveRecord | undefined,
+  ): Promise<SaveRecord | undefined>;
 
   putPlaythrough(record: PlaythroughRecord): Promise<void>;
   getPlaythrough(id: string): Promise<PlaythroughRecord | undefined>;

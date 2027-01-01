@@ -50,6 +50,23 @@ describe('literal Markdown code survives formatting (#567)', () => {
       ),
     ).toBe('```\nlong literal source text\n```\naaa bbb ccc ddd eee\nfff\n');
   });
+
+  it.each([
+    '`two  \n    words`\n',
+    '{if true}\n  Before ``one\n\t  two`` after\n{/if}\n',
+    '> `quoted\n>   code`\n',
+  ])('preserves multiline code-span text in %j (#1249)', async (input) => {
+    expect(await fmt(input)).toBe(input);
+  });
+
+  it('keeps mixed prose and inline HTML stable under wrapping (#1250)', async () => {
+    const input = 'A *short <em>inline phrase</em> with italics* inside prose.';
+    const format = (text: string) =>
+      formatPassage(text, { prettier, maxLineLength: 14 });
+    const output = await format(input);
+    expect(output).toBe(input + '\n');
+    expect(await format(output)).toBe(output);
+  });
 });
 
 describe('whitespace-sensitive HTML survives formatting (#569)', () => {

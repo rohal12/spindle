@@ -9,12 +9,18 @@ import {
 type Form = HappyDom.HTMLFormElement;
 type Item = HappyDom.HTMLFormControlsCollection[number];
 type NamedItem = Item | HappyDom.HTMLImageElement;
+const formTargets = new WeakMap<Form, Form>();
+
+export function unshadowForm(form: Form) {
+  return formTargets.get(form) ?? form;
+}
 
 export function installFormCollections(
   view: HappyDom.BrowserWindow,
   symbols: typeof HappyDom.PropertySymbol,
 ): void {
   const prototype = view.HTMLFormElement.prototype;
+  const nativeForm = view.HTMLFormElement;
   prototype[symbols.getFormControlItems] = function () {
     return formControls(this, symbols).listed();
   };
@@ -176,4 +182,70 @@ export function installFormCollections(
   }
   prototype[symbols.getFormControlNamedItem] =
     getFormNamedItem as Form[typeof symbols.getFormControlNamedItem];
+
+  // Happy DOM resolves built-ins before calling its named property hook.
+  // Wrap the constructor so all DOM references use a single proxy that can
+  // resolve named controls first, including for cloned and detached forms.
+  const rawTarget = Symbol('form target');
+  Object.defineProperty(prototype, rawTarget, {
+    configurable: true,
+    get(this: Form) {
+      return this;
+    },
+  });
+  const FormElement = new Proxy(nativeForm, {
+    construct(target, args, newTarget) {
+      const inner = Reflect.construct(target, args, newTarget) as Form;
+      const raw = (inner as Form & { [rawTarget]: Form })[rawTarget];
+      function shadow(key: PropertyKey) {
+        return typeof key === 'string' &&
+          Object.prototype.hasOwnProperty.call(prototype, key)
+          ? getFormNamedItem.call(raw, key)
+          : null;
+      }
+      const form = new Proxy(inner, {
+        get(target, key) {
+          return shadow(key) ?? Reflect.get(target, key);
+        },
+        getOwnPropertyDescriptor(target, key) {
+          const item = shadow(key);
+          if (item)
+            return {
+              value: item,
+              writable: false,
+              enumerable: false,
+              configurable: true,
+            };
+          return Reflect.getOwnPropertyDescriptor(target, key);
+        },
+      });
+      formTargets.set(form, raw);
+      inner[symbols.proxy] = form;
+      inner[symbols.formNode] = form;
+      return form;
+    },
+  });
+  Object.defineProperty(prototype, 'constructor', { value: FormElement });
+  const setFormConstructor = (window: HappyDom.BrowserWindow) =>
+    Object.defineProperty(window, 'HTMLFormElement', { value: FormElement });
+  setFormConstructor(view);
+  if (Object.is(globalThis.HTMLFormElement, nativeForm))
+    Object.defineProperty(globalThis, 'HTMLFormElement', {
+      value: FormElement,
+    });
+  const createElementNS = view.Document.prototype.createElementNS;
+  view.Document.prototype.createElementNS = function (
+    this: HappyDom.Document,
+    ...args: Parameters<HappyDom.Document['createElementNS']>
+  ) {
+    const [namespace, name] = args;
+    const window = this[symbols.defaultView];
+    if (
+      namespace === 'http://www.w3.org/1999/xhtml' &&
+      name === 'form' &&
+      window?.HTMLFormElement === nativeForm
+    )
+      setFormConstructor(window);
+    return createElementNS.apply(this, args);
+  };
 }

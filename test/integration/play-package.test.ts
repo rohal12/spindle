@@ -38,6 +38,212 @@ const html = storyHtml({
 });
 
 describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
+  it('uses native popover methods, event ordering and selector state (#1251)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        Start:
+          '<button id="source">Open</button><div id="panel" popover>Hint</div>',
+        StoryInit: `{do}Story.on('passagerender', (_, element) => {
+          const source = element.querySelector('#source');
+          const panel = element.querySelector('#panel');
+          const result = [];
+          panel.addEventListener('beforetoggle', event => event.preventDefault(), { once: true });
+          result.push(panel.togglePopover(true), panel.matches(':popover-open'));
+          for (const type of ['beforetoggle', 'toggle']) {
+            panel.addEventListener(type, event => {
+              result.push([type, event.oldState, event.newState, event.cancelable,
+                event.source === source, event instanceof ToggleEvent]);
+              Story.set('result', [...result]);
+            });
+          }
+          panel.showPopover({ source });
+          result.push(panel.matches(':popover-open'), panel.togglePopover({ force: true }));
+          panel.hidePopover();
+          result.push(panel.matches(':popover-open'));
+          const detached = document.createElement('div');
+          try { detached.showPopover(); } catch(error) { result.push(error.name); }
+          detached.popover = 'auto';
+          try { detached.showPopover(); } catch(error) { result.push(error.name); }
+        });{/do}`,
+      }),
+    });
+    try {
+      await expect
+        .poll(() => session.get(['result']))
+        .toEqual({
+          result: [
+            false,
+            false,
+            ['beforetoggle', 'closed', 'open', true, true, true],
+            true,
+            true,
+            ['beforetoggle', 'open', 'closed', false, false, true],
+            false,
+            'NotSupportedError',
+            'InvalidStateError',
+            ['toggle', 'closed', 'closed', false, false, true],
+          ],
+        });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('restores empty dropdowns when options become available (#1252)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        Start: `<select required>
+          <optgroup disabled><option>A</option></optgroup><option disabled>B</option>
+        </select><select size="2"><option disabled>C</option></select>`,
+        StoryInit: `{do}Story.on('passagerender', (_, element) => {
+          const [dropdown, listbox] = element.querySelectorAll('select');
+          const read = () => [dropdown.selectedIndex, dropdown.value, dropdown.checkValidity()];
+          const initial = read();
+          dropdown.options[1].disabled = false;
+          const enabled = read();
+          dropdown.querySelector('optgroup').disabled = false;
+          const preserved = read();
+          dropdown.selectedIndex = -1;
+          dropdown.querySelector('optgroup').disabled = true;
+          dropdown.options[1].disabled = true;
+          dropdown.selectedIndex = -1;
+          dropdown.querySelector('optgroup').removeAttribute('disabled');
+          listbox.options[0].disabled = false;
+          Story.set('result', [initial, enabled, preserved, read(), listbox.selectedIndex]);
+        });{/do}`,
+      }),
+    });
+    try {
+      expect(await session.get(['result'])).toEqual({
+        result: [
+          [-1, '', false],
+          [1, 'B', true],
+          [1, 'B', true],
+          [0, 'A', true],
+          -1,
+        ],
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('reports missing values only for applicable required states (#1253)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        Start:
+          '<form><input required readonly><textarea required readonly></textarea></form>',
+        StoryInit: `{do}Story.on('passagerender', (_, element) => {
+          const form = element.querySelector('form');
+          const read = control => [control.validity.valueMissing, control.validity.valid];
+          const result = [...form.elements].map(read);
+          result.push(form.checkValidity());
+          for (const type of ['hidden', 'submit', 'reset', 'button', 'number', 'checkbox', 'file', 'text']) {
+            const input = document.createElement('input');
+            input.type = type;
+            input.required = true;
+            input.readOnly = type !== 'text';
+            result.push(read(input));
+          }
+          Story.set('result', result);
+        });{/do}`,
+      }),
+    });
+    try {
+      expect(await session.get(['result'])).toEqual({
+        result: [
+          [false, true],
+          [false, true],
+          true,
+          [false, true],
+          [false, true],
+          [false, true],
+          [false, true],
+          [false, true],
+          [true, false],
+          [true, false],
+          [true, false],
+        ],
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('resolves named controls ahead of form properties while activating the form (#1254)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        Start: `<form action="/search"><input name="action" value="explore">
+          <input name="submit"><input name="reset"><input name="requestSubmit">
+          <input name="checkValidity"><input name="elements"><input name="length">
+          <input name="getAttribute"><input name="dispatchEvent"><input name="noValidate">
+          <input id="required" required>
+          <button type="reset">Reset</button><button type="submit">Submit</button></form>`,
+        StoryInit: `{do}Story.on('passagerender', (_, element) => {
+          const form = element.querySelector('form');
+          const input = element.querySelector('[name="action"]');
+          const [reset, submit] = element.querySelectorAll('button');
+          const result = [form.action.value, form[0] === input, input.form === form,
+            form.submit.localName, form.reset.localName, form.elements.localName,
+            form.length.localName, Object.hasOwn(form, 'action')];
+          form.addEventListener('reset', event => result.push(event.target === form));
+          form.addEventListener('submit', event => {
+            event.preventDefault();
+            result.push(event.target === form, event.submitter === submit);
+          });
+          input.value = 'changed';
+          reset.click();
+          result.push(input.value);
+          submit.click();
+          result.push(result.length);
+          element.querySelector('#required').value = 'valid';
+          submit.click();
+          const copy = form.cloneNode(true);
+          result.push(copy.action.value, copy.action.form === copy);
+          input.name = 'location';
+          result.push(form.action === input);
+          input.remove();
+          result.push(typeof form.action);
+          Story.set('result', result);
+        });{/do}`,
+      }),
+    });
+    try {
+      expect((await session.observe()).errors).toEqual([]);
+      expect(await session.get(['result'])).toEqual({
+        result: [
+          'explore',
+          true,
+          true,
+          'input',
+          'input',
+          'input',
+          'input',
+          true,
+          true,
+          'explore',
+          10,
+          true,
+          true,
+          'explore',
+          true,
+          true,
+          'string',
+        ],
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
   it('activates the clicked button once after listeners run (#1238)', async () => {
     const session = await openPlaySession({
       trusted: true,
