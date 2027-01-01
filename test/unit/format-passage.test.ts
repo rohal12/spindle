@@ -20,6 +20,8 @@ describe('formatPassage', () => {
     ).join('');
     expect(await fmt(text)).toBe(text);
     expect(await fmt(text + '\uF8FF\r\n')).toBe(text + '\uF8FF\r\n');
+    const mixed = '\uFEFF' + text + '\r\none\ntwo\r\n';
+    expect(await fmt(mixed)).toBe(mixed);
   });
 
   it('bounds long interior whitespace while preserving hard breaks (#790)', async () => {

@@ -112,6 +112,7 @@ export async function formatPassage(
   // Format with LF endings, then give the output the text's own style
   const eol = dominantEol(text);
   const output = await formatLf(text.replace(/\r\n/g, '\n'), options);
+  if (output === undefined) return body;
   return (
     body.slice(0, start) +
     (eol === '\r\n' ? output.replace(/\n/g, '\r\n') : output)
@@ -215,7 +216,7 @@ function trimBlankLines(text: string): string {
 async function formatLf(
   text: string,
   options: PassageFormatOptions,
-): Promise<string> {
+): Promise<string | undefined> {
   const { prettier, prettierOptions } = options;
   // Trailing blank lines are not part of the passage's text
   let body = text;
@@ -269,7 +270,7 @@ async function formatLf(
   // formatting. Restore whole lines, including their original indentation.
   // Region newline decoding must not consume literal-line placeholders.
   const literalSentinel = sentinels.next().value;
-  if (sentinel === undefined || literalSentinel === undefined) return text;
+  if (sentinel === undefined || literalSentinel === undefined) return;
   const literalLines = new Map<string, string>();
   const literalMarkers = new Set<string>();
   const protectLine = (line: string) => {

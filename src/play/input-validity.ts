@@ -452,10 +452,31 @@ function installValueConversions(view: HappyDom.BrowserWindow): void {
   });
 }
 
-export function installInputValidity(
+export async function installInputValidity(
   view: HappyDom.BrowserWindow,
   symbols: typeof HappyDom.PropertySymbol,
-): void {
+): Promise<void> {
+  const { default: HTMLParser } =
+    await import('happy-dom/lib/html-parser/HTMLParser.js');
+  type Parser = {
+    nextElement: HappyDom.Element;
+    parseEndOfStartTag(attributes: string, selfClosed: boolean): void;
+  };
+  const parser = HTMLParser.prototype as unknown as Parser;
+  const { parseEndOfStartTag } = parser;
+  const parsing = new WeakSet<Input>();
+  parser.parseEndOfStartTag = function (attributes, selfClosed) {
+    const element = this.nextElement;
+    if (!(element instanceof view.HTMLInputElement))
+      return parseEndOfStartTag.call(this, attributes, selfClosed);
+    // A parsed control starts with its complete set of authored attributes.
+    parsing.add(element);
+    try {
+      parseEndOfStartTag.call(this, attributes, selfClosed);
+    } finally {
+      parsing.delete(element);
+    }
+  };
   const inputPrototype = view.HTMLInputElement.prototype;
   installValueConversions(view);
   inputPrototype.stepUp = function (count = 1) {
@@ -531,7 +552,7 @@ export function installInputValidity(
     inputPrototype,
     symbols,
     (input, attribute, previous) => {
-      if (attribute.namespaceURI !== null) return;
+      if (attribute.namespaceURI !== null || parsing.has(input)) return;
       const name = attribute.localName;
       const key = input[symbols.proxy] ?? input;
       const type = input.type;
@@ -568,12 +589,7 @@ export function installInputValidity(
             sanitizedValue(input, oldType, current),
           );
           return;
-        } else if (
-          type !== 'range' ||
-          clean !== undefined ||
-          input.parentNode ||
-          previous
-        ) {
+        } else {
           const oldValue = sanitizedValue(
             input,
             oldType,
@@ -592,7 +608,6 @@ export function installInputValidity(
         input[symbols.value] = rangeValue(input, current);
       } else {
         const live = cleanValues.get(key);
-        if (live === undefined && !input.parentNode && !previous) return;
         cleanValues.set(
           key,
           rangeValue(

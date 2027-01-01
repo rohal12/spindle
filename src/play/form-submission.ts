@@ -701,6 +701,7 @@ export async function installFormSubmission(
 
   const node = view.Node.prototype;
   const { dispatchEvent } = node;
+  const clickTargets = new WeakMap<HappyDom.MouseEvent, Submitter>();
   node.dispatchEvent = function (event) {
     if (
       !(event instanceof view.MouseEvent) ||
@@ -711,15 +712,29 @@ export async function installFormSubmission(
 
     // Pick the activation target before listeners can move the clicked node.
     const control = activationTarget(this, event);
-    if (!control || isDisabledControl(control))
-      return dispatchEvent.call(this, event);
+    if (!control) return dispatchEvent.call(this, event);
+    clickTargets.set(event, control);
+    try {
+      return isDisabledControl(control)
+        ? dispatchEvent.call(this, event)
+        : activateClick(this, control, event);
+    } finally {
+      clickTargets.delete(event);
+    }
+  };
+
+  function activateClick(
+    source: HappyDom.Node,
+    control: Submitter,
+    event: HappyDom.MouseEvent,
+  ): boolean {
     if (control instanceof view.HTMLInputElement && control.type === 'radio') {
       const wasChecked = control.checked;
       const previous = radioGroup(control, symbols).find(
         (radio) => radio.checked,
       );
       control.checked = true;
-      const allowed = dispatchEvent.call(this, event);
+      const allowed = dispatchEvent.call(source, event);
       if (!allowed) {
         if (
           control.type === 'radio' &&
@@ -751,7 +766,7 @@ export async function installFormSubmission(
       checkbox.indeterminate = false;
     }
 
-    const allowed = dispatchEvent.call(this, event);
+    const allowed = dispatchEvent.call(source, event);
     if (!allowed) {
       if (checkbox?.type === 'checkbox') {
         checkbox.checked = wasChecked!;
@@ -768,7 +783,7 @@ export async function installFormSubmission(
     if (isDisabledControl(control)) return true;
     const form = control.form;
     if (!form || control.type === 'button') {
-      popover.activate(control, this);
+      popover.activate(control, source);
       return allowed;
     }
     const type = control.type; // A click listener can change the control type.
@@ -801,7 +816,7 @@ export async function installFormSubmission(
       }
     }
     return allowed;
-  };
+  }
 
   // Bypass Happy DOM's input and button defaults. Every click now uses the
   // same activation path, including a click that starts on a button child.
@@ -816,21 +831,18 @@ export async function installFormSubmission(
   const label = view.HTMLLabelElement.prototype;
   const dispatchLabel = label.dispatchEvent;
   label.dispatchEvent = function (event) {
-    const target = event.target;
     // Happy DOM forwards clicks from button descendants back to the button.
     // The original click already activates that button.
     if (
       event instanceof view.MouseEvent &&
-      event.type === 'click' &&
-      target instanceof view.Node &&
-      activationTarget(target, event) === this.control
+      clickTargets.get(event) === this.control
     )
       return dispatchEvent.call(this, event);
     return dispatchLabel.call(this, event);
   };
 
   // Length validity wraps input dispatch and form-state tracking wraps value setters.
-  installInputValidity(view, symbols);
+  await installInputValidity(view, symbols);
   await installFormState(view, symbols, popover.isOpen);
   return popover.stylesheet;
 }

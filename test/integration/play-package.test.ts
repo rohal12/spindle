@@ -62,13 +62,16 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           child.click();
           button.disabled = true;
           child.click();
+          button.disabled = false;
+          child.addEventListener('click', () => child.remove(), { once: true });
+          child.click();
           Story.set('result', result);
         });{/do}`,
       }),
     });
     try {
       expect(await session.get(['result'])).toEqual({
-        result: ['span', true, 'span', true, 'span'],
+        result: ['span', true, 'span', true, 'span', 'span', true],
       });
     } finally {
       await session.close();
@@ -100,6 +103,12 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           edited.type = 'number';
           edited.type = 'text';
           result.push(edited.value);
+          const detached = document.createElement('input');
+          detached.defaultValue = 'not numeric';
+          detached.setAttribute('type', 'range');
+          detached.max = '200';
+          detached.type = 'text';
+          result.push([detached.value, detached.defaultValue]);
           Story.set('result', result);
         });{/do}`,
       }),
@@ -112,6 +121,7 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           ['', 'new default'],
           ['authored', 'new default'],
           '12',
+          ['50', 'not numeric'],
         ],
       });
     } finally {
@@ -186,6 +196,55 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
       const closed = await session.step(toggle.id);
       expect(closed.text).not.toContain('Hidden answer');
       expect(closed.text).not.toContain('Popover opened');
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('keeps nested and manual popovers visible until their own close conditions', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        Start: `<button type="button" popovertarget="first">First</button>
+          <button type="button" popovertarget="second">Second</button>
+          <button type="button" popovertarget="manual">Manual</button>
+          <div id="first" popover>First hint
+            <button type="button" popovertarget="nested">Nested</button>
+          </div>
+          <div id="nested" popover>Nested hint</div>
+          <div id="second" popover>Second hint</div>
+          <div id="manual" popover="manual">Manual hint</div>
+          <dialog open popover>Open dialog</dialog>`,
+        StoryInit: `{do}Story.on('passagerender', (_, element) => {
+          const click = id => element.querySelector('[popovertarget="' + id + '"]').click();
+          const read = () => [...element.querySelectorAll(':popover-open')].map(popover => popover.id);
+          click('manual');
+          click('first');
+          click('nested');
+          const result = [read()];
+          element.querySelector('#first').setAttribute('popover', 'AUTO');
+          result.push(read());
+          click('second');
+          result.push(read());
+          Story.set('result', result);
+        });{/do}`,
+      }),
+    });
+    try {
+      expect(await session.get(['result'])).toEqual({
+        result: [
+          ['first', 'nested', 'manual'],
+          ['first', 'nested', 'manual'],
+          ['second', 'manual'],
+        ],
+      });
+      const { text } = await session.observe();
+      expect(text).toContain('Second hint');
+      expect(text).toContain('Manual hint');
+      expect(text).toContain('Open dialog');
+      expect(text).not.toContain('First hint');
+      expect(text).not.toContain('Nested hint');
     } finally {
       await session.close();
     }
