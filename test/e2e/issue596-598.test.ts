@@ -196,15 +196,20 @@ it.each(whitespaceProperties.map((property, index) => ({ property, index })))(
   async ({ index }) => {
     const results = [];
     for (const passage of [`Literal ${index}`, `Formatted literal ${index}`]) {
-      await page.evaluate(
-        (target) => (window as any).Story.goto(target),
-        passage,
+      await page.evaluate(async (target) => {
+        const Story = (window as any).Story;
+        Story.goto(target);
+        await Story.waitForActions();
+      }, passage);
+      const literal = page.locator(
+        `.passage[data-passage="${passage}"] .literal`,
       );
-      const literal = page.locator('.passage .literal');
-      expect(
-        await literal.evaluate((el) => getComputedStyle(el).whiteSpace),
-      ).toBe('pre');
-      results.push(await literal.innerText());
+      const { text, whiteSpace } = await literal.evaluate((element) => ({
+        text: (element as HTMLElement).innerText,
+        whiteSpace: getComputedStyle(element).whiteSpace,
+      }));
+      expect(whiteSpace).toBe('pre');
+      results.push(text);
     }
     expect(results[0]).toBe('first line\nsecond line');
     expect(results[1]).toBe(results[0]);
