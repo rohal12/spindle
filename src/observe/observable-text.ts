@@ -17,6 +17,7 @@ import {
 } from '../utils/type-reveal';
 import { getAction } from '../action-registry';
 import { whiteSpaceCollapse } from '../utils/white-space';
+import { unshadowForm } from '../utils/unshadow-form';
 import { SvgInstances } from './svg-instances';
 
 /** Elements that start and end a line. */
@@ -339,19 +340,20 @@ export function observableText(
       }
       return;
     }
-    if (node.nodeType !== 1) return;
+    const dom = unshadowForm(node) as Element;
+    if (dom.nodeType !== 1) return;
     const child = node as Element;
     if (
       isHidden(child, child === instanceRoot, summaries) ||
-      (skip && child !== el && child.matches(skip))
+      (skip && child !== el && dom.matches(skip))
     )
       return;
     if (!isRendered(child, instanceRoot ?? visibilityRoot, false, summaries))
       return;
     whiteSpace = effectiveWhiteSpace(child, whiteSpace);
     if (
-      child.namespaceURI === 'http://www.w3.org/2000/svg' &&
-      child.localName === 'use'
+      dom.namespaceURI === 'http://www.w3.org/2000/svg' &&
+      dom.localName === 'use'
     ) {
       // Visibility is inherited by the instance and can be overridden inside
       // it; unlike display:none, it does not hide the entire subtree.
@@ -374,15 +376,15 @@ export function observableText(
     // SVG graphics (including text) may compute to display:block without
     // participating in HTML line layout. Only an outer SVG creates a box here.
     const flowBox =
-      child.namespaceURI !== 'http://www.w3.org/2000/svg' ||
-      (child.localName === 'svg' &&
-        composedParent(child)?.namespaceURI !== child.namespaceURI);
+      dom.namespaceURI !== 'http://www.w3.org/2000/svg' ||
+      (dom.localName === 'svg' &&
+        composedParent(child)?.namespaceURI !== dom.namespaceURI);
     const block =
       flowBox &&
       (display
         ? BLOCK_DISPLAYS.has(display.split(' ')[0]!)
-        : BLOCKS.has(child.tagName));
-    if (imageAlternatives && child.localName === 'img') {
+        : BLOCKS.has(dom.tagName));
+    if (imageAlternatives && dom.localName === 'img') {
       const alternative =
         child.getAttribute('aria-label')?.trim() ||
         child.getAttribute('alt')?.trim();
@@ -394,22 +396,22 @@ export function observableText(
       return;
     }
     if (
-      child.matches('input, textarea, select') ||
-      (child.hasAttribute('data-action') &&
-        getAction(child.getAttribute('data-action')!)?.type === 'cycle')
+      dom.matches('input, textarea, select') ||
+      (dom.hasAttribute('data-action') &&
+        getAction(dom.getAttribute('data-action')!)?.type === 'cycle')
     ) {
-      if (child.matches('input[type="hidden" i]')) return;
+      if (dom.matches('input[type="hidden" i]')) return;
       if (
         !isRendered(child, instanceRoot ?? visibilityRoot, true, summaries) ||
         !isFullyRevealed(child, prefixes)
       )
         return;
       if (block) endLine();
-      out += controlMarker(child);
+      out += controlMarker(dom);
       if (block) endLine();
       return;
     }
-    if (child.tagName === 'BR') {
+    if (dom.tagName === 'BR') {
       if (isRendered(child, instanceRoot ?? visibilityRoot, true, summaries)) {
         if (PRESERVE_LINES.has(whiteSpace))
           preserved.push({
@@ -423,11 +425,11 @@ export function observableText(
     }
     if (hidesContents(child)) return;
     const row =
-      child.tagName === 'TD' || child.tagName === 'TH'
+      dom.tagName === 'TD' || dom.tagName === 'TH'
         ? composedParent(child)
         : null;
     const closedDetails =
-      child.tagName === 'DETAILS' && !child.hasAttribute('open');
+      dom.tagName === 'DETAILS' && !dom.hasAttribute('open');
     const rendered = composedChildNodes(child);
     const children = closedDetails
       ? rendered.filter(

@@ -513,6 +513,14 @@ function cssControlsWhitespace(css: string): boolean {
   return preservesWhitespace;
 }
 
+function styleMayControlWhitespace(value: string): boolean {
+  if (value.includes('{')) {
+    const { tokens } = tokenizeMarkupTolerant(value, { text: true });
+    if (tokens.some((token) => token.type !== 'text')) return true;
+  }
+  return cssControlsWhitespace(decodeAttributeText(value));
+}
+
 /** HTML and foreign elements whose text can inherit significant whitespace. */
 const whitespaceSensitiveTags = ['pre', 'textarea', 'xmp', 'svg', 'math'];
 const WHITESPACE_AS_WRITTEN = new RegExp(
@@ -606,7 +614,7 @@ function whitespaceSensitiveLines(
           Object.entries(token.attributes).some(
             ([name, value]) =>
               name.toLowerCase() === 'style' &&
-              cssControlsWhitespace(decodeAttributeText(value)),
+              styleMayControlWhitespace(value),
           ))
       ) {
         const first = lineAt(node.start);

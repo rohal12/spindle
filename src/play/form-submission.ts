@@ -13,6 +13,8 @@ import {
   type Submitter,
 } from './form-data';
 import { installInputValidity } from './input-validity';
+import { installFormEventDispatch } from './form-events';
+import { unshadowForm } from '../utils/unshadow-form';
 import { installFormState } from './form-state';
 import { installPopoverActivation } from './popover';
 import { radioGroup } from './radio-group';
@@ -58,6 +60,7 @@ export async function installFormSubmission(
     imageCoordinates,
   }: ReturnType<typeof installFormData>,
 ): Promise<HappyDom.CSSStyleSheet> {
+  installFormEventDispatch(view, symbols);
   // The public frame.goto() only supports GET. Use the same navigator as
   // HTMLFormElement so POST bodies, redirects and history follow the frame.
   const [
@@ -417,6 +420,7 @@ export async function installFormSubmission(
     form: HappyDom.HTMLFormElement,
     submitter?: Submitter | null,
   ) {
+    form = unshadowForm(form);
     const source = frameFor(form[symbols.window]);
     if (!source || !form.isConnected || isConstructing(form)) return;
     const keyword = (
@@ -527,6 +531,31 @@ export async function installFormSubmission(
     },
   );
   const validity = view.ValidityState.prototype;
+  const fieldset = view.HTMLFieldSetElement.prototype;
+  const fieldsetValidity = new WeakMap<
+    HappyDom.HTMLFieldSetElement,
+    InstanceType<HappyDom.BrowserWindow['ValidityState']>
+  >();
+  Object.defineProperty(fieldset, 'validity', {
+    configurable: true,
+    enumerable: true,
+    get(this: HappyDom.HTMLFieldSetElement) {
+      let state = fieldsetValidity.get(this);
+      if (!state) {
+        // The shared getters apply to fieldsets once their custom error
+        // message is initialized. Happy DOM's type predates that support.
+        const element = this as unknown as Control;
+        element[symbols.validationMessage] ??= '';
+        state = new view.ValidityState(element);
+        fieldsetValidity.set(this, state);
+      }
+      return state;
+    },
+  });
+  fieldset.setCustomValidity = function (message) {
+    const element = this as unknown as Control;
+    element[symbols.validationMessage] = String(message);
+  };
   const valueMissing = Object.getOwnPropertyDescriptor(
     validity,
     'valueMissing',
@@ -535,6 +564,7 @@ export async function installFormSubmission(
     ...valueMissing,
     get(this: HappyDom.BrowserWindow['ValidityState']['prototype']) {
       const { element } = this as unknown as { element: Control };
+      if (element instanceof view.HTMLFieldSetElement) return false;
       if (element instanceof view.HTMLSelectElement) {
         if (!element.required) return false;
         const first = element.options[0];
@@ -665,9 +695,10 @@ export async function installFormSubmission(
   const firingSubmissionEvents = new WeakSet<HappyDom.HTMLFormElement>();
   prototype.requestSubmit = function (submitter?: Submitter | null) {
     const form = this[symbols.proxy] ?? this;
+    const raw = unshadowForm(form);
     validateSubmitter(view, submitter, formControls(form, symbols).owns);
     if (
-      !form.isConnected ||
+      !raw.isConnected ||
       firingSubmissionEvents.has(form) ||
       isConstructing(form)
     )
@@ -677,11 +708,11 @@ export async function installFormSubmission(
     try {
       if (
         !submitter?.formNoValidate &&
-        !form.hasAttribute('novalidate') &&
+        !raw.hasAttribute('novalidate') &&
         !prototype.checkValidity.call(form)
       )
         return;
-      const allowed = form.dispatchEvent(
+      const allowed = raw.dispatchEvent(
         new view.SubmitEvent('submit', {
           bubbles: true,
           cancelable: true,
@@ -725,7 +756,7 @@ export async function installFormSubmission(
       )
         return;
       at =
-        at.parentNode ??
+        at[symbols.parentNode] ??
         (event.composed && at instanceof view.ShadowRoot ? at.host : null);
     }
     return undefined;

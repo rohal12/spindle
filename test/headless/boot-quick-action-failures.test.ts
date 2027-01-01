@@ -20,7 +20,11 @@ it('rejects failed quick actions and reports failed automation steps (#844)', as
 
   for (const [action, method, message] of [
     ['save:quicksave', backend.editSlot ? 'editSlot' : 'putSave', 'Disk full'],
-    ['load:quickload', 'getSave', 'Read failed'],
+    [
+      'load:quickload',
+      backend.getSlotSave ? 'getSlotSave' : 'getSave',
+      'Read failed',
+    ],
   ] as const) {
     const failure = vi
       .spyOn(backend, method)

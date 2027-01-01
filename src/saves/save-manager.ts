@@ -489,10 +489,11 @@ async function overwriteSaveNow(
     ? await livePlaythroughNow(existing.meta.ifid, requested)
     : undefined;
 
-  const updated = updatedSaveRecord(existing, captured, custom, playthroughId);
-  await backend.putSave(updated);
+  const updated = await backend.updateSave(saveId, (current) =>
+    updatedSaveRecord(current, captured, custom, playthroughId),
+  );
   // The saves listed elsewhere (open dialogs) are out of date (#428)
-  announceSlots(updated.meta.ifid);
+  if (updated) announceSlots(updated.meta.ifid);
   return updated;
 }
 
@@ -572,9 +573,7 @@ export function deleteSaveById(saveId: string): Promise<void> {
 export function renameSave(saveId: string, newTitle: string): Promise<void> {
   return inOrder(async () => {
     const backend = await getBackend();
-    const record = await backend.getSave(saveId);
-    if (!record) return;
-    const updated: SaveRecord = {
+    const updated = await backend.updateSave(saveId, (record) => ({
       ...record,
       meta: {
         ...record.meta,
@@ -582,9 +581,8 @@ export function renameSave(saveId: string, newTitle: string): Promise<void> {
         userTitle: true,
         updatedAt: new Date().toISOString(),
       },
-    };
-    await backend.putSave(updated);
-    announceSlots(updated.meta.ifid);
+    }));
+    if (updated) announceSlots(updated.meta.ifid);
   });
 }
 
@@ -768,8 +766,11 @@ async function slotRecord(
   ifid: string,
   slot?: string,
 ): Promise<SaveRecord | undefined> {
-  const id = await slotSaveId(ifid, slot);
-  return id ? (await getBackend()).getSave(id) : undefined;
+  const backend = await getBackend();
+  const pointer = slotMetaKey(ifid, slot);
+  if (backend.getSlotSave) return backend.getSlotSave(pointer);
+  const id = await backend.getMeta<string>(pointer);
+  return id ? backend.getSave(id) : undefined;
 }
 
 /**
@@ -1424,18 +1425,20 @@ export function deletePlaythroughData(
     const backend = await getBackend();
     // Older saves may share a playthrough ID with another story. Only this
     // story's saves, slots and playthrough record belong to this deletion.
-    const saves = (await backend.getSavesByIfid(ifid)).filter(
-      (record) => record.meta.playthroughId === playthroughId,
-    );
-    const deletedSaveIds = saves.map((record) => record.meta.id);
-    for (const id of deletedSaveIds) await backend.deleteSave(id);
+    if (backend.deletePlaythroughSaves) {
+      await backend.deletePlaythroughSaves(ifid, playthroughId);
+    } else {
+      const saves = (await backend.getSavesByIfid(ifid)).filter(
+        (record) => record.meta.playthroughId === playthroughId,
+      );
+      const ids = new Set(saves.map((record) => record.meta.id));
+      for (const id of ids) await backend.deleteSave(id);
+      await emptySlotsHolding(ifid, (id) => ids.has(id));
+    }
     if (await hasPlaythroughNow(ifid, playthroughId)) {
       await backend.deletePlaythroughById(playthroughId);
     }
 
-    // Clear the slots that held deleted saves (pointer and slot index)
-    const deletedSet = new Set(deletedSaveIds);
-    await emptySlotsHolding(ifid, (id) => deletedSet.has(id));
     // Saves in no slot are gone from other tabs' dialogs too
     announceSlots(ifid);
 

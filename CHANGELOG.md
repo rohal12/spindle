@@ -24,6 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Passage formatting preserves whitespace when an interpolated inline style can control it (#1257).
+- Slot pickers read localStorage saves directly. Renaming and deleting playthroughs preserve newer checkpoints written by other tabs (#1258, #1266, #1267).
+- Packaged forms expose named controls even when their names shadow inherited properties, submit the default submit-input label, and expose fieldset validity (#1259, #1264, #1265).
+- Packaged play dispatches button commands, reflects retargeted popover invokers, moves focus into autofocus popovers, and keeps modal and popover state in sync (#1260–#1263).
+
 - Passage formatting preserves multiline Markdown code spans and stays stable when mixed prose could wrap before an inline HTML tag (#1249, #1250).
 - Packaged play supports scripted popovers and their toggle events, restores dropdown selection when options become available, and matches the browser's missing-value and named form control rules (#1251–#1254).
 - Tabs on HTTP origins can update shared save slots without leaving orphaned saves in IndexedDB or localStorage (#1255).

@@ -16,6 +16,8 @@ import { Worker } from 'worker_threads';
 import type * as Play from '../../types/play';
 import type * as Tooling from '../../types/tooling';
 import { storyHtml } from '../headless/story-html';
+import * as prettier from 'prettier';
+import { formatPassage } from '../../src/format/format-passage';
 
 const projectRoot = resolve(import.meta.dirname!, '../..');
 const playUrl = pathToFileURL(resolve(projectRoot, 'dist/pkg/play.js')).href;
@@ -38,6 +40,186 @@ const html = storyHtml({
 });
 
 describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
+  it('preserves rendered line breaks in a formatted passage with an interpolated style (#1257)', async () => {
+    const source = '<div style="{$css}">a\n   b</div>';
+    const formatted = await formatPassage(source, { prettier });
+    for (const Start of [source, formatted]) {
+      const session = await openPlaySession({
+        trusted: true,
+        html: storyHtml({
+          StoryVariables: '$css = "white-space: pre"',
+          Start,
+        }),
+      });
+      try {
+        expect((await session.observe()).text).toBe('a\nb');
+      } finally {
+        await session.close();
+      }
+    }
+  });
+
+  it('dispatches and cancels button commands before applying native actions (#1260)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        Start: `<button commandfor="panel" command="--Advance">Next</button>
+          <dialog id="panel">Panel</dialog>`,
+        StoryInit: `{do}Story.on('passagerender', (_, element) => {
+          const button = element.querySelector('button');
+          const panel = element.querySelector('dialog');
+          const result = [];
+          panel.addEventListener('command', event => {
+            result.push([event.command, event.source === button, event instanceof CommandEvent,
+              event.cancelable, event.bubbles, event.composed]);
+            if (event.command === 'show-modal' && !panel.dataset.allow) event.preventDefault();
+          });
+          button.click();
+          button.command = 'SHOW-MODAL';
+          button.click();
+          result.push(panel.open);
+          panel.dataset.allow = 'yes';
+          button.click();
+          result.push(panel.open);
+          panel.addEventListener('cancel', event => event.preventDefault(), { once: true });
+          button.command = 'request-close';
+          button.click();
+          result.push(panel.open);
+          button.click();
+          result.push(panel.open);
+          Story.set('result', result);
+        });{/do}`,
+      }),
+    });
+    try {
+      expect((await session.observe()).errors).toEqual([]);
+      expect(await session.get(['result'])).toEqual({
+        result: [
+          ['--Advance', true, true, true, false, true],
+          ['show-modal', true, true, true, false, true],
+          false,
+          ['show-modal', true, true, true, false, true],
+          true,
+          ['request-close', true, true, true, false, true],
+          true,
+          ['request-close', true, true, true, false, true],
+          false,
+        ],
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('keeps dialog and popover transitions, reflection, and focus in sync (#1261, #1262, #1263)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        Start: `<input id="prior"><button popovertarget="a">Show</button>
+          <div id="a" popover><input id="editor" autofocus></div>
+          <dialog id="b" popover="manual">Panel</dialog>`,
+        StoryInit: `{do}Story.on('passagerender', (_, element) => {
+          const [a, b] = element.querySelectorAll('[popover]');
+          const button = element.querySelector('button');
+          const prior = element.querySelector('#prior');
+          const result = [button.popoverTargetElement === a];
+          prior.focus();
+          a.showPopover();
+          result.push(document.activeElement.id);
+          a.hidePopover();
+          result.push(document.activeElement.id);
+          button.popoverTargetElement = b;
+          result.push(button.getAttribute('popovertarget'), button.popoverTargetElement === b);
+          button.setAttribute('popovertarget', 'a');
+          button.click();
+          result.push(a.matches(':popover-open'), b.matches(':popover-open'));
+          a.hidePopover();
+          button.popoverTargetElement = b;
+          button.removeAttribute('popovertarget');
+          result.push(button.popoverTargetElement);
+          b.showPopover();
+          try { b.showModal(); } catch (error) { result.push(error.name); }
+          result.push(b.matches(':popover-open'), b.open);
+          b.hidePopover();
+          b.remove();
+          try { b.showModal(); } catch (error) { result.push(error.name); }
+          element.append(b);
+          b.showPopover();
+          result.push(b.matches(':popover-open'), b.open);
+          Story.set('result', result);
+        });{/do}`,
+      }),
+    });
+    try {
+      expect((await session.observe()).errors).toEqual([]);
+      expect(await session.get(['result'])).toEqual({
+        result: [
+          true,
+          'editor',
+          'prior',
+          '',
+          true,
+          true,
+          false,
+          null,
+          'InvalidStateError',
+          true,
+          false,
+          'InvalidStateError',
+          true,
+          false,
+        ],
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('uses submit input defaults and exposes fieldset custom errors (#1264, #1265)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        Start: `<form><fieldset><input name="ok" type="submit">
+          <input name="empty" type="submit" value=""></fieldset></form>`,
+        StoryInit: `{do}Story.on('passagerender', (_, element) => {
+          const form = element.querySelector('form');
+          const fieldset = form.querySelector('fieldset');
+          const validity = fieldset.validity;
+          const controls = Array.from(form.querySelectorAll('input'));
+          fieldset.setCustomValidity('No');
+          const result = controls.map(control => Array.from(new FormData(form, control)));
+          result.push(validity === fieldset.validity, validity.customError, validity.valid,
+            fieldset.willValidate, fieldset.validationMessage, form.checkValidity());
+          fieldset.setCustomValidity('');
+          result.push(validity.customError, validity.valid);
+          Story.set('result', result);
+        });{/do}`,
+      }),
+    });
+    try {
+      expect((await session.observe()).errors).toEqual([]);
+      expect(await session.get(['result'])).toEqual({
+        result: [
+          [['ok', 'Submit']],
+          [['empty', '']],
+          true,
+          true,
+          false,
+          false,
+          '',
+          true,
+          false,
+          true,
+        ],
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
   it('uses native popover methods, event ordering and selector state (#1251)', async () => {
     const session = await openPlaySession({
       trusted: true,
@@ -260,15 +442,16 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
     }
   });
 
-  it('resolves named controls ahead of form properties while activating the form (#1254)', async () => {
+  it('resolves named controls ahead of inherited form properties while activating the form (#1254, #1259)', async () => {
     const session = await openPlaySession({
       trusted: true,
       html: storyHtml({
         StoryVariables: '$result = []',
-        Start: `<form action="/search"><input name="action" value="explore">
+        Start: `<form id="search" action="/search"><input name="action" value="explore">
           <input name="submit"><input name="reset"><input name="requestSubmit">
           <input name="checkValidity"><input name="elements"><input name="length">
           <input name="getAttribute"><input name="dispatchEvent"><input name="noValidate">
+          <input name="id" value="authored-id"><input name="querySelector"><input name="parentNode">
           <input id="required" required>
           <button type="reset">Reset</button><button type="submit">Submit</button></form>`,
         StoryInit: `{do}Story.on('passagerender', (_, element) => {
@@ -295,7 +478,9 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           input.name = 'location';
           result.push(form.action === input);
           input.remove();
-          result.push(typeof form.action);
+          result.push(typeof form.action, form.id.value, form.querySelector.localName,
+            form.getAttribute.localName, form.dispatchEvent.localName, form.parentNode.localName,
+            element.querySelector('#search') === form);
           Story.set('result', result);
         });{/do}`,
       }),
@@ -321,6 +506,12 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           true,
           true,
           'string',
+          'authored-id',
+          'input',
+          'input',
+          'input',
+          'input',
+          true,
         ],
       });
     } finally {

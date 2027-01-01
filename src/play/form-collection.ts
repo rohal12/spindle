@@ -1,24 +1,33 @@
 import type * as HappyDom from 'happy-dom';
+import { installFormEventDispatch } from './form-events';
 import {
   afterControlConnection,
   formControls,
   formOwner,
   watchFormIds,
 } from './form-data';
+import { formTarget, unshadowForm } from '../utils/unshadow-form';
 
 type Form = HappyDom.HTMLFormElement;
 type Item = HappyDom.HTMLFormControlsCollection[number];
 type NamedItem = Item | HappyDom.HTMLImageElement;
-const formTargets = new WeakMap<Form, Form>();
+let readingDom = false;
 
-export function unshadowForm(form: Form) {
-  return formTargets.get(form) ?? form;
+export function withUnshadowedForms<T>(read: () => T): T {
+  const previous = readingDom;
+  readingDom = true;
+  try {
+    return read();
+  } finally {
+    readingDom = previous;
+  }
 }
 
 export function installFormCollections(
   view: HappyDom.BrowserWindow,
   symbols: typeof HappyDom.PropertySymbol,
 ): void {
+  installFormEventDispatch(view, symbols);
   const prototype = view.HTMLFormElement.prototype;
   const nativeForm = view.HTMLFormElement;
   prototype[symbols.getFormControlItems] = function () {
@@ -149,7 +158,11 @@ export function installFormCollections(
     const item =
       namedItem(name, () => form[symbols.getFormControlItems]()) ??
       namedItem(name, () =>
-        [...form.querySelectorAll<HappyDom.HTMLImageElement>('img')].filter(
+        [
+          ...unshadowForm(form).querySelectorAll<HappyDom.HTMLImageElement>(
+            'img',
+          ),
+        ].filter(
           (image) =>
             image instanceof view.HTMLImageElement &&
             image.closest('form') === form,
@@ -186,8 +199,7 @@ export function installFormCollections(
   // Happy DOM resolves built-ins before calling its named property hook.
   // Wrap the constructor so all DOM references use a single proxy that can
   // resolve named controls first, including for cloned and detached forms.
-  const rawTarget = Symbol('form target');
-  Object.defineProperty(prototype, rawTarget, {
+  Object.defineProperty(prototype, formTarget, {
     configurable: true,
     get(this: Form) {
       return this;
@@ -196,10 +208,9 @@ export function installFormCollections(
   const FormElement = new Proxy(nativeForm, {
     construct(target, args, newTarget) {
       const inner = Reflect.construct(target, args, newTarget) as Form;
-      const raw = (inner as Form & { [rawTarget]: Form })[rawTarget];
+      const raw = unshadowForm(inner);
       function shadow(key: PropertyKey) {
-        return typeof key === 'string' &&
-          Object.prototype.hasOwnProperty.call(prototype, key)
+        return !readingDom && typeof key === 'string' && key in raw
           ? getFormNamedItem.call(raw, key)
           : null;
       }
@@ -219,7 +230,6 @@ export function installFormCollections(
           return Reflect.getOwnPropertyDescriptor(target, key);
         },
       });
-      formTargets.set(form, raw);
       inner[symbols.proxy] = form;
       inner[symbols.formNode] = form;
       return form;

@@ -7,8 +7,21 @@ import {
   type Submitter,
 } from './form-data';
 import { invalidateFormState } from './form-state';
+import { unshadowForm } from '../utils/unshadow-form';
+import {
+  composedParent,
+  FOCUSABLE_SELECTOR,
+  hasInertAncestor,
+  isRendered,
+} from '../utils/element-visibility';
 
 const invokerTypes = new Set(['button', 'submit', 'reset', 'image']);
+const popoverCommands = new Set([
+  'show-popover',
+  'hide-popover',
+  'toggle-popover',
+]);
+const dialogCommands = new Set(['show-modal', 'close', 'request-close']);
 type PopoverSource = HappyDom.HTMLElement | null;
 type ToggleState = 'open' | 'closed';
 type PopoverOptions = { source?: PopoverSource };
@@ -33,6 +46,10 @@ export function installPopoverActivation(
   symbols: typeof HappyDom.PropertySymbol,
 ) {
   const open = new WeakSet<HappyDom.Element>();
+  const previousFocus = new WeakMap<
+    HappyDom.HTMLElement,
+    HappyDom.HTMLElement
+  >();
   type Popover = { element: HappyDom.HTMLElement; source: PopoverSource };
   const stacks = new WeakMap<
     HappyDom.Document,
@@ -48,9 +65,20 @@ export function installPopoverActivation(
   const dialogPrototype = view.HTMLDialogElement.prototype;
   const showModal = dialogPrototype.showModal;
   dialogPrototype.showModal = function () {
-    if (!this.open) modalDialogs.add(this);
+    if (modalDialogs.has(this) && this.open) return;
+    if (!this.isConnected || this.open || open.has(this))
+      throw new view.DOMException(
+        'The dialog cannot be shown modally in its current state',
+        'InvalidStateError',
+      );
     showModal.call(this);
+    if (this.open) modalDialogs.add(this);
   };
+  afterControlConnection(
+    dialogPrototype,
+    symbols.disconnectedFromDocument,
+    (dialog) => modalDialogs.delete(dialog),
+  );
   afterControlAttributeChange(dialogPrototype, symbols, (dialog, attribute) => {
     if (
       attribute.namespaceURI === null &&
@@ -75,15 +103,100 @@ export function installPopoverActivation(
       this.source = init.source ?? null;
     }
   }
-  Object.defineProperty(view, 'ToggleEvent', {
+  class CommandEvent extends view.Event {
+    readonly command: string;
+    readonly source: HappyDom.Element | null;
+
+    constructor(
+      type: string,
+      init: HappyDom.IEventInit & {
+        command?: string;
+        source?: HappyDom.Element | null;
+      } = {},
+    ) {
+      super(type, init);
+      this.command = String(init.command ?? '');
+      this.source = init.source ?? null;
+    }
+  }
+  for (const event of [ToggleEvent, CommandEvent]) {
+    for (const target of [view, globalThis]) {
+      Object.defineProperty(target, event.name, {
+        configurable: true,
+        writable: true,
+        value: event,
+      });
+    }
+  }
+
+  function reflectTarget(
+    prototype: Submitter,
+    property: 'popoverTargetElement' | 'commandForElement',
+    attributeName: string,
+  ) {
+    const targets = new WeakMap<Submitter, HappyDom.Element>();
+    afterControlAttributeChange(prototype, symbols, (element, attribute) => {
+      if (
+        attribute.namespaceURI === null &&
+        attribute.localName === attributeName
+      )
+        targets.delete(element);
+    });
+    Object.defineProperty(prototype, property, {
+      configurable: true,
+      enumerable: true,
+      get(this: Submitter) {
+        const root = formTree(this, symbols);
+        const explicit = targets.get(this);
+        if (explicit) {
+          const targetRoot = formTree(explicit, symbols);
+          let scope = root;
+          while (
+            scope !== targetRoot &&
+            scope instanceof view.ShadowRoot &&
+            scope.host
+          )
+            scope = formTree(scope.host, symbols);
+          return scope === targetRoot ? explicit : null;
+        }
+        const id = this.getAttribute(attributeName);
+        return (id && findExactId(root, id)) || null;
+      },
+      set(this: Submitter, target: HappyDom.Element | null) {
+        if (target == null) {
+          this.removeAttribute(attributeName);
+          targets.delete(this);
+        } else {
+          if (!(target instanceof view.Element))
+            throw new view.TypeError(`${property} must be an Element`);
+          this.setAttribute(attributeName, '');
+          targets.set(this, target);
+        }
+      },
+    });
+  }
+  const button = view.HTMLButtonElement.prototype;
+  reflectTarget(button, 'popoverTargetElement', 'popovertarget');
+  reflectTarget(
+    view.HTMLInputElement.prototype,
+    'popoverTargetElement',
+    'popovertarget',
+  );
+  reflectTarget(button, 'commandForElement', 'commandfor');
+  Object.defineProperty(button, 'command', {
     configurable: true,
-    writable: true,
-    value: ToggleEvent,
-  });
-  Object.defineProperty(globalThis, 'ToggleEvent', {
-    configurable: true,
-    writable: true,
-    value: ToggleEvent,
+    enumerable: true,
+    get(this: HappyDom.HTMLButtonElement) {
+      const value = this.getAttribute('command') ?? '';
+      if (value.startsWith('--')) return value;
+      const keyword = value.toLowerCase();
+      return popoverCommands.has(keyword) || dialogCommands.has(keyword)
+        ? keyword
+        : '';
+    },
+    set(this: HappyDom.HTMLButtonElement, value: string) {
+      this.setAttribute('command', String(value));
+    },
   });
 
   const pending = new WeakMap<
@@ -92,18 +205,30 @@ export function installPopoverActivation(
   >();
   const dispatching = new WeakSet<HappyDom.HTMLElement>();
   const dispatchingDocuments = new WeakSet<HappyDom.Document>();
+  const canFocus = (element: HappyDom.HTMLElement) => {
+    const raw = unshadowForm(element);
+    const dom = raw as unknown as HTMLElement;
+    return (
+      raw.isConnected &&
+      (raw instanceof view.HTMLDialogElement ||
+        raw.matches(FOCUSABLE_SELECTOR)) &&
+      !raw.matches(':disabled') &&
+      !hasInertAncestor(dom) &&
+      isRendered(dom)
+    );
+  };
   function beforeToggle(
     element: HappyDom.HTMLElement,
     newState: ToggleState,
     source: PopoverSource,
   ) {
     if (dispatching.has(element)) return true;
-    const document = element.ownerDocument;
+    const document = element[symbols.ownerDocument];
     const alreadyDispatching = dispatchingDocuments.has(document);
     dispatching.add(element);
     dispatchingDocuments.add(document);
     try {
-      return element.dispatchEvent(
+      return unshadowForm(element).dispatchEvent(
         new ToggleEvent('beforetoggle', {
           oldState: newState === 'open' ? 'closed' : 'open',
           newState,
@@ -135,15 +260,35 @@ export function installPopoverActivation(
     pending.set(element, change);
     view.setTimeout(() => {
       pending.delete(element);
-      element.dispatchEvent(new ToggleEvent('toggle', change));
+      unshadowForm(element).dispatchEvent(new ToggleEvent('toggle', change));
     }, 0);
   }
   const hide = (element: HappyDom.HTMLElement, source: PopoverSource) => {
     if (!open.has(element)) return;
-    if (element.isConnected) beforeToggle(element, 'closed', source);
+    if (element[symbols.isConnected]) beforeToggle(element, 'closed', source);
     if (!open.delete(element)) return;
     invalidateFormState(element, symbols);
-    if (element.isConnected) queueToggle(element, 'closed', source);
+    const document = element[symbols.ownerDocument];
+    const previous = previousFocus.get(element);
+    const active = document[symbols.activeElement];
+    previousFocus.delete(element);
+    if (element[symbols.isConnected]) queueToggle(element, 'closed', source);
+    if (
+      previous &&
+      previous[symbols.ownerDocument] === document &&
+      canFocus(previous)
+    ) {
+      const popover = element as unknown as Element;
+      for (
+        let at = active as unknown as Element | null;
+        at;
+        at = composedParent(at)
+      ) {
+        if (at !== popover) continue;
+        unshadowForm(previous).focus();
+        break;
+      }
+    }
   };
   const hideAfter = (
     stack: Popover[],
@@ -160,7 +305,7 @@ export function installPopoverActivation(
     source: PopoverSource = null,
   ) => {
     if (!open.has(element)) return;
-    const stack = stacks.get(element.ownerDocument);
+    const stack = stacks.get(element[symbols.ownerDocument]);
     if (!stack) {
       hide(element, source);
       return;
@@ -171,8 +316,9 @@ export function installPopoverActivation(
       const hintIndex = stack.hint.findIndex((item) =>
         closing.some(
           ({ element }) =>
-            element.contains(item.element) ||
-            (item.source !== null && element.contains(item.source)),
+            unshadowForm(element).contains(item.element) ||
+            (item.source !== null &&
+              unshadowForm(element).contains(item.source)),
         ),
       );
       if (hintIndex >= 0) hideAfter(stack.hint, hintIndex - 1);
@@ -195,7 +341,7 @@ export function installPopoverActivation(
       if (
         attribute.namespaceURI === null &&
         attribute.localName === 'popover' &&
-        popoverMode(element.getAttribute('popover')) !==
+        popoverMode(unshadowForm(element).getAttribute('popover')) !==
           popoverMode(previous?.value ?? null)
       )
         close(element);
@@ -204,43 +350,85 @@ export function installPopoverActivation(
 
   function activate(invoker: Submitter, source: HappyDom.Node) {
     if (!invoker.isConnected || !invokerTypes.has(invoker.type)) return;
-    const commandId =
-      invoker instanceof view.HTMLButtonElement
-        ? invoker.getAttribute('commandfor')
-        : null;
-    const id = commandId ?? invoker.getAttribute('popovertarget');
-    const target =
-      (commandId === null ? invoker.popoverTargetElement : null) ??
-      (id ? findExactId(formTree(invoker, symbols), id) : null);
+    if (
+      invoker instanceof view.HTMLButtonElement &&
+      invoker.hasAttribute('commandfor')
+    ) {
+      const button = invoker as HappyDom.HTMLButtonElement & {
+        command: string;
+        commandForElement: HappyDom.Element | null;
+      };
+      const { command, commandForElement: target } = button;
+      if (!target || !command) return;
+      if (
+        dialogCommands.has(command) &&
+        !(target instanceof view.HTMLDialogElement)
+      )
+        return;
+      if (popoverCommands.has(command) && !(target instanceof view.HTMLElement))
+        return;
+      const allowed = unshadowForm(target).dispatchEvent(
+        new CommandEvent('command', {
+          command,
+          source: invoker,
+          cancelable: true,
+          composed: true,
+        }),
+      );
+      if (!allowed || !target[symbols.isConnected]) return;
+      if (target instanceof view.HTMLDialogElement) {
+        if (command === 'show-modal' && !target.open && !open.has(target))
+          target.showModal();
+        else if (
+          target.open &&
+          (command === 'close' ||
+            (command === 'request-close' &&
+              target.dispatchEvent(
+                new view.Event('cancel', { cancelable: true }),
+              )))
+        )
+          target.close(target.returnValue);
+      }
+      if (target instanceof view.HTMLElement)
+        activatePopover(target, invoker, command);
+      return;
+    }
+    const target = invoker.popoverTargetElement;
     if (
       !(target instanceof view.HTMLElement) ||
-      !target.isConnected ||
-      target.ownerDocument !== invoker.ownerDocument ||
-      !target.hasAttribute('popover') ||
-      (invoker.contains(target) && target.contains(source))
+      !target[symbols.isConnected] ||
+      (invoker.contains(target) && unshadowForm(target).contains(source))
     )
       return;
     const targetAction = invoker
       .getAttribute('popovertargetaction')
       ?.toLowerCase();
-    const action =
-      commandId === null
-        ? targetAction === 'show' || targetAction === 'hide'
-          ? targetAction
-          : 'toggle'
-        : invoker.getAttribute('command')?.toLowerCase();
+    activatePopover(
+      target,
+      invoker,
+      targetAction === 'show' || targetAction === 'hide'
+        ? `${targetAction}-popover`
+        : 'toggle-popover',
+    );
+  }
+
+  function activatePopover(
+    target: HappyDom.HTMLElement,
+    invoker: Submitter,
+    action: string,
+  ) {
     const showing = open.has(target);
-    if (action === 'hide' || action === 'hide-popover') close(target, invoker);
-    else if (action === 'toggle' || action === 'toggle-popover') {
+    if (action === 'hide-popover') close(target, invoker);
+    else if (action === 'toggle-popover') {
       if (showing) close(target, invoker);
       else show(target, invoker);
-    } else if (!showing && (action === 'show' || action === 'show-popover')) {
+    } else if (!showing && action === 'show-popover') {
       show(target, invoker);
     }
   }
 
   function requirePopover(element: HappyDom.HTMLElement) {
-    if (!element.hasAttribute('popover'))
+    if (!unshadowForm(element).hasAttribute('popover'))
       throw new view.DOMException(
         'The element has no popover attribute',
         'NotSupportedError',
@@ -249,10 +437,10 @@ export function installPopoverActivation(
   function availableMode(element: HappyDom.HTMLElement, scripted: boolean) {
     if (scripted) requirePopover(element);
     if (
-      element.isConnected &&
+      element[symbols.isConnected] &&
       !(element instanceof view.HTMLDialogElement && modalDialogs.has(element))
     )
-      return popoverMode(element.getAttribute('popover'));
+      return popoverMode(unshadowForm(element).getAttribute('popover'));
     if (scripted)
       throw new view.DOMException(
         'The popover cannot be shown in its current state',
@@ -266,7 +454,8 @@ export function installPopoverActivation(
     scripted = false,
   ) {
     if (!availableMode(element, scripted) || open.has(element)) return;
-    if (dispatchingDocuments.has(element.ownerDocument)) {
+    const document = element[symbols.ownerDocument];
+    if (dispatchingDocuments.has(document)) {
       if (scripted)
         throw new view.DOMException(
           'A popover is already changing state',
@@ -278,8 +467,8 @@ export function installPopoverActivation(
     const mode = availableMode(element, scripted);
     if (!mode) return;
 
+    let restoreFocus = false;
     if (mode === 'auto' || mode === 'hint') {
-      const document = element.ownerDocument;
       let stack = stacks.get(document);
       if (!stack) {
         stack = { auto: [], hint: [] };
@@ -290,8 +479,8 @@ export function installPopoverActivation(
       let ancestor = list.length - 1;
       for (; ancestor >= 0; ancestor--) {
         const parent = list[ancestor]!.element;
-        if (parent.contains(element) || (source && parent.contains(source)))
-          break;
+        const raw = unshadowForm(parent);
+        if (raw.contains(element) || (source && raw.contains(source))) break;
       }
       hideAfter(list, ancestor);
       // Closing another popover can run story code that changes this one.
@@ -303,11 +492,31 @@ export function installPopoverActivation(
           );
         return;
       }
+      restoreFocus = stack.auto.length === 0 && stack.hint.length === 0;
       list.push({ element, source });
     }
+    const raw = unshadowForm(element);
+    const active = document[symbols.activeElement];
+    if (restoreFocus && active instanceof view.HTMLElement)
+      previousFocus.set(element, active);
     open.add(element);
     invalidateFormState(element, symbols);
     queueToggle(element, 'open', source);
+    const firstFocusable = (selector: string) =>
+      [...raw.querySelectorAll(selector)].find(
+        (candidate): candidate is HappyDom.HTMLElement =>
+          candidate instanceof view.HTMLElement && canFocus(candidate),
+      );
+    const autofocus =
+      raw.hasAttribute('autofocus') && canFocus(raw)
+        ? raw
+        : firstFocusable('[autofocus]');
+    const focusTarget =
+      autofocus ??
+      (raw instanceof view.HTMLDialogElement
+        ? (firstFocusable(FOCUSABLE_SELECTOR) ?? raw)
+        : undefined);
+    if (focusTarget) unshadowForm(focusTarget).focus();
   }
 
   function checkSource(source: PopoverSource) {
@@ -328,7 +537,7 @@ export function installPopoverActivation(
   ) {
     checkSource(source);
     requirePopover(element);
-    if (!element.isConnected)
+    if (!element[symbols.isConnected])
       throw new view.DOMException(
         'The popover is disconnected',
         'InvalidStateError',

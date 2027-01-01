@@ -1,4 +1,5 @@
 import { attachedShadowRoot } from './shadow-attachments';
+import { unshadowForm } from './unshadow-form';
 
 function isHTMLSlot(node: ParentNode | null): node is HTMLSlotElement {
   const slot = node as Partial<HTMLSlotElement> | null;
@@ -24,6 +25,7 @@ function renderedSlot(node: Element | Text): HTMLSlotElement | null {
 
 /** The parent in the rendered tree, including slots and shadow hosts. */
 export function composedParent(el: Element | Text): Element | null {
+  el = unshadowForm(el);
   return (
     renderedSlot(el) ??
     el.parentElement ??
@@ -34,6 +36,7 @@ export function composedParent(el: Element | Text): Element | null {
 
 /** Rendered child nodes: shadow content, slot assignments, or fallback. */
 export function composedChildNodes(root: ParentNode): Node[] {
+  root = unshadowForm(root);
   if (isHTMLSlot(root)) {
     // Visit nested slots themselves so their visibility and filters apply.
     const assigned = root.assignedNodes();
@@ -45,7 +48,7 @@ export function composedChildNodes(root: ParentNode): Node[] {
 /** The elements among a container's rendered child nodes. */
 export function composedChildren(root: ParentNode): Element[] {
   return composedChildNodes(root).filter(
-    (node): node is Element => node.nodeType === 1,
+    (node): node is Element => unshadowForm(node).nodeType === 1,
   );
 }
 
@@ -129,12 +132,13 @@ export function styleValue(
     | 'white-space-collapse'
     | 'opacity',
 ): string {
-  ensureHiddenDefaults(el);
+  const raw = unshadowForm(el);
+  ensureHiddenDefaults(raw);
   return (
-    (el.ownerDocument.defaultView ?? globalThis.window)
+    (raw.ownerDocument.defaultView ?? globalThis.window)
       ?.getComputedStyle?.(el)
       .getPropertyValue(name) ||
-    (el as HTMLElement).style?.getPropertyValue(name) ||
+    (raw as HTMLElement).style?.getPropertyValue(name) ||
     ''
   );
 }
@@ -167,6 +171,7 @@ function isFirstSummary(el: Element, summaries?: DetailsSummaries): boolean {
 
 /** Opacity hides paint, independent of native keyboard focus. */
 export function isTransparent(el: Element): boolean {
+  el = unshadowForm(el);
   const opacity = styleValue(el, 'opacity');
   if (
     !opacity ||
@@ -198,19 +203,20 @@ export function isHidden(
   summaries?: DetailsSummaries,
 ): boolean {
   const display = styleValue(el, 'display');
+  const raw = unshadowForm(el);
   return (
-    (el.hasAttribute('hidden') &&
-      el.getAttribute('hidden')?.toLowerCase() !== 'until-found' &&
+    (raw.hasAttribute('hidden') &&
+      raw.getAttribute('hidden')?.toLowerCase() !== 'until-found' &&
       display === '') ||
-    el.getAttribute('aria-hidden') === 'true' ||
+    raw.getAttribute('aria-hidden') === 'true' ||
     display === 'none' ||
     isTransparent(el) ||
-    NOT_TEXT.has(el.localName.toLowerCase()) ||
-    (el.namespaceURI === 'http://www.w3.org/2000/svg' &&
-      SVG_NOT_TEXT.has(el.localName.toLowerCase()) &&
-      !(svgInstanceRoot && el.localName.toLowerCase() === 'symbol')) ||
-    (el.parentElement?.tagName === 'DETAILS' &&
-      !el.parentElement.hasAttribute('open') &&
+    NOT_TEXT.has(raw.localName.toLowerCase()) ||
+    (raw.namespaceURI === 'http://www.w3.org/2000/svg' &&
+      SVG_NOT_TEXT.has(raw.localName.toLowerCase()) &&
+      !(svgInstanceRoot && raw.localName.toLowerCase() === 'symbol')) ||
+    (raw.parentElement?.tagName === 'DETAILS' &&
+      !raw.parentElement.hasAttribute('open') &&
       !isFirstSummary(el, summaries))
   );
 }
@@ -235,6 +241,7 @@ const NO_LAYOUT_CONTAINMENT = new Set([
 
 /** content-visibility suppresses contents only in layout containment boxes. */
 export function hidesContents(el: Element): boolean {
+  el = unshadowForm(el);
   const value = styleValue(el, 'content-visibility');
   const hidden =
     value === 'hidden' ||
@@ -299,7 +306,7 @@ export function isRendered(
     if (styleValue(e, 'display') === 'none') return false;
     if (e !== el && hidesContents(e)) return false;
     if (e === root) break;
-    const parent: Element | null = e.parentElement;
+    const parent: Element | null = unshadowForm(e).parentElement;
     // Connected light DOM may have no place in its host's rendered tree.
     const next = composedParent(e);
     if (parent && next === parent && attachedShadowRoot(parent)) return false;
@@ -321,7 +328,7 @@ const typewriterInert = new WeakMap<Element, number>();
 const TYPEWRITER_INERT_VALUE = 'spindle-typewriter';
 
 function isAuthoredInert(el: Element): boolean {
-  const inert = el.getAttribute('inert');
+  const inert = unshadowForm(el).getAttribute('inert');
   return (
     inert !== null &&
     (inert !== TYPEWRITER_INERT_VALUE || !typewriterInert.has(el))
@@ -361,7 +368,10 @@ export function isReaderVisible(
   summaries: DetailsSummaries = new WeakMap(),
   checkVisibility = true,
 ): boolean {
-  if (!el.isConnected || !isRendered(el, undefined, checkVisibility, summaries))
+  if (
+    !unshadowForm(el).isConnected ||
+    !isRendered(el, undefined, checkVisibility, summaries)
+  )
     return false;
   for (let at: Element | null = el; at; at = composedParent(at)) {
     // Action visibility checks the typewriter's reveal separately.
