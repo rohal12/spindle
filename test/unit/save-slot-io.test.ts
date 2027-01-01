@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { editStored, editStoredRaw } from '../support/encoded-payload';
 import { SAVE_FORMAT_VERSION } from '../../src/saves/format';
-import { IDBFactory } from 'fake-indexeddb';
+import { IDBFactory, IDBIndex, IDBObjectStore } from 'fake-indexeddb';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { decodeSavePayload, exportSave } from '../../src/saves/save-manager';
 import { useStoryStore, _resetRuntimePhase } from '../../src/store';
@@ -101,6 +101,123 @@ describe.each(BACKENDS)('Story.exportSave / importSave ($name)', (backend) => {
       await Story.deleteSave('legacy');
       expect(await storage.getSave(id)).toBeUndefined();
       expect(await Story.listSaves()).toEqual([]);
+    },
+  );
+
+  it.runIf(backend.name === 'localstorage')(
+    'reads embedded records once per pass when listing or refreshing slots (#1258)',
+    async () => {
+      const names = Array.from({ length: 12 }, (_, index) => 'slot-' + index);
+      for (const name of names)
+        await Story.save(name, { details: 'x'.repeat(8192) });
+      const storage = localStorage;
+      const getItem = vi.fn(storage.getItem.bind(storage));
+      vi.stubGlobal(
+        'localStorage',
+        new Proxy(storage, {
+          get(target, key) {
+            return key === 'getItem' ? getItem : Reflect.get(target, key);
+          },
+        }),
+      );
+      const countSlotReads = () =>
+        getItem.mock.calls.filter(([key]) =>
+          key.startsWith('spindle.meta.slot.'),
+        ).length;
+      expect((await Story.listSaves()).map(({ slot }) => slot)).toEqual(names);
+      expect(countSlotReads()).toBeGreaterThanOrEqual(names.length);
+      expect(countSlotReads()).toBeLessThanOrEqual(2 * names.length);
+      getItem.mockClear();
+      expect(Object.keys(await populateKnownSaves(ifid))).toEqual(names);
+      expect(countSlotReads()).toBeGreaterThanOrEqual(names.length);
+      expect(countSlotReads()).toBeLessThanOrEqual(2 * names.length);
+    },
+  );
+
+  it.runIf(backend.name === 'indexeddb').each(['rename', 'delete'] as const)(
+    'keeps a replacement checkpoint when another transaction starts during %s (#1266, #1267)',
+    async (action) => {
+      await Story.save('shared');
+      const before = (await Story.exportSave('shared'))!.save.meta;
+      await Story.restart();
+      Story.goto('Room');
+      await Story.save('next');
+      const storage = await getBackend();
+      const next = (await Story.exportSave('next'))!.save.meta;
+      const replacement = (await storage.getSave(next.id))!;
+      let writing: Promise<unknown> | undefined;
+      const writeOnRead = (request: IDBRequest, mode: IDBTransactionMode) => {
+        request.addEventListener(
+          'success',
+          (event) => {
+            if (writing) return;
+            writing = storage.editSlot!(
+              {
+                pointer: `slot.shared.${ifid}`,
+                named: { index: `slotIndex.${ifid}`, name: 'shared' },
+              },
+              (current) => ({
+                ...replacement,
+                meta: {
+                  ...replacement.meta,
+                  id: current?.meta.id ?? before.id + '-replacement',
+                  ...(current?.meta.userTitle
+                    ? { title: current.meta.title, userTitle: true }
+                    : {}),
+                },
+              }),
+            );
+            // A readonly snapshot permits the other transaction to commit
+            // before the caller can act on the result.
+            if (mode === 'readonly') {
+              const callback = request.onsuccess;
+              request.onsuccess = null;
+              void writing.then(() => callback?.call(request, event));
+            }
+          },
+          { once: true },
+        );
+      };
+      const { get } = IDBObjectStore.prototype;
+      const { getAll } = IDBIndex.prototype;
+      const read = vi
+        .spyOn(IDBObjectStore.prototype, 'get')
+        .mockImplementation(function (this: IDBObjectStore, key) {
+          const request = get.call(this, key);
+          if (
+            action === 'rename' &&
+            !writing &&
+            this.name === 'saves' &&
+            key === before.id
+          )
+            writeOnRead(request, this.transaction.mode);
+          return request;
+        });
+      const list = vi
+        .spyOn(IDBIndex.prototype, 'getAll')
+        .mockImplementation(function (this: IDBIndex, ...args) {
+          const request = getAll.apply(this, args);
+          if (
+            action === 'delete' &&
+            !writing &&
+            this.objectStore.name === 'saves'
+          )
+            writeOnRead(request, this.objectStore.transaction.mode);
+          return request;
+        });
+      try {
+        if (action === 'rename') await renameSave(before.id, 'My run');
+        else await Story.storage.deletePlaythrough(before.playthroughId);
+        expect(writing).toBeDefined();
+        await writing;
+      } finally {
+        read.mockRestore();
+        list.mockRestore();
+      }
+      const saved = (await Story.exportSave('shared'))!.save.meta;
+      expect(saved.playthroughId).toBe(next.playthroughId);
+      expect(saved.passage).toBe('Room');
+      if (action === 'rename') expect(saved.title).toBe('My run');
     },
   );
 

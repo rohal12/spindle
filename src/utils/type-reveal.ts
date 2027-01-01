@@ -7,6 +7,7 @@ import {
   styleValue,
 } from './element-visibility';
 import { attachedShadowRoot } from './shadow-attachments';
+import { unshadowForm } from './unshadow-form';
 
 type TypeText = {
   text: string;
@@ -82,7 +83,7 @@ function revealedCharacters(
   const element =
     node.nodeType === 1 ? (node as Element) : composedParent(node);
   for (let at = element; at; at = composedParent(at)) {
-    const count = at.getAttribute('data-type-revealed');
+    const count = unshadowForm(at).getAttribute('data-type-revealed');
     if (count === null) continue;
     const offset = Number(count);
     if (!Number.isFinite(offset)) continue;
@@ -119,7 +120,7 @@ export function isFullyRevealed(
   // typewriter finishing does not reveal a slower one inside the control.
   for (const child of composedElements(el)) {
     if (
-      child.hasAttribute('data-type-revealed') &&
+      unshadowForm(child).hasAttribute('data-type-revealed') &&
       revealedCharacters(child, cache) < typeText(child, cache).text.length
     )
       return false;

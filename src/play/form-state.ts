@@ -9,6 +9,7 @@ import {
 } from './form-data';
 import { textareaLineEndings } from './textarea-value';
 import { radioGroup } from './radio-group';
+import { unshadowForm } from '../utils/unshadow-form';
 
 type Symbols = typeof HappyDom.PropertySymbol;
 const controlSelector = 'input, button, select, textarea';
@@ -27,12 +28,12 @@ export function invalidateFormState(
   symbols: Symbols,
 ) {
   element[symbols.clearCache]();
-  if (element.isConnected) {
-    const document = element.ownerDocument;
+  if (element[symbols.isConnected]) {
+    const document = element[symbols.ownerDocument];
     document[symbols.clearCache]();
     document[symbols.clearComputedStyleCache]();
   } else {
-    element.getRootNode()[symbols.clearCache]();
+    unshadowForm(element).getRootNode()[symbols.clearCache]();
   }
 }
 

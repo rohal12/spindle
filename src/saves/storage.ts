@@ -99,6 +99,13 @@ function createBackend(
     type,
     putSave: (record) => saves.put(record.meta.id, record),
     getSave: saves.get,
+    async updateSave(id, update) {
+      const existing = await saves.get(id);
+      if (!existing) return undefined;
+      const record = update(existing);
+      await saves.put(id, record);
+      return record;
+    },
     deleteSave: (id) => saves.delete(id),
     getSavesByIfid: (ifid) => saves.find('ifid', ifid),
     deleteSavesByIfid: async (ifid) => {
@@ -395,7 +402,7 @@ export function createLocalStorageBackend(): StorageBackend {
   const backend = createBackend('localstorage', tables, async () =>
     clearLocalStorage(localStorage),
   );
-  backend.editSlot = async ({ pointer, named }, edit) => {
+  function readSlot(pointer: string) {
     const key = localMetaKey(pointer);
     const previous = lsGet<LocalSlot | string>(key);
     const legacy = typeof previous === 'string' ? previous : undefined;
@@ -403,6 +410,47 @@ export function createLocalStorageBackend(): StorageBackend {
     const existing =
       row?.save ??
       (legacy ? lsGet<SaveRecord>(LS_PREFIXES.saves + legacy) : undefined);
+    return { key, previous, legacy, row, existing };
+  }
+  backend.getSlotSave = async (pointer) => readSlot(pointer).existing;
+  backend.updateSave = async (id, update) => {
+    const slot = findSlot(id);
+    const existing =
+      slot?.row.save ?? lsGet<SaveRecord>(LS_PREFIXES.saves + id);
+    if (!existing) return undefined;
+    const save = update(existing);
+    if (slot) lsSet(slot.key, { ...slot.row, save });
+    else await saves.put(id, save);
+    return save;
+  };
+  backend.deletePlaythroughSaves = async (ifid, playthroughId) => {
+    const owns = (record: SaveRecord | undefined) =>
+      record?.meta.ifid === ifid && record.meta.playthroughId === playthroughId;
+    const index = localMetaKey(META_PREFIXES.slotIndex + ifid);
+    const writes: Promise<void>[] = [];
+    // Recheck each key immediately before removing it. Embedded saves and
+    // their slot pointers are one localStorage entry.
+    for (const key of lsKeys(LS_PREFIXES.meta)) {
+      const pointer = key.slice(LS_PREFIXES.meta.length);
+      if (!isSlotPointer(pointer) || !isMetaKeyOf(pointer, ifid)) continue;
+      const { existing } = readSlot(pointer);
+      if (!owns(existing)) continue;
+      lsDel(key);
+      if (pointer.startsWith(META_PREFIXES.slot)) {
+        const name = pointer.slice(META_PREFIXES.slot.length, -ifid.length - 1);
+        lsIndexRemove(index, name);
+      }
+    }
+    for (const id of lsIndex(
+      LS_INDEX_PREFIXES['saves.playthroughId']! + playthroughId,
+    )) {
+      if (owns(lsGet<SaveRecord>(LS_PREFIXES.saves + id)))
+        writes.push(saves.delete(id));
+    }
+    await Promise.all(writes);
+  };
+  backend.editSlot = async ({ pointer, named }, edit) => {
+    const { key, previous, legacy, row, existing } = readSlot(pointer);
     const save = edit(existing);
     // localStorage has no transaction for multiple keys. A slot stores the
     // complete save in its own key, so a last writer cannot orphan a record.
@@ -555,18 +603,34 @@ function createIDBBackend(): StorageBackend & { close(): Promise<void> } {
     await committed(tx);
     await close();
   });
-  const editSlot: NonNullable<StorageBackend['editSlot']> = async (
-    { pointer, named },
-    edit,
-  ) => {
+  async function writeSaves<T>(
+    edit: (saves: IDBObjectStore, meta: IDBObjectStore) => Promise<T>,
+  ): Promise<T> {
     const db = await openDB();
-    // A readwrite transaction over both stores serializes the slot update
-    // with other connections even on origins without Web Locks.
     const tx = db.transaction(['saves', 'meta'], 'readwrite');
     const finished = committed(tx);
-    const saves = tx.objectStore('saves');
-    const meta = tx.objectStore('meta');
     try {
+      const result = await edit(
+        tx.objectStore('saves'),
+        tx.objectStore('meta'),
+      );
+      await finished;
+      return result;
+    } catch (error) {
+      try {
+        tx.abort();
+      } catch {
+        // A failed request may already have aborted the transaction.
+      }
+      await finished.catch(() => {});
+      throw error;
+    }
+  }
+  const editSlot: NonNullable<StorageBackend['editSlot']> = (
+    { pointer, named },
+    edit,
+  ) =>
+    writeSaves(async (saves, meta) => {
       const row = await idbReq(meta.get(pointer));
       const id: string | undefined = row?.value;
       const existing: SaveRecord | undefined =
@@ -593,18 +657,48 @@ function createIDBBackend(): StorageBackend & { close(): Promise<void> } {
           });
         }
       }
-      await finished;
       return record;
-    } catch (error) {
-      try {
-        tx.abort();
-      } catch {
-        // A failed request may already have aborted the transaction.
+    });
+  backend.updateSave = (id, update) =>
+    writeSaves(async (saves) => {
+      const existing: SaveRecord | undefined = await idbReq(saves.get(id));
+      if (!existing) return undefined;
+      const record = update(existing);
+      saves.put(record);
+      return record;
+    });
+  backend.deletePlaythroughSaves = (ifid, playthroughId) =>
+    writeSaves(async (saves, meta) => {
+      const records: SaveRecord[] = await idbReq(
+        saves.index('playthroughId').getAll(playthroughId),
+      );
+      const ids = new Set<string>();
+      for (const { meta: record } of records) {
+        if (record.ifid !== ifid) continue;
+        ids.add(record.id);
+        saves.delete(record.id);
       }
-      await finished.catch(() => {});
-      throw error;
-    }
-  };
+      if (!ids.size) return;
+      const index = META_PREFIXES.slotIndex + ifid;
+      const [autosave, listed] = await Promise.all([
+        idbReq(meta.get(META_PREFIXES.autosave + ifid)),
+        idbReq(meta.get(index)),
+      ]);
+      if (ids.has(autosave?.value)) meta.delete(autosave.key);
+      const names: string[] = listed?.value ?? [];
+      const kept = await Promise.all(
+        names.map(async (name) => {
+          const key = `${META_PREFIXES.slot}${name}.${ifid}`;
+          const row = await idbReq(meta.get(key));
+          if (!ids.has(row?.value)) return name;
+          meta.delete(key);
+          return undefined;
+        }),
+      );
+      const remaining = kept.filter((name) => name !== undefined);
+      if (remaining.length !== names.length)
+        meta.put({ key: index, value: remaining });
+    });
   return { ...backend, close, editSlot };
 }
 

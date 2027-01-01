@@ -1,6 +1,7 @@
 import type { BrowserWindow, Window } from 'happy-dom';
 import type HappyDomMediaQueryParser from 'happy-dom/lib/match-media/MediaQueryParser.js';
 import type HappyDomCSSTextParser from 'happy-dom/lib/css/declaration/utilities/CSSTextParser.js';
+import type HappyDomSelectorItem from 'happy-dom/lib/query-selector/SelectorItem.js';
 import {
   AttributeAction,
   isTraversal,
@@ -32,6 +33,8 @@ import {
   orderedEventHandler,
 } from './utils/headless-event-listeners';
 import { whiteSpaceCollapse } from './utils/white-space';
+import { withUnshadowedForms } from './play/form-collection';
+import { unshadowForm } from './utils/unshadow-form';
 
 /** Give the shorthand and longhand the same cascade key during style calculation. */
 export async function installHeadlessWhiteSpaceCascade(
@@ -39,8 +42,22 @@ export async function installHeadlessWhiteSpaceCascade(
   isStoryElement: (element: Element) => boolean,
 ): Promise<void> {
   const moduleId = 'happy-dom/lib/css/declaration/utilities/CSSTextParser.js';
-  const { default: parser } = (await import(/* @vite-ignore */ moduleId)) as {
-    default: typeof HappyDomCSSTextParser;
+  const selectorId = 'happy-dom/lib/query-selector/SelectorItem.js';
+  const [{ default: parser }, { default: selector }] = (await Promise.all([
+    import(/* @vite-ignore */ moduleId),
+    import(/* @vite-ignore */ selectorId),
+  ])) as [
+    { default: typeof HappyDomCSSTextParser },
+    { default: typeof HappyDomSelectorItem },
+  ];
+  // Happy DOM's ID and attribute lookups use public element properties.
+  const match = selector.prototype.match;
+  selector.prototype.match = function (scope, element, ignoreErrors) {
+    return unshadowForm(element) === element
+      ? match.call(this, scope, element, ignoreErrors)
+      : withUnshadowedForms(() =>
+          match.call(this, scope, element, ignoreErrors),
+        );
   };
   const compute = computedStyle.getComputedStyle;
   const parse = parser.parse;
@@ -49,7 +66,7 @@ export async function installHeadlessWhiteSpaceCascade(
     const previous = computingStoryStyle;
     computingStoryStyle = isStoryElement(this.element);
     try {
-      return compute.call(this);
+      return withUnshadowedForms(() => compute.call(this));
     } finally {
       computingStoryStyle = previous;
     }

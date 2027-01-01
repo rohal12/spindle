@@ -208,10 +208,16 @@ export interface SaveSlotKeys {
 export interface StorageBackend {
   putSave(record: SaveRecord): Promise<void>;
   getSave(id: string): Promise<SaveRecord | undefined>;
+  updateSave(
+    id: string,
+    update: (existing: SaveRecord) => SaveRecord,
+  ): Promise<SaveRecord | undefined>;
   deleteSave(id: string): Promise<void>;
   getSavesByIfid(ifid: string): Promise<SaveRecord[]>;
   deleteSavesByIfid(ifid: string): Promise<void>;
   deleteSavesByPlaythrough(playthroughId: string): Promise<string[]>;
+  deletePlaythroughSaves?(ifid: string, playthroughId: string): Promise<void>;
+  getSlotSave?(pointer: string): Promise<SaveRecord | undefined>;
   editSlot?(
     keys: SaveSlotKeys,
     edit: (existing: SaveRecord | undefined) => SaveRecord | undefined,

@@ -1,7 +1,8 @@
 import type * as HappyDom from 'happy-dom';
 import { isDisabledOption, selectSize } from './play/form-data';
-import { installFormCollections, unshadowForm } from './play/form-collection';
+import { installFormCollections } from './play/form-collection';
 import { invalidateFormState } from './play/form-state';
+import { unshadowForm } from './utils/unshadow-form';
 import { installRadioCheckedness, resetRadioGroup } from './play/radio-group';
 import {
   headlessResetEvents,

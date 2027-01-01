@@ -6,6 +6,7 @@ import arabicLetter from '@unicode/unicode-17.0.0/Bidi_Class/Arabic_Letter/regex
 import leftToRight from '@unicode/unicode-17.0.0/Bidi_Class/Left_To_Right/regex.mjs';
 import rightToLeft from '@unicode/unicode-17.0.0/Bidi_Class/Right_To_Left/regex.mjs';
 import { textareaEntry } from './textarea-value';
+import { unshadowForm } from '../utils/unshadow-form';
 
 export type Submitter = HappyDom.HTMLInputElement | HappyDom.HTMLButtonElement;
 
@@ -48,11 +49,12 @@ function containedDirection(
   element: HappyDom.Element,
 ): 'ltr' | 'rtl' | undefined {
   for (const node of element.childNodes) {
+    const raw = unshadowForm(node);
     let direction;
-    if (node.nodeType === 3) {
-      direction = firstStrongDirection(node.textContent ?? '');
-    } else if (node.nodeType === 1) {
-      const child = node as HappyDom.Element;
+    if (raw.nodeType === 3) {
+      direction = firstStrongDirection(raw.textContent ?? '');
+    } else if (raw.nodeType === 1) {
+      const child = raw as HappyDom.Element;
       if (
         child.matches('bdi, script, style, textarea') ||
         directionAttribute(child)
@@ -66,6 +68,7 @@ function containedDirection(
 }
 
 function directionOf(element: HappyDom.Element): 'ltr' | 'rtl' {
+  element = unshadowForm(element);
   const dir = directionAttribute(element);
   if (dir === 'ltr' || dir === 'rtl') return dir;
   const control = element as
@@ -95,7 +98,7 @@ export function isDisabledControl(
   for (
     let parent = control.parentElement;
     parent;
-    parent = parent.parentElement
+    parent = unshadowForm(parent).parentElement
   ) {
     if (parent.localName !== 'fieldset' || !parent.hasAttribute('disabled'))
       continue;
@@ -160,15 +163,18 @@ export function formTree(
   node: HappyDom.Node,
   symbols: typeof HappyDom.PropertySymbol,
 ) {
-  const root = node.getRootNode();
+  const root = unshadowForm(node).getRootNode();
   // Happy DOM binds form methods to the raw node behind the form proxy.
   return (root[symbols.proxy] ?? root) as FormTree;
 }
 
 export function findExactId(root: FormTree, id: string) {
-  return 'id' in root && root.id === id
+  const raw = unshadowForm(root);
+  return 'id' in raw && raw.id === id
     ? root
-    : [...root.querySelectorAll('[id]')].find((element) => element.id === id);
+    : [...raw.querySelectorAll('[id]')].find(
+        (element) => unshadowForm(element).id === id,
+      );
 }
 
 function explicitFormId(control: HappyDom.Element): string | null {
@@ -277,7 +283,11 @@ export function formOwner(
       : id
         ? findExactId(formTree(control, symbols), id)
         : null;
-  return owner?.localName === 'form' ? owner : null;
+  return owner &&
+    owner[symbols.nodeType] === 1 &&
+    (owner as HappyDom.Element)[symbols.localName] === 'form'
+    ? (owner as HappyDom.Element)
+    : null;
 }
 
 export function formControls(
@@ -286,16 +296,17 @@ export function formControls(
 ) {
   const form = element[symbols.proxy] ?? element;
   const root = formTree(form, symbols);
+  const formId = unshadowForm(form).id;
   let explicitOwner: boolean | undefined;
   const owns = (control: HappyDom.Element) => {
     const id = explicitFormId(control);
     if (id === null) return control.closest('form') === form;
-    if (!id || id !== form.id || formTree(control, symbols) !== root)
+    if (!id || id !== formId || formTree(control, symbols) !== root)
       return false;
     return (explicitOwner ??= findExactId(root, id) === form);
   };
   const collect = <T extends HappyDom.Element>(selector: string) =>
-    [...root.querySelectorAll<T>(selector)].filter(owns);
+    [...unshadowForm(root).querySelectorAll<T>(selector)].filter(owns);
   return {
     owns,
     owned: () => collect<Control>('input, button, select, textarea'),
@@ -433,7 +444,7 @@ export function installFormData(
           if (control === submitter) {
             const dirname = control.getAttribute('dirname');
             if (dirname) entries.append(dirname, directionOf(control));
-            entries.append(name, value);
+            entries.append(name, control.getAttribute('value') ?? 'Submit');
           }
           continue;
         } else if (control instanceof view.HTMLTextAreaElement) {
@@ -463,7 +474,7 @@ export function installFormData(
           entries.append(dirname, directionOf(control));
         }
       }
-      form.dispatchEvent(
+      unshadowForm(form).dispatchEvent(
         new FormDataEvent('formdata', {
           bubbles: true,
           formData: entries,
