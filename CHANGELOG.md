@@ -24,6 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Passage formatting preserves multiline Markdown code spans and stays stable when mixed prose could wrap before an inline HTML tag (#1249, #1250).
+- Packaged play supports scripted popovers and their toggle events, restores dropdown selection when options become available, and matches the browser's missing-value and named form control rules (#1251–#1254).
+- Tabs on HTTP origins can update shared save slots without leaving orphaned saves in IndexedDB or localStorage (#1255).
+
 - Packaged play activates buttons through their contents, reflects native form owners and indeterminate checkboxes, and opens or hides native popovers through their invokers (#1238, #1241, #1243, #1244).
 - Packaged inputs keep their sanitized live value across type changes. Dialog submissions distinguish absent and empty values, and submit inputs serialize their direction before their value (#1239, #1245, #1247).
 - Passage formatting preserves whitespace controlled by escaped or commented inline CSS, handles long runs of leading byte order marks, and leaves a passage intact when no stand-ins are available (#1240, #1242, #1246).

@@ -279,13 +279,21 @@ async function formatLf(
     literalMarkers.add(marker);
     return (line.match(/^[ \t]*/)?.[0] ?? '') + marker;
   };
-  const fenced = markdownLines(body, isBlock, new Set(['codeFenced']));
+  const literalMarkdown = markdownLines(
+    body,
+    isBlock,
+    new Set(['codeFenced', 'codeText']),
+    undefined,
+    true,
+  );
   const literalHtml = whitespaceSensitiveLines(body, isBlock);
   body = trimBlankLines(
     body
       .split('\n')
       .map((line, index) =>
-        fenced.has(index) || literalHtml.has(index) ? protectLine(line) : line,
+        literalMarkdown.has(index) || literalHtml.has(index)
+          ? protectLine(line)
+          : line,
       )
       .join('\n'),
   );
@@ -939,7 +947,7 @@ function wrapLines(
     if (
       wrapped.length > 1 &&
       (markdownLines(wrappedText, isBlock, WRAP_BOUNDARIES).size ||
-        (/^<[a-z]/i.test(trimmed) &&
+        (/<[a-z]/i.test(trimmed) &&
           segmentRegions(wrappedText).some((region) => region.type === 'html')))
     ) {
       result.push(line);

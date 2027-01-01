@@ -19,7 +19,7 @@ it('rejects failed quick actions and reports failed automation steps (#844)', as
   const backend = await getBackend();
 
   for (const [action, method, message] of [
-    ['save:quicksave', 'putSave', 'Disk full'],
+    ['save:quicksave', backend.editSlot ? 'editSlot' : 'putSave', 'Disk full'],
     ['load:quickload', 'getSave', 'Read failed'],
   ] as const) {
     const failure = vi

@@ -1,6 +1,6 @@
 import type * as HappyDom from 'happy-dom';
 import { isDisabledOption, selectSize } from './play/form-data';
-import { installFormCollections } from './play/form-collection';
+import { installFormCollections, unshadowForm } from './play/form-collection';
 import { invalidateFormState } from './play/form-state';
 import { installRadioCheckedness, resetRadioGroup } from './play/radio-group';
 import {
@@ -97,7 +97,9 @@ export function installHappyDomFormReset(
   const resetOutput = installOutputValues(view, symbols);
   const reset = prototype.reset;
   const resetting = new WeakSet<HappyDom.HTMLFormElement>();
-  prototype.reset = function () {
+  prototype.reset = function resetForm(): void {
+    const form = unshadowForm(this);
+    if (form !== this) return resetForm.call(form);
     if (resetting.has(this)) return;
     resetting.add(this);
     try {

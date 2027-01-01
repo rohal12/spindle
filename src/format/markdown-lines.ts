@@ -1,4 +1,5 @@
 import { analyzeMarkup } from '../markup/parse';
+import { HTML_TEXT_ELEMENTS } from '../markup/html-elements';
 import { markdownEvents } from '../markup/markdown';
 import type { PairedNode } from '../markup/pair';
 import { sourceLines } from './source-lines';
@@ -9,11 +10,10 @@ export function markdownLines(
   isBlock: (name: string) => boolean,
   types: ReadonlySet<string>,
   intersect?: ReadonlySet<number>,
+  multilineCodeOnly = false,
 ): Set<number> {
   const found = new Set<number>();
-  // Most passages contain no fence; avoid parsing their Markdown again.
-  if (types.size === 1 && types.has('codeFenced') && !/`{3}|~{3}/.test(source))
-    return found;
+  if (multilineCodeOnly && !/[`~]/.test(source)) return found;
   const { nodes } = analyzeMarkup(source, { hooks: { isBlock } });
   const lineAt = sourceLines(source);
 
@@ -31,7 +31,13 @@ export function markdownLines(
       spans.push({ start, end: markdown.length, node });
       if (
         node.body &&
-        !(node.token.type === 'macro' && node.token.name.toLowerCase() === 'do')
+        !(
+          node.token.type === 'macro' && node.token.name.toLowerCase() === 'do'
+        ) &&
+        !(
+          node.token.type === 'html' &&
+          HTML_TEXT_ELEMENTS.has(node.token.tag.toLowerCase())
+        )
       ) {
         visit(node.body.children);
         for (const branch of node.body.branches) visit(branch.children);
@@ -39,6 +45,12 @@ export function markdownLines(
     }
     for (const [event, token] of markdownEvents(markdown)) {
       if (event !== 'enter' || !types.has(token.type)) continue;
+      if (
+        multilineCodeOnly &&
+        token.type === 'codeText' &&
+        token.start.line === token.end.line
+      )
+        continue;
       const lines = intersect ? new Set<number>() : found;
       // Spans are ordered and disjoint. Locate only those this token overlaps.
       let low = 0;

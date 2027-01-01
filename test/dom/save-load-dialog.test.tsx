@@ -1459,7 +1459,7 @@ describe('SaveManagerContent', () => {
       expect(await state.listSaves()).toEqual([]);
       expect(await populateKnownSaves(slotIfid)).toEqual({});
       expect(
-        await (await getBackend()).getMeta(`slotIndex.${slotIfid}`),
+        (await (await getBackend()).getMeta(`slotIndex.${slotIfid}`)) ?? [],
       ).toEqual([]);
 
       vi.restoreAllMocks();

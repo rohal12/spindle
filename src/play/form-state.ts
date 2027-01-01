@@ -299,12 +299,31 @@ export async function installFormState(
     fieldset,
     form,
   ]) {
-    afterControlAttributeChange(prototype, symbols, (element, attribute) => {
-      if (
-        attribute.namespaceURI === null &&
-        relevantAttributes.has(attribute.localName)
-      )
+    afterControlAttributeChange(
+      prototype,
+      symbols,
+      (element, attribute, previous) => {
+        if (
+          attribute.namespaceURI !== null ||
+          !relevantAttributes.has(attribute.localName)
+        )
+          return;
+        if (
+          attribute.localName === 'disabled' &&
+          element.hasAttribute('disabled') !== Boolean(previous) &&
+          (element instanceof view.HTMLOptionElement ||
+            element instanceof view.HTMLOptGroupElement)
+        ) {
+          const owner = element.closest('select');
+          if (
+            owner instanceof view.HTMLSelectElement &&
+            owner.selectedIndex === -1 &&
+            !owner.multiple
+          )
+            owner[symbols.updateSelectedness]();
+        }
         invalidate(element);
-    });
+      },
+    );
   }
 }

@@ -181,6 +181,26 @@ const LS_INDEX_PREFIXES: Record<string, string> = {
   'playthroughs.ifid': 'spindle.idx.pt.',
 };
 
+type LocalSlot = { save: SaveRecord; name?: string; listedAt: number };
+
+const localMetaKey = (key: string) => LS_PREFIXES.meta + key;
+const isSlotPointer = (key: string) =>
+  key.startsWith(META_PREFIXES.slot) || key.startsWith(META_PREFIXES.autosave);
+
+function localSlotRows(ifid?: string) {
+  return lsKeys(LS_PREFIXES.meta).flatMap((key) => {
+    if (!isSlotPointer(key.slice(LS_PREFIXES.meta.length))) return [];
+    if (ifid !== undefined && !key.endsWith(ifid)) return [];
+    const row = lsGet<LocalSlot | string>(key);
+    return row &&
+      typeof row === 'object' &&
+      row.save &&
+      (ifid === undefined || row.save.meta.ifid === ifid)
+      ? [{ key, row }]
+      : [];
+  });
+}
+
 function lsGet<T>(key: string): T | undefined {
   const raw = localStorage.getItem(key);
   if (raw === null) return undefined;
@@ -305,9 +325,100 @@ export function createLocalStorageBackend(): StorageBackend {
     };
   }
 
-  return createBackend('localstorage', makeTables(table), async () =>
+  const tables = makeTables(table);
+  const { saves, meta } = tables;
+  const findSlot = (id: string) =>
+    localSlotRows().find(({ row }) => row.save.meta.id === id);
+  tables.saves = {
+    ...saves,
+    get: async (id) => findSlot(id)?.row.save ?? saves.get(id),
+    async put(id, save) {
+      const slot = findSlot(id);
+      if (slot) lsSet(slot.key, { ...slot.row, save });
+      else await saves.put(id, save);
+    },
+    async delete(id) {
+      const slot = findSlot(id);
+      if (slot) lsDel(slot.key);
+      else await saves.delete(id);
+    },
+    async find(field, value) {
+      const records = await saves.find(field, value);
+      const rows = localSlotRows(field === 'ifid' ? value : undefined);
+      const byId = new Map(records.map((record) => [record.meta.id, record]));
+      for (const {
+        row: { save },
+      } of rows) {
+        if (field === 'ifid' || save.meta.playthroughId === value)
+          byId.set(save.meta.id, save);
+      }
+      return [...byId.values()];
+    },
+  };
+  tables.meta = {
+    ...meta,
+    async get(key) {
+      const value = await meta.get(key);
+      if (
+        isSlotPointer(key) &&
+        value &&
+        typeof value === 'object' &&
+        'save' in value
+      )
+        return (value as LocalSlot).save.meta.id;
+      if (
+        !key.startsWith(META_PREFIXES.slotIndex) ||
+        (value !== undefined && !Array.isArray(value))
+      )
+        return value;
+
+      // The old slot index is still useful for legacy rows and their order.
+      // Discover embedded rows directly so concurrent additions to distinct
+      // slots never overwrite one another's index entries.
+      const ifid = key.slice(META_PREFIXES.slotIndex.length);
+      const names = new Set(
+        (value as string[] | undefined)?.filter(
+          (name) =>
+            localStorage.getItem(
+              localMetaKey(`${META_PREFIXES.slot}${name}.${ifid}`),
+            ) !== null,
+        ),
+      );
+      const slots = localSlotRows(ifid).sort(
+        (a, b) => a.row.listedAt - b.row.listedAt,
+      );
+      for (const { row } of slots)
+        if (row.name !== undefined) names.add(row.name);
+      return names.size || value ? [...names] : undefined;
+    },
+  };
+  const backend = createBackend('localstorage', tables, async () =>
     clearLocalStorage(localStorage),
   );
+  backend.editSlot = async ({ pointer, named }, edit) => {
+    const key = localMetaKey(pointer);
+    const previous = lsGet<LocalSlot | string>(key);
+    const legacy = typeof previous === 'string' ? previous : undefined;
+    const row = typeof previous === 'object' ? previous : undefined;
+    const existing =
+      row?.save ??
+      (legacy ? lsGet<SaveRecord>(LS_PREFIXES.saves + legacy) : undefined);
+    const save = edit(existing);
+    // localStorage has no transaction for multiple keys. A slot stores the
+    // complete save in its own key, so a last writer cannot orphan a record.
+    if (save) {
+      const next: LocalSlot = {
+        save,
+        name: named?.name,
+        listedAt: row?.listedAt ?? performance.timeOrigin + performance.now(),
+      };
+      lsSet(key, next);
+    } else if (previous) lsDel(key);
+    // Older versions stored the slot pointer and its save separately.
+    if (legacy) await saves.delete(legacy);
+    return save;
+  };
+  return backend;
 }
 
 // ---------------------------------------------------------------------------
@@ -444,7 +555,57 @@ function createIDBBackend(): StorageBackend & { close(): Promise<void> } {
     await committed(tx);
     await close();
   });
-  return { ...backend, close };
+  const editSlot: NonNullable<StorageBackend['editSlot']> = async (
+    { pointer, named },
+    edit,
+  ) => {
+    const db = await openDB();
+    // A readwrite transaction over both stores serializes the slot update
+    // with other connections even on origins without Web Locks.
+    const tx = db.transaction(['saves', 'meta'], 'readwrite');
+    const finished = committed(tx);
+    const saves = tx.objectStore('saves');
+    const meta = tx.objectStore('meta');
+    try {
+      const row = await idbReq(meta.get(pointer));
+      const id: string | undefined = row?.value;
+      const existing: SaveRecord | undefined =
+        id === undefined ? undefined : await idbReq(saves.get(id));
+      const record = edit(existing);
+      if (record) {
+        saves.put(record);
+        if (id !== record.meta.id)
+          meta.put({ key: pointer, value: record.meta.id });
+      } else if (row) {
+        meta.delete(pointer);
+      }
+      if (id !== undefined && id !== record?.meta.id) saves.delete(id);
+      if (named && (record || row)) {
+        const entry = await idbReq(meta.get(named.index));
+        const slots: string[] = entry?.value ?? [];
+        const listed = slots.includes(named.name);
+        if (Boolean(record) !== listed) {
+          meta.put({
+            key: named.index,
+            value: record
+              ? [...slots, named.name]
+              : slots.filter((slot) => slot !== named.name),
+          });
+        }
+      }
+      await finished;
+      return record;
+    } catch (error) {
+      try {
+        tx.abort();
+      } catch {
+        // A failed request may already have aborted the transaction.
+      }
+      await finished.catch(() => {});
+      throw error;
+    }
+  };
+  return { ...backend, close, editSlot };
 }
 
 // ---------------------------------------------------------------------------

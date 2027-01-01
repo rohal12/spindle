@@ -19,6 +19,29 @@ import { radioGroup } from './radio-group';
 
 type Frame = HappyDom.IBrowserFrame;
 type Iframe = HappyDom.HTMLIFrameElement;
+const nonRequiredInputTypes = new Set([
+  'hidden',
+  'button',
+  'submit',
+  'reset',
+  'image',
+  'range',
+  'color',
+]);
+const readOnlyInputTypes = new Set([
+  'text',
+  'search',
+  'url',
+  'tel',
+  'email',
+  'password',
+  'date',
+  'month',
+  'week',
+  'time',
+  'datetime-local',
+  'number',
+]);
 
 /** Submit through Happy DOM's navigator, using browser form attributes and targets. */
 export async function installFormSubmission(
@@ -422,7 +445,9 @@ export async function installFormSubmission(
       ? URL.parse(action, document.baseURI)
       : URL.parse(document.URL);
     const encoding = (
-      submitter?.getAttribute('formenctype') ?? form.enctype
+      submitter?.getAttribute('formenctype') ??
+      form.getAttribute('enctype') ??
+      ''
     ).toLowerCase();
     const method = keyword === 'post' ? 'post' : 'get';
     const target =
@@ -534,6 +559,13 @@ export async function installFormSubmission(
           !group.some((radio) => radio.checked)
         );
       }
+      if (
+        (element instanceof view.HTMLTextAreaElement && element.readOnly) ||
+        (element instanceof view.HTMLInputElement &&
+          (nonRequiredInputTypes.has(element.type) ||
+            (element.readOnly && readOnlyInputTypes.has(element.type))))
+      )
+        return false;
       return valueMissing.get!.call(this);
     },
   });
@@ -645,8 +677,8 @@ export async function installFormSubmission(
     try {
       if (
         !submitter?.formNoValidate &&
-        !form.noValidate &&
-        !form.checkValidity()
+        !form.hasAttribute('novalidate') &&
+        !prototype.checkValidity.call(form)
       )
         return;
       const allowed = form.dispatchEvent(
@@ -788,11 +820,11 @@ export async function installFormSubmission(
     }
     const type = control.type; // A click listener can change the control type.
     if (type === 'reset') {
-      form.reset();
+      prototype.reset.call(form);
     } else if (!control.isConnected) {
       return allowed;
     } else if (type === 'submit') {
-      form.requestSubmit(control);
+      prototype.requestSubmit.call(form, control);
     } else if (type === 'image') {
       const { left, top } = control.getBoundingClientRect();
       const { offsetX, offsetY, clientX, clientY } = event;
@@ -809,7 +841,7 @@ export async function installFormSubmission(
         ),
       ]);
       try {
-        form.requestSubmit(control);
+        prototype.requestSubmit.call(form, control);
       } finally {
         if (previous) imageCoordinates.set(control, previous);
         else imageCoordinates.delete(control);
