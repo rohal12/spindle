@@ -84,10 +84,21 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           result.push(panel.open);
           panel.addEventListener('cancel', event => event.preventDefault(), { once: true });
           button.command = 'request-close';
+          button.value = 'saved';
           button.click();
-          result.push(panel.open);
+          result.push(panel.open, panel.returnValue);
+          panel.addEventListener('cancel', () => { button.value = 'changed'; }, { once: true });
           button.click();
-          result.push(panel.open);
+          result.push(panel.open, panel.returnValue);
+          panel.showModal();
+          button.command = 'close';
+          button.removeAttribute('value');
+          button.click();
+          result.push(panel.open, panel.returnValue);
+          panel.showModal();
+          button.value = '';
+          button.click();
+          result.push(panel.open, panel.returnValue);
           Story.set('result', result);
         });{/do}`,
       }),
@@ -103,8 +114,16 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           true,
           ['request-close', true, true, true, false, true],
           true,
+          '',
           ['request-close', true, true, true, false, true],
           false,
+          'saved',
+          ['close', true, true, true, false, true],
+          false,
+          'saved',
+          ['close', true, true, true, false, true],
+          false,
+          '',
         ],
       });
     } finally {
@@ -447,13 +466,14 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
       trusted: true,
       html: storyHtml({
         StoryVariables: '$result = []',
-        Start: `<form id="search" action="/search"><input name="action" value="explore">
+        Start: `<div dir="auto"><form id="search" action="/search">א<input name="action" value="explore">
           <input name="submit"><input name="reset"><input name="requestSubmit">
           <input name="checkValidity"><input name="elements"><input name="length">
           <input name="getAttribute"><input name="dispatchEvent"><input name="noValidate">
           <input name="id" value="authored-id"><input name="querySelector"><input name="parentNode">
+          <input name="matches" dirname="direction">
           <input id="required" required>
-          <button type="reset">Reset</button><button type="submit">Submit</button></form>`,
+          <button type="reset">Reset</button><button type="submit">Submit</button></form></div>`,
         StoryInit: `{do}Story.on('passagerender', (_, element) => {
           const form = element.querySelector('form');
           const input = element.querySelector('[name="action"]');
@@ -462,9 +482,11 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
             form.submit.localName, form.reset.localName, form.elements.localName,
             form.length.localName, Object.hasOwn(form, 'action')];
           form.addEventListener('reset', event => result.push(event.target === form));
+          let submitEvent;
           form.addEventListener('submit', event => {
             event.preventDefault();
             result.push(event.target === form, event.submitter === submit);
+            submitEvent = event;
           });
           input.value = 'changed';
           reset.click();
@@ -480,7 +502,8 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           input.remove();
           result.push(typeof form.action, form.id.value, form.querySelector.localName,
             form.getAttribute.localName, form.dispatchEvent.localName, form.parentNode.localName,
-            element.querySelector('#search') === form);
+            form.matches.localName, element.querySelector('#search') === form,
+            submitEvent.composedPath().length, new FormData(form).get('direction'));
           Story.set('result', result);
         });{/do}`,
       }),
@@ -511,7 +534,10 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           'input',
           'input',
           'input',
+          'input',
           true,
+          0,
+          'rtl',
         ],
       });
     } finally {

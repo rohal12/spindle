@@ -381,13 +381,18 @@ export function installPopoverActivation(
           target.showModal();
         else if (
           target.open &&
-          (command === 'close' ||
-            (command === 'request-close' &&
-              target.dispatchEvent(
-                new view.Event('cancel', { cancelable: true }),
-              )))
-        )
-          target.close(target.returnValue);
+          (command === 'close' || command === 'request-close')
+        ) {
+          const value = invoker.getAttribute('value');
+          if (
+            command === 'request-close' &&
+            !target.dispatchEvent(
+              new view.Event('cancel', { cancelable: true }),
+            )
+          )
+            return;
+          if (target.open) target.close(value ?? target.returnValue);
+        }
       }
       if (target instanceof view.HTMLElement)
         activatePopover(target, invoker, command);

@@ -523,14 +523,14 @@ export function observableErrors(
     for (let at: Element | null = e; at; at = composedParent(at)) {
       if (isHidden(at, false, summaries)) return true;
       if (at === el) return false;
-      if (skip && at.matches(skip)) return true;
+      if (skip && unshadowForm(at).matches(skip)) return true;
     }
     return false;
   };
   return [...composedElements(el)]
     .filter(
       (e) =>
-        e.matches('.error') &&
+        unshadowForm(e).matches('.error') &&
         !left(e) &&
         isRendered(e, visibilityRoot, true, summaries),
     )

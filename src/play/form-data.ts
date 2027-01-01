@@ -49,11 +49,12 @@ function containedDirection(
   element: HappyDom.Element,
 ): 'ltr' | 'rtl' | undefined {
   for (const node of element.childNodes) {
+    const raw = unshadowForm(node);
     let direction;
-    if (node.nodeType === 3) {
-      direction = firstStrongDirection(node.textContent ?? '');
-    } else if (node.nodeType === 1) {
-      const child = node as HappyDom.Element;
+    if (raw.nodeType === 3) {
+      direction = firstStrongDirection(raw.textContent ?? '');
+    } else if (raw.nodeType === 1) {
+      const child = raw as HappyDom.Element;
       if (
         child.matches('bdi, script, style, textarea') ||
         directionAttribute(child)

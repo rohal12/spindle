@@ -23,10 +23,11 @@ export function installFormEventDispatch(
   const nativePath = eventPrototype.composedPath;
   const paths = new WeakMap<
     InstanceType<BrowserWindow['Event']>,
-    EventTarget[]
+    EventTarget[] | null
   >();
   eventPrototype.composedPath = function () {
-    return paths.get(this)?.slice() ?? nativePath.call(this);
+    const path = paths.get(this);
+    return path === undefined ? nativePath.call(this) : (path?.slice() ?? []);
   };
 
   prototype.dispatchEvent = function (event) {
@@ -52,7 +53,10 @@ export function installFormEventDispatch(
             ? current.host
             : null);
     }
-    if (!hasForm) return dispatch.call(this, event);
+    if (!hasForm) {
+      paths.delete(event);
+      return dispatch.call(this, event);
+    }
 
     // Happy DOM dispatches each phase by looking up target.dispatchEvent,
     // which can resolve to a control. Keep its native listener handling and
@@ -83,7 +87,9 @@ export function installFormEventDispatch(
       event[symbols.eventPhase] = view.Event.NONE;
       event[symbols.currentTarget] = null;
       event[symbols.dispatching] = false;
-      paths.delete(event);
+      // Happy DOM reconstructs the path from public DOM properties after
+      // dispatch, where a form's parentNode can be a named control.
+      paths.set(event, null);
     }
   };
 }
