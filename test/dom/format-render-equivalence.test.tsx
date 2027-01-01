@@ -135,6 +135,15 @@ const markdownCases = [
 ];
 
 describe('Format keeps what a passage displays', () => {
+  it('formats single-line HTML consistently with prose wrapping (#1226)', async () => {
+    const source =
+      '<div><em>Some words as a long preamble here</em><span>a boundary</span></div>\n';
+    const options = { prettier, maxLineLength: 20 };
+    const formatted = await formatPassage(source, options);
+    expect(canonical(formatted)).toBe(canonical(source));
+    expect(await formatPassage(formatted, options)).toBe(formatted);
+  });
+
   it.each(['tab', 8] as const)(
     'preserves tab-padded list nesting in blockquotes with indent %s (#1214)',
     async (indent) => {

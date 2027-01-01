@@ -8,6 +8,7 @@ import {
 
 type Form = HappyDom.HTMLFormElement;
 type Item = HappyDom.HTMLFormControlsCollection[number];
+type NamedItem = Item | HappyDom.HTMLImageElement;
 
 export function installFormCollections(
   view: HappyDom.BrowserWindow,
@@ -49,10 +50,10 @@ export function installFormCollections(
     },
   });
 
-  function namedItem(form: Form, name: string) {
+  function namedItem<T extends NamedItem>(name: string, candidates: () => T[]) {
     if (!name) return null;
     const items = () =>
-      form[symbols.getFormControlItems]().filter(
+      candidates().filter(
         (item) => item.id === name || item.getAttribute('name') === name,
       );
     const matches = items();
@@ -68,6 +69,8 @@ export function installFormCollections(
       getOwnPropertyDescriptor: (_target, key) =>
         Reflect.getOwnPropertyDescriptor(items(), key),
     });
+    // Happy DOM types the list as controls-only; the form getter also uses
+    // RadioNodeList for matching images.
     return new view.RadioNodeList(symbols.illegalConstructor, liveItems);
   }
 
@@ -76,17 +79,21 @@ export function installFormCollections(
     const { [symbols.ownerElement]: form } = this as unknown as {
       [symbols.ownerElement]: Form;
     };
-    return namedItem(form, String(name));
+    return namedItem(String(name), () => form[symbols.getFormControlItems]());
   };
 
-  const pastNames = new WeakMap<Form, Map<string, Item>>();
-  const rememberedOwners = new WeakMap<Item, Form>();
-  const watched = new WeakSet<Item>();
+  const pastNames = new WeakMap<Form, Map<string, NamedItem>>();
+  const rememberedOwners = new WeakMap<NamedItem, Form>();
+  const watched = new WeakSet<NamedItem>();
+  const namedOwner = (item: NamedItem) =>
+    item instanceof view.HTMLImageElement
+      ? item.closest('form')
+      : formOwner(item, symbols);
 
   function forgetIfReassociated(element: HappyDom.Element) {
-    const item = element as Item;
+    const item = element as NamedItem;
     const owner = rememberedOwners.get(item);
-    if (!owner || formOwner(item, symbols) === owner) return;
+    if (!owner || namedOwner(item) === owner) return;
     const names = pastNames.get(owner);
     if (names) {
       for (const [name, remembered] of names) {
@@ -96,7 +103,7 @@ export function installFormCollections(
     rememberedOwners.delete(item);
   }
 
-  function remember(form: Form, item: Item) {
+  function remember(form: Form, item: NamedItem) {
     forgetIfReassociated(item);
     rememberedOwners.set(item, form);
     if (item.isConnected && item.hasAttribute('form'))
@@ -126,18 +133,26 @@ export function installFormCollections(
     };
   }
 
-  prototype[symbols.getFormControlNamedItem] = function (name) {
+  function getFormNamedItem(this: Form, name: string) {
     const form = this[symbols.proxy] ?? this;
     name = String(name);
     let names = pastNames.get(form);
     const previous = names?.get(name);
-    if (previous && formOwner(previous, symbols) !== form) names?.delete(name);
+    if (previous && namedOwner(previous) !== form) names?.delete(name);
 
-    const item = namedItem(form, name);
+    const item =
+      namedItem(name, () => form[symbols.getFormControlItems]()) ??
+      namedItem(name, () =>
+        [...form.querySelectorAll<HappyDom.HTMLImageElement>('img')].filter(
+          (image) =>
+            image instanceof view.HTMLImageElement &&
+            image.closest('form') === form,
+        ),
+      );
     if (!item) return names?.get(name) ?? null;
     if (item instanceof view.HTMLElement) {
       if (!names) {
-        const aliases = new Map<string, Item>();
+        const aliases = new Map<string, NamedItem>();
         names = aliases;
         pastNames.set(form, aliases);
         const forgetReassociatedControls = () => {
@@ -158,5 +173,7 @@ export function installFormCollections(
       remember(form, item);
     }
     return item;
-  };
+  }
+  prototype[symbols.getFormControlNamedItem] =
+    getFormNamedItem as Form[typeof symbols.getFormControlNamedItem];
 }

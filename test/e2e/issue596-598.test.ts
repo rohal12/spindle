@@ -13,6 +13,11 @@ let server: ReturnType<typeof createServer>;
 let browser: Browser;
 let page: Page;
 let baseUrl: string;
+const whitespaceProperties = [
+  'white-space',
+  'white-space/**/',
+  'white-\\73pace',
+];
 
 beforeAll(async () => {
   directory = mkdtempSync(resolve(tmpdir(), 'spindle-596-598-'));
@@ -24,6 +29,21 @@ beforeAll(async () => {
     toolingUrl
   )) as typeof import('../../src/tooling');
   const formatted = await formatPassage(original, { prettier });
+  const literals = await Promise.all(
+    whitespaceProperties.map(async (property, index) => {
+      const literal = `<style>.literal { ${property}: pre }</style>
+<div class="literal">
+   first line
+   second line
+</div>`;
+      const formatted = await formatPassage(literal, { prettier });
+      return `:: Literal ${index}
+${literal}
+
+:: Formatted literal ${index}
+${formatted}`;
+    }),
+  );
   writeFileSync(
     source,
     `:: StoryTitle
@@ -48,6 +68,8 @@ ${original}
 
 :: Formatted
 ${formatted}
+
+${literals.join('\n\n')}
 
 :: Protected
 Protected
@@ -168,3 +190,56 @@ it('keeps the callback redirect and drops the guarded destination (#598)', async
     after: ['Redirect'],
   });
 });
+
+it.each(whitespaceProperties.map((property, index) => ({ property, index })))(
+  'preserves text styled as preformatted by $property (#1225)',
+  async ({ index }) => {
+    const results = [];
+    for (const passage of [`Literal ${index}`, `Formatted literal ${index}`]) {
+      await page.evaluate(async (target) => {
+        const Story = (window as any).Story;
+        Story.goto(target);
+        await Story.waitForActions();
+      }, passage);
+      const literal = page.locator(
+        `.passage[data-passage="${passage}"] .literal`,
+      );
+      const { text, whiteSpace } = await literal.evaluate((element) => ({
+        text: (element as HTMLElement).innerText,
+        whiteSpace: getComputedStyle(element).whiteSpace,
+      }));
+      expect(whiteSpace).toBe('pre');
+      results.push(text);
+    }
+    expect(results[0]).toBe('first line\nsecond line');
+    expect(results[1]).toBe(results[0]);
+  },
+);
+
+it.each(['goto', 'back', 'forward'] as const)(
+  'drops %s when its before-handler loads a checkpoint (#1235)',
+  async (move) => {
+    const result = await page.evaluate(async (move) => {
+      const Story = (window as any)
+        .Story as import('../../types/index').StoryAPI;
+      await Story.save('checkpoint');
+      Story.goto('Protected');
+      Story.goto('Redirect');
+      if (move === 'forward') Story.back();
+      const from = Story.passage;
+      const after: string[] = [];
+      let loading: Promise<void> | undefined;
+      Story.on('afternavigate', (to) => after.push(to));
+      Story.on('beforenavigate', () => {
+        loading = Story.load('checkpoint');
+      });
+      if (move === 'goto') Story.goto('Protected');
+      else Story[move]();
+      const interim = Story.passage;
+      await loading;
+      return { from, interim, loaded: Story.passage, after };
+    }, move);
+    const from = move === 'forward' ? 'Protected' : 'Redirect';
+    expect(result).toEqual({ from, interim: from, loaded: 'Start', after: [] });
+  },
+);

@@ -1,5 +1,7 @@
+import safeParse from 'postcss-safe-parser';
 import { isBlockMacro } from '../markup/ast';
 import { decodeAttributeText } from '../markup/html-references';
+import { cssUnescape } from '../utils/css-unescape';
 import { isJavaScriptType } from '../utils/script-type';
 import { analyzeMarkup, tokenizeMarkupTolerant } from '../markup/parse';
 import type { PairedNode } from '../markup/pair';
@@ -223,15 +225,30 @@ async function formatLf(
   }
 
   const isBlock = options.isBlock ?? defaultIsBlock(body, options.blockMacros);
+  const { tokens, errors } = analyzeMarkup(body, { hooks: { isBlock } });
   // Pairing retains a tolerant tree beyond the runtime's nesting limit.
   // Leave unsupported passages intact before any recursive formatter walks.
-  if (
-    analyzeMarkup(body, { hooks: { isBlock } }).errors.some(
-      (error) => error.code === 'nesting-limit',
-    )
-  ) {
+  if (errors.some((error) => error.code === 'nesting-limit')) {
     return text;
   }
+  // A passage stylesheet can preserve whitespace anywhere in the passage.
+  // Selectors can depend on the runtime DOM and the property is inherited.
+  let cssStart: number | undefined;
+  for (const token of tokens) {
+    if (token.type !== 'html' || token.tag.toLowerCase() !== 'style') continue;
+    if (!token.isClose && !token.isSelfClose) {
+      cssStart = token.end;
+    } else if (token.isClose && cssStart !== undefined) {
+      if (stylesheetControlsWhitespace(body.slice(cssStart, token.start)))
+        return text;
+      cssStart = undefined;
+    }
+  }
+  if (
+    cssStart !== undefined &&
+    stylesheetControlsWhitespace(body.slice(cssStart))
+  )
+    return text;
   const isDedenting =
     options.isDedentingSubMacro ??
     ((name: string) => DEFAULT_DEDENTING.has(name.toLowerCase()));
@@ -473,6 +490,17 @@ async function formatLf(
     sentinel,
     '\n',
   );
+}
+
+function stylesheetControlsWhitespace(css: string): boolean {
+  let preservesWhitespace = false;
+  safeParse(css).walkDecls((declaration) => {
+    preservesWhitespace = /^white-space(?:-collapse)?$/i.test(
+      cssUnescape(declaration.prop),
+    );
+    return preservesWhitespace ? false : undefined;
+  });
+  return preservesWhitespace;
 }
 
 /** HTML and foreign elements whose text can inherit significant whitespace. */
@@ -902,11 +930,15 @@ function wrapLines(
     }
 
     const wrapped = wordWrap(trimmed, maxLen, indent);
+    const wrappedText = wrapped.join('\n');
     // A wrap can turn inline punctuation into block syntax or make a literal
     // backslash escape the new line. Keep the source line in those cases.
+    // Also keep single-line HTML out of the multiline Prettier path on reruns.
     if (
       wrapped.length > 1 &&
-      markdownLines(wrapped.join('\n'), isBlock, WRAP_BOUNDARIES).size
+      (markdownLines(wrappedText, isBlock, WRAP_BOUNDARIES).size ||
+        (/^<[a-z]/i.test(trimmed) &&
+          segmentRegions(wrappedText).some((region) => region.type === 'html')))
     ) {
       result.push(line);
       continue;

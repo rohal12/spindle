@@ -481,7 +481,7 @@ function enterPassage(passageName: string, get: StoreGet, set: StoreSet) {
   // traversal, this navigation must then give way to the callback's.
   const navigation = get().navigationId;
   if (
-    replacesState(() => emit('beforenavigate', passageName, 'navigate')) ||
+    beforeNavigationReplacesState(passageName, 'navigate') ||
     get().navigationId !== navigation
   )
     return abandonedNavigation;
@@ -636,6 +636,17 @@ function replacesState(fn: () => void): boolean {
   return latestStateApplied !== applied;
 }
 
+function beforeNavigationReplacesState(
+  passage: string,
+  kind: NavigationKind,
+): boolean {
+  const pending = pendingStoredLoad;
+  return (
+    replacesState(() => emit('beforenavigate', passage, kind)) ||
+    pendingStoredLoad !== pending
+  );
+}
+
 /**
  * Move through history by `step` moments (back or forward), restoring the
  * snapshot recorded for the moment moved to: live variables may hold edits
@@ -655,8 +666,11 @@ function moveInHistory(get: StoreGet, set: StoreSet, step: -1 | 1): void {
   // history that is no longer the one it was computed from (#516)
   const navigation = get().navigationId;
   const kind: NavigationKind = step < 0 ? 'back' : 'forward';
-  emit('beforenavigate', targetPassage, kind);
-  if (get().navigationId !== navigation) return;
+  if (
+    beforeNavigationReplacesState(targetPassage, kind) ||
+    get().navigationId !== navigation
+  )
+    return;
 
   // Lowering maxHistory in the callback can trim either end without a new
   // navigation. The retained moments stay adjacent to the current one;

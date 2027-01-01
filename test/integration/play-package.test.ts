@@ -38,6 +38,203 @@ const html = storyHtml({
 });
 
 describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
+  it('uses browser option text, selectedness and construction (#1227, #1228, #1233)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = {}',
+        Start: `<form>
+          <select name="city"><option>  New
+          York    City  </option></select>
+          <select name="required" required><option>    </option></select>
+          <select name="listbox" size="3"><option>X</option><option>Y</option></select>
+        </form>`,
+        StoryInit: `{do}Story.on('passagerender', (_, element) => {
+          const form = element.querySelector('form');
+          const [city, required, listbox] = form.querySelectorAll('select');
+          const implicit = city.options[0];
+          const authored = [
+            implicit.text, implicit.label, city.value, new FormData(form).get('city'),
+            required.value, required.validity.valueMissing, form.checkValidity(),
+          ];
+          listbox.options[1].selected = true;
+          const before = listbox.selectedIndex;
+          listbox.options[1].selected = false;
+          const selection = [before, listbox.selectedIndex, listbox.value, listbox.options[1].selected];
+          const forest = new Option(' Forest  Trail ', '  forest  ', true);
+          const inherited = new Option('Old  Mill', undefined, false, true);
+          const changed = new Option('Changed', undefined, true);
+          changed.defaultSelected = false;
+          changed.defaultSelected = true;
+          const pristine = changed.selected;
+          const flags = [
+            forest instanceof Option, forest instanceof HTMLOptionElement, window.Option === Option,
+            forest.textContent, forest.text, forest.label, forest.value, forest.defaultSelected, forest.selected,
+            inherited.hasAttribute('value'), inherited.defaultSelected, inherited.selected,
+          ];
+          city.add(forest);
+          city.add(inherited);
+          const constructed = [city.value, city.selectedIndex];
+          forest.selected = true;
+          constructed.push(city.value, new FormData(form).get('city'));
+          city.multiple = true;
+          city.add(new Option('New York City'));
+          city.value = 'New York City';
+          const duplicates = [city.selectedIndex, new FormData(form).getAll('city')];
+          Story.set('result', { authored, selection, flags, constructed, pristine, duplicates });
+        });{/do}`,
+      }),
+    });
+    try {
+      expect(await session.get(['result'])).toEqual({
+        result: {
+          authored: [
+            'New York City',
+            'New York City',
+            'New York City',
+            'New York City',
+            '',
+            true,
+            false,
+          ],
+          selection: [1, -1, '', false],
+          flags: [
+            true,
+            true,
+            true,
+            ' Forest  Trail ',
+            'Forest Trail',
+            'Forest Trail',
+            '  forest  ',
+            true,
+            false,
+            false,
+            false,
+            true,
+          ],
+          constructed: ['Old Mill', 2, '  forest  ', '  forest  '],
+          pristine: true,
+          duplicates: [0, ['New York City']],
+        },
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('uses named images and effective disabledness for packaged forms (#1229, #1232)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = {}',
+        Start: `<form>
+          <style>input:disabled { --state: disabled } input:enabled { --state: enabled }</style>
+          <img name="picture" alt="">
+          <fieldset disabled>
+            <legend><input name="legend" type="checkbox" checked></legend>
+            <input name="outside" type="checkbox" checked>
+            <fieldset><input name="nested" type="checkbox" checked></fieldset>
+          </fieldset>
+          <select name="choice"><optgroup disabled><option>Unavailable</option></optgroup><option>Available</option></select>
+        </form>`,
+        StoryInit: `{do}Story.on('passagerender', (_, element) => {
+          const form = element.querySelector('form');
+          const image = form.querySelector('img');
+          const named = [
+            form.picture === image, form.elements.namedItem('picture'), new FormData(form).has('picture'),
+          ];
+          const duplicate = image.cloneNode();
+          form.append(duplicate);
+          const images = form.picture;
+          named.push(images instanceof RadioNodeList, images.length);
+          duplicate.remove();
+          named.push(images.length);
+          image.setAttribute('name', 'preview');
+          named.push(form.picture === image, form.preview === image);
+          const inputs = [...form.querySelectorAll('input')];
+          const initial = inputs.map(input => [
+            input.matches(':enabled'), input.matches(':disabled'),
+            getComputedStyle(input).getPropertyValue('--state').trim(),
+          ]);
+          const options = [...form.querySelectorAll('option')];
+          const disabled = [options[0].matches(':disabled'), options[1].matches(':enabled')];
+          const unrelated = [image.matches(':enabled'), image.matches(':disabled')];
+          const enabled = [...form.querySelectorAll('input:enabled')].map(input => input.name);
+          form.querySelector('fieldset').disabled = false;
+          const updated = [...form.querySelectorAll('input:enabled')].map(input => input.name);
+          Story.set('result', { named, initial, disabled, unrelated, enabled, updated });
+        });{/do}`,
+      }),
+    });
+    try {
+      expect(await session.get(['result'])).toEqual({
+        result: {
+          named: [true, null, false, true, 2, 1, true, true],
+          initial: [
+            [true, false, 'enabled'],
+            [false, true, 'disabled'],
+            [false, true, 'disabled'],
+          ],
+          disabled: [true, true],
+          unrelated: [false, false],
+          enabled: ['legend'],
+          updated: ['legend', 'outside', 'nested'],
+        },
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('converts clock values and clears edited text through file mode (#1230, #1231, #1234)', async ({
+    onTestFinished,
+  }) => {
+    vi.stubEnv('TZ', 'America/New_York');
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        Start:
+          '<input type="time"><input type="datetime-local"><input value="A">',
+        StoryInit: `{do}Story.on('passagerender', (_, element) => {
+          const [time, local, text] = element.querySelectorAll('input');
+          const clocks = [-1, -1.25, -0.75, 1.25, 86400000, NaN].map(value => {
+            time.valueAsNumber = value;
+            return time.value;
+          });
+          local.value = '2026-03-08T02:30';
+          text.value = 'B';
+          text.type = 'file';
+          const fileValue = text.value;
+          text.type = 'text';
+          Story.set('result', [clocks, local.valueAsNumber, fileValue, text.value]);
+        });{/do}`,
+      }),
+    });
+    try {
+      expect(await session.get(['result'])).toEqual({
+        result: [
+          [
+            '23:59:59.999',
+            '23:59:59.998',
+            '23:59:59.999',
+            '00:00:00.001',
+            '00:00',
+            '',
+          ],
+          Date.UTC(2026, 2, 8, 2, 30),
+          '',
+          'A',
+        ],
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
   it('keeps edited values when inputs switch to attribute-backed types (#1216)', async () => {
     const session = await openPlaySession({
       trusted: true,

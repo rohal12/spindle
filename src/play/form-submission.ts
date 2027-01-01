@@ -5,7 +5,6 @@ import {
   formControls,
   formOwner,
   isDisabledControl,
-  isDisabledOption,
   reflectedSelectSize,
   selectSize,
   type Control,
@@ -495,16 +494,7 @@ export async function installFormSubmission(
         const currentSize = reflectedSelectSize(element.getAttribute('size'));
         if (size !== 1 || currentSize === previousSize) return;
       }
-      const options = Array.from(element.options);
-      let selected = options.length - 1;
-      while (selected >= 0 && !options[selected]!.selected) selected--;
-      if (selected === -1 && size === 1)
-        selected = options.findIndex((option) => !isDisabledOption(option));
-      // Keep the last selected option, or the dropdown default when empty,
-      // without marking any option as dirty.
-      for (const [index, option] of options.entries())
-        option[symbols.selectedness] = index === selected;
-      element[symbols.selectedIndex] = selected;
+      element[symbols.updateSelectedness]();
       element[symbols.clearCache]();
     },
   );

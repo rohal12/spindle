@@ -24,6 +24,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Passage formatting preserves text governed by passage CSS whitespace rules and stays stable when prose wrapping encounters single-line HTML (#1225, #1226).
+- Packaged play normalizes implicit option labels and values, keeps listbox selection in sync, and supports the native `Option` constructor (#1227, #1228, #1233).
+- Packaged forms expose named descendant images and respect effective disabledness in CSS and DOM selectors (#1229, #1232).
+- Packaged inputs wrap numeric time assignments at midnight, read local date-times without the host time zone, and clear edited values when entering file mode (#1230, #1231, #1234).
+- A checkpoint load requested by a `beforenavigate` handler takes the place of the original move (#1235).
+- Typewriters recheck visible text when an ancestor attribute changes (#1236).
+
 - Passage formatting preserves tab-padded list nesting in blockquotes and keeps Markdown lists together across multiline HTML (#1214, #1215).
 - Packaged forms preserve edited values when inputs become hidden, accept internationalized email domains, and normalize textarea line endings (#1216–#1218).
 - Packaged forms wrap `wrap="hard"` textarea entries using the authored column count and an estimate of the default monospace layout (#1222).
