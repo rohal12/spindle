@@ -105,14 +105,18 @@ export async function formatPassage(
   body: string,
   options: PassageFormatOptions = {},
 ): Promise<string> {
-  // A byte order mark is not story text: format what follows it and keep the mark
-  if (body.charCodeAt(0) === 0xfeff) {
-    return '\uFEFF' + (await formatPassage(body.slice(1), options));
-  }
+  // Format the text after any leading byte order marks and keep the prefix.
+  let start = 0;
+  while (body.charCodeAt(start) === 0xfeff) start++;
+  const text = body.slice(start);
   // Format with LF endings, then give the output the text's own style
-  const eol = dominantEol(body);
-  const output = await formatLf(body.replace(/\r\n/g, '\n'), options);
-  return eol === '\r\n' ? output.replace(/\n/g, '\r\n') : output;
+  const eol = dominantEol(text);
+  const output = await formatLf(text.replace(/\r\n/g, '\n'), options);
+  if (output === undefined) return body;
+  return (
+    body.slice(0, start) +
+    (eol === '\r\n' ? output.replace(/\n/g, '\r\n') : output)
+  );
 }
 
 /**
@@ -139,12 +143,12 @@ function replaceAll(text: string, from: string, to: string): string {
  * Newline stand-in inside multiline Spindle tokens. A private-use character
  * absent from the document: not whitespace, so no line-based step touches it.
  */
-function newlineSentinel(text: string): string {
+function* newlineSentinels(text: string): Generator<string, void> {
+  const characters = new Set(text.match(/[\uE000-\uF8FF]/g));
   for (let code = 0xe000; code <= 0xf8ff; code++) {
     const ch = String.fromCharCode(code);
-    if (!text.includes(ch)) return ch;
+    if (!characters.has(ch)) yield ch;
   }
-  throw new Error('no free private-use character for the newline stand-in');
 }
 
 /**
@@ -212,7 +216,7 @@ function trimBlankLines(text: string): string {
 async function formatLf(
   text: string,
   options: PassageFormatOptions,
-): Promise<string> {
+): Promise<string | undefined> {
   const { prettier, prettierOptions } = options;
   // Trailing blank lines are not part of the passage's text
   let body = text;
@@ -239,15 +243,11 @@ async function formatLf(
     if (!token.isClose && !token.isSelfClose) {
       cssStart = token.end;
     } else if (token.isClose && cssStart !== undefined) {
-      if (stylesheetControlsWhitespace(body.slice(cssStart, token.start)))
-        return text;
+      if (cssControlsWhitespace(body.slice(cssStart, token.start))) return text;
       cssStart = undefined;
     }
   }
-  if (
-    cssStart !== undefined &&
-    stylesheetControlsWhitespace(body.slice(cssStart))
-  )
+  if (cssStart !== undefined && cssControlsWhitespace(body.slice(cssStart)))
     return text;
   const isDedenting =
     options.isDedentingSubMacro ??
@@ -264,11 +264,13 @@ async function formatLf(
             ? width
             : 2,
         );
-  const sentinel = newlineSentinel(body);
+  const sentinels = newlineSentinels(body);
+  const sentinel = sentinels.next().value;
   // Hide literal lines before any token joining, HTML segmentation or prose
   // formatting. Restore whole lines, including their original indentation.
   // Region newline decoding must not consume literal-line placeholders.
-  const literalSentinel = newlineSentinel(body + sentinel);
+  const literalSentinel = sentinels.next().value;
+  if (sentinel === undefined || literalSentinel === undefined) return;
   const literalLines = new Map<string, string>();
   const literalMarkers = new Set<string>();
   const protectLine = (line: string) => {
@@ -492,7 +494,7 @@ async function formatLf(
   );
 }
 
-function stylesheetControlsWhitespace(css: string): boolean {
+function cssControlsWhitespace(css: string): boolean {
   let preservesWhitespace = false;
   safeParse(css).walkDecls((declaration) => {
     preservesWhitespace = /^white-space(?:-collapse)?$/i.test(
@@ -596,7 +598,7 @@ function whitespaceSensitiveLines(
           Object.entries(token.attributes).some(
             ([name, value]) =>
               name.toLowerCase() === 'style' &&
-              WHITESPACE_AS_WRITTEN.test(decodeAttributeText(value)),
+              cssControlsWhitespace(decodeAttributeText(value)),
           ))
       ) {
         const first = lineAt(node.start);

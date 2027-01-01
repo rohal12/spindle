@@ -314,6 +314,7 @@ function collectStylesheets(
 async function honorStylesheetCascade(
   doc: Document,
   view: Window & typeof globalThis,
+  userAgentStylesheet?: HappyDomStyleSheet,
 ): Promise<void> {
   if (stylesheetDocuments.has(doc)) return;
   // Happy DOM's private collector uses an exact rel selector and doesn't
@@ -386,7 +387,12 @@ async function honorStylesheetCascade(
     configurable: true,
     get: () => collectStylesheets(doc, false),
   });
-  setHeadlessStylesheetCollector(doc, (root) => collectStylesheets(root, true));
+  setHeadlessStylesheetCollector(doc, (root) => {
+    const sheets = collectStylesheets(root, true);
+    if (userAgentStylesheet)
+      sheets.unshift(userAgentStylesheet as unknown as CSSStyleSheet);
+    return sheets;
+  });
   installHeadlessMediaQueries(doc, view, parser);
   stylesheetDocuments.add(doc);
 }
@@ -1146,7 +1152,10 @@ async function initializeHead(
  * callbacks run after the runtime boots. A fresh host's native load settles
  * before author assets install, so author listeners receive the lifecycle once.
  */
-export async function bootStory(options: BootStoryOptions): Promise<StoryAPI> {
+export async function bootStory(
+  options: BootStoryOptions,
+  userAgentStylesheet?: HappyDomStyleSheet,
+): Promise<StoryAPI> {
   if (typeof document === 'undefined') {
     return Promise.reject(
       new Error(
@@ -1251,7 +1260,7 @@ export async function bootStory(options: BootStoryOptions): Promise<StoryAPI> {
       );
       installHappyDomFormReset(domWindow, PropertySymbol);
       invalidate = () => doc[PropertySymbol.clearComputedStyleCache]();
-      await honorStylesheetCascade(document, view);
+      await honorStylesheetCascade(document, view, userAgentStylesheet);
       honorStylesheetProperties(happyDom);
       installHeadlessCSSSupports(document, view);
     }

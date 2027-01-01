@@ -24,6 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Packaged play activates buttons through their contents, reflects native form owners and indeterminate checkboxes, and opens or hides native popovers through their invokers (#1238, #1241, #1243, #1244).
+- Packaged inputs keep their sanitized live value across type changes. Dialog submissions distinguish absent and empty values, and submit inputs serialize their direction before their value (#1239, #1245, #1247).
+- Passage formatting preserves whitespace controlled by escaped or commented inline CSS, handles long runs of leading byte order marks, and leaves a passage intact when no stand-ins are available (#1240, #1242, #1246).
+
 - Passage formatting preserves text governed by passage CSS whitespace rules and stays stable when prose wrapping encounters single-line HTML (#1225, #1226).
 - Packaged play normalizes implicit option labels and values, keeps listbox selection in sync, and supports the native `Option` constructor (#1227, #1228, #1233).
 - Packaged forms expose named descendant images and respect effective disabledness in CSS and DOM selectors (#1229, #1232).

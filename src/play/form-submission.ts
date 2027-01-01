@@ -14,6 +14,7 @@ import {
 } from './form-data';
 import { installInputValidity } from './input-validity';
 import { installFormState } from './form-state';
+import { installPopoverActivation } from './popover';
 import { radioGroup } from './radio-group';
 
 type Frame = HappyDom.IBrowserFrame;
@@ -33,7 +34,7 @@ export async function installFormSubmission(
     isConstructing,
     imageCoordinates,
   }: ReturnType<typeof installFormData>,
-): Promise<void> {
+): Promise<HappyDom.CSSStyleSheet> {
   // The public frame.goto() only supports GET. Use the same navigator as
   // HTMLFormElement so POST bodies, redirects and history follow the frame.
   const [
@@ -404,7 +405,9 @@ export async function installFormSubmission(
         dialog.close(
           submitter?.type === 'image'
             ? (imageCoordinates.get(submitter) ?? [0, 0]).join(',')
-            : submitter?.value,
+            : submitter
+              ? (submitter.getAttribute('value') ?? dialog.returnValue)
+              : '',
         );
       }
       return;
@@ -498,7 +501,6 @@ export async function installFormSubmission(
       element[symbols.clearCache]();
     },
   );
-  installInputValidity(view, symbols);
   const validity = view.ValidityState.prototype;
   const valueMissing = Object.getOwnPropertyDescriptor(
     validity,
@@ -553,14 +555,26 @@ export async function installFormSubmission(
         : 'submit';
     },
   });
+  const formDescriptor: PropertyDescriptor = {
+    configurable: true,
+    enumerable: true,
+    get(this: HappyDom.Element) {
+      const form = formOwner(this, symbols);
+      return form instanceof view.HTMLFormElement ? form : null;
+    },
+  };
+  for (const control of [
+    input,
+    button,
+    select,
+    textarea,
+    view.HTMLFieldSetElement.prototype,
+    view.HTMLOutputElement.prototype,
+    view.HTMLObjectElement.prototype,
+  ]) {
+    Object.defineProperty(control, 'form', formDescriptor);
+  }
   for (const control of [input, button, select, textarea]) {
-    Object.defineProperty(control, 'form', {
-      configurable: true,
-      get(this: Control) {
-        const form = formOwner(this, symbols);
-        return form instanceof view.HTMLFormElement ? form : null;
-      },
-    });
     const willValidate = Object.getOwnPropertyDescriptor(
       control,
       'willValidate',
@@ -580,7 +594,7 @@ export async function installFormSubmission(
       return !this.willValidate || this.validity.valid || reportInvalid(this);
     };
   }
-  await installFormState(view, symbols);
+  const popover = installPopoverActivation(view, symbols);
 
   const prototype = view.HTMLFormElement.prototype;
   prototype.checkValidity = function () {
@@ -659,110 +673,176 @@ export async function installFormSubmission(
     control.dispatchEvent(new view.Event('change', { bubbles: true }));
   }
 
+  function activationTarget(
+    node: HappyDom.Node,
+    event: HappyDom.MouseEvent,
+  ): Submitter | undefined {
+    for (let at: HappyDom.Node | null = node; at;) {
+      if (
+        at instanceof view.HTMLButtonElement ||
+        at instanceof view.HTMLInputElement
+      )
+        return at;
+      if (!event.bubbles) return;
+      if (
+        at instanceof view.Element &&
+        (at.localName === 'label' ||
+          at.localName === 'summary' ||
+          ((at.localName === 'a' || at.localName === 'area') &&
+            at.hasAttribute('href')))
+      )
+        return;
+      at =
+        at.parentNode ??
+        (event.composed && at instanceof view.ShadowRoot ? at.host : null);
+    }
+    return undefined;
+  }
+
+  const node = view.Node.prototype;
+  const { dispatchEvent } = node;
+  const clickTargets = new WeakMap<HappyDom.MouseEvent, Submitter>();
+  node.dispatchEvent = function (event) {
+    if (
+      !(event instanceof view.MouseEvent) ||
+      event.type !== 'click' ||
+      event.eventPhase !== EventPhaseEnum.none
+    )
+      return dispatchEvent.call(this, event);
+
+    // Pick the activation target before listeners can move the clicked node.
+    const control = activationTarget(this, event);
+    if (!control) return dispatchEvent.call(this, event);
+    clickTargets.set(event, control);
+    try {
+      return isDisabledControl(control)
+        ? dispatchEvent.call(this, event)
+        : activateClick(this, control, event);
+    } finally {
+      clickTargets.delete(event);
+    }
+  };
+
+  function activateClick(
+    source: HappyDom.Node,
+    control: Submitter,
+    event: HappyDom.MouseEvent,
+  ): boolean {
+    if (control instanceof view.HTMLInputElement && control.type === 'radio') {
+      const wasChecked = control.checked;
+      const previous = radioGroup(control, symbols).find(
+        (radio) => radio.checked,
+      );
+      control.checked = true;
+      const allowed = dispatchEvent.call(source, event);
+      if (!allowed) {
+        if (
+          control.type === 'radio' &&
+          previous &&
+          radioGroup(control, symbols).includes(previous)
+        ) {
+          previous.checked = true;
+        } else {
+          control.checked = false;
+        }
+      } else if (
+        !wasChecked &&
+        control.checked &&
+        control.isConnected &&
+        control.type === 'radio'
+      ) {
+        notifyCheckedness(control);
+      }
+      return allowed;
+    }
+    const checkbox =
+      control instanceof view.HTMLInputElement && control.type === 'checkbox'
+        ? control
+        : undefined;
+    const wasChecked = checkbox?.checked;
+    const wasIndeterminate = checkbox?.indeterminate;
+    if (checkbox) {
+      checkbox.checked = !wasChecked;
+      checkbox.indeterminate = false;
+    }
+
+    const allowed = dispatchEvent.call(source, event);
+    if (!allowed) {
+      if (checkbox?.type === 'checkbox') {
+        checkbox.checked = wasChecked!;
+        checkbox.indeterminate = wasIndeterminate!;
+      } else if (checkbox?.type === 'radio') {
+        checkbox.checked = false;
+      }
+      return false;
+    }
+    if (control.type === 'checkbox' || control.type === 'radio') {
+      if (checkbox?.isConnected) notifyCheckedness(checkbox);
+      return true;
+    }
+    if (isDisabledControl(control)) return true;
+    const form = control.form;
+    if (!form || control.type === 'button') {
+      popover.activate(control, source);
+      return allowed;
+    }
+    const type = control.type; // A click listener can change the control type.
+    if (type === 'reset') {
+      form.reset();
+    } else if (!control.isConnected) {
+      return allowed;
+    } else if (type === 'submit') {
+      form.requestSubmit(control);
+    } else if (type === 'image') {
+      const { left, top } = control.getBoundingClientRect();
+      const { offsetX, offsetY, clientX, clientY } = event;
+      const hasClientPosition = clientX !== 0 || clientY !== 0;
+      const previous = imageCoordinates.get(control);
+      imageCoordinates.set(control, [
+        Math.max(
+          0,
+          Math.trunc(offsetX || (hasClientPosition ? clientX - left : 0)),
+        ),
+        Math.max(
+          0,
+          Math.trunc(offsetY || (hasClientPosition ? clientY - top : 0)),
+        ),
+      ]);
+      try {
+        form.requestSubmit(control);
+      } finally {
+        if (previous) imageCoordinates.set(control, previous);
+        else imageCoordinates.delete(control);
+      }
+    }
+    return allowed;
+  }
+
+  // Bypass Happy DOM's input and button defaults. Every click now uses the
+  // same activation path, including a click that starts on a button child.
   const element = view.HTMLElement.prototype;
   for (const control of [button, input]) {
+    control.dispatchEvent = node.dispatchEvent;
     control.click = function (this: Submitter) {
       if (!isDisabledControl(this)) element.click.call(this);
     };
-
-    const { dispatchEvent } = control;
-    control.dispatchEvent = function (this: Submitter, event) {
-      if (
-        event.type !== 'click' ||
-        event.eventPhase !== EventPhaseEnum.none ||
-        !(event instanceof view.MouseEvent)
-      )
-        return dispatchEvent.call(this, event);
-
-      // Synthetic dispatch still delivers the event to disabled controls.
-      // Handle the submit controls' activation ourselves, after listeners.
-      if (isDisabledControl(this))
-        return element.dispatchEvent.call(this, event);
-      if (this instanceof view.HTMLInputElement && this.type === 'radio') {
-        const wasChecked = this.checked;
-        const previous = radioGroup(this, symbols).find(
-          (radio) => radio.checked,
-        );
-        this.checked = true;
-        const allowed = element.dispatchEvent.call(this, event);
-        if (!allowed) {
-          if (
-            this.type === 'radio' &&
-            previous &&
-            radioGroup(this, symbols).includes(previous)
-          ) {
-            previous.checked = true;
-          } else {
-            this.checked = false;
-          }
-        } else if (
-          !wasChecked &&
-          this.checked &&
-          this.isConnected &&
-          this.type === 'radio'
-        ) {
-          notifyCheckedness(this);
-        }
-        return allowed;
-      }
-      const checkbox =
-        this instanceof view.HTMLInputElement && this.type === 'checkbox'
-          ? this
-          : undefined;
-      const wasChecked = checkbox?.checked;
-      const wasIndeterminate = checkbox?.indeterminate;
-      if (checkbox) {
-        checkbox.checked = !wasChecked;
-        checkbox.indeterminate = false;
-      }
-
-      const allowed = element.dispatchEvent.call(this, event);
-      if (!allowed) {
-        if (checkbox?.type === 'checkbox') {
-          checkbox.checked = wasChecked!;
-          checkbox.indeterminate = wasIndeterminate!;
-        } else if (checkbox?.type === 'radio') {
-          checkbox.checked = false;
-        }
-        return false;
-      }
-      if (this.type === 'checkbox' || this.type === 'radio') {
-        if (checkbox?.isConnected) notifyCheckedness(checkbox);
-        return true;
-      }
-      if (isDisabledControl(this)) return true;
-      const form = this.form;
-      if (!form) return allowed;
-      const type = this.type; // A click listener can change the control type.
-      if (type === 'reset') {
-        form.reset();
-      } else if (!this.isConnected) {
-        return allowed;
-      } else if (type === 'submit') {
-        form.requestSubmit(this);
-      } else if (type === 'image') {
-        const { left, top } = this.getBoundingClientRect();
-        const { offsetX, offsetY, clientX, clientY } = event;
-        const hasClientPosition = clientX !== 0 || clientY !== 0;
-        const previous = imageCoordinates.get(this);
-        imageCoordinates.set(this, [
-          Math.max(
-            0,
-            Math.trunc(offsetX || (hasClientPosition ? clientX - left : 0)),
-          ),
-          Math.max(
-            0,
-            Math.trunc(offsetY || (hasClientPosition ? clientY - top : 0)),
-          ),
-        ]);
-        try {
-          form.requestSubmit(this);
-        } finally {
-          if (previous) imageCoordinates.set(this, previous);
-          else imageCoordinates.delete(this);
-        }
-      }
-      return allowed;
-    };
   }
+
+  const label = view.HTMLLabelElement.prototype;
+  const dispatchLabel = label.dispatchEvent;
+  label.dispatchEvent = function (event) {
+    // Happy DOM forwards clicks from button descendants back to the button.
+    // The original click already activates that button.
+    if (
+      event instanceof view.MouseEvent &&
+      clickTargets.get(event) === this.control
+    )
+      return dispatchEvent.call(this, event);
+    return dispatchLabel.call(this, event);
+  };
+
+  // Length validity wraps input dispatch and form-state tracking wraps value setters.
+  await installInputValidity(view, symbols);
+  await installFormState(view, symbols, popover.isOpen);
+  return popover.stylesheet;
 }

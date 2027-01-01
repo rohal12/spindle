@@ -38,6 +38,255 @@ const html = storyHtml({
 });
 
 describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
+  it('activates the clicked button once after listeners run (#1238)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        Start:
+          '<form><label><button><span>Continue</span></button></label></form>',
+        StoryInit: `{do}Story.on('passagerender', (_, element) => {
+          const form = element.querySelector('form');
+          const button = form.querySelector('button');
+          const child = button.querySelector('span');
+          const result = [];
+          form.addEventListener('click', event => result.push(event.target.localName));
+          form.addEventListener('submit', event => {
+            result.push(event.submitter === button);
+            event.preventDefault();
+          });
+          child.click();
+          form.addEventListener('click', event => event.preventDefault(), { once: true });
+          child.click();
+          child.addEventListener('click', event => event.stopPropagation(), { once: true });
+          child.click();
+          button.disabled = true;
+          child.click();
+          button.disabled = false;
+          child.addEventListener('click', () => child.remove(), { once: true });
+          child.click();
+          Story.set('result', result);
+        });{/do}`,
+      }),
+    });
+    try {
+      expect(await session.get(['result'])).toEqual({
+        result: ['span', true, 'span', true, 'span', 'span', true],
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('sanitizes live input values on a type change and keeps their defaults (#1239)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        Start: '<form><input value="authored"><input value="pristine"></form>',
+        StoryInit: `{do}Story.on('passagerender', (_, element) => {
+          const form = element.querySelector('form');
+          const [edited, clean] = form.querySelectorAll('input');
+          edited.value = 'edited';
+          const result = [];
+          for (const input of [edited, clean]) {
+            input.type = 'number';
+            const number = input.value;
+            input.removeAttribute('type');
+            result.push([number, input.value, input.defaultValue]);
+          }
+          clean.defaultValue = 'new default';
+          result.push([edited.value, clean.value]);
+          form.reset();
+          result.push([edited.value, clean.value]);
+          edited.value = '12';
+          edited.type = 'number';
+          edited.type = 'text';
+          result.push(edited.value);
+          const detached = document.createElement('input');
+          detached.defaultValue = 'not numeric';
+          detached.setAttribute('type', 'range');
+          detached.max = '200';
+          detached.type = 'text';
+          result.push([detached.value, detached.defaultValue]);
+          Story.set('result', result);
+        });{/do}`,
+      }),
+    });
+    try {
+      expect(await session.get(['result'])).toEqual({
+        result: [
+          ['', '', 'authored'],
+          ['', '', 'pristine'],
+          ['', 'new default'],
+          ['authored', 'new default'],
+          '12',
+          ['50', 'not numeric'],
+        ],
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('uses explicit form owners for fieldsets, outputs and objects (#1241)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        Start: `<form id="first">
+          <fieldset form="second" name="group"></fieldset>
+          <output form="second" name="score">0</output>
+          <object form="second" name="asset"></object>
+        </form><form id="second"></form>`,
+        StoryInit: `{do}Story.on('passagerender', (_, element) => {
+          const [first, second] = element.querySelectorAll('form');
+          const controls = [...first.querySelectorAll('[form]')];
+          const read = () => controls.map(control => control.form?.id ?? null);
+          const result = [read(), Array.from(second.elements, control => control.name)];
+          second.id = 'renamed';
+          result.push(read());
+          for (const control of controls) control.removeAttribute('form');
+          result.push(read());
+          Story.set('result', result);
+        });{/do}`,
+      }),
+    });
+    try {
+      expect(await session.get(['result'])).toEqual({
+        result: [
+          ['second', 'second', 'second'],
+          ['group', 'score', 'asset'],
+          [null, null, null],
+          ['first', 'first', 'first'],
+        ],
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('observes native popovers only when displayed and updates their selectors (#1243)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '',
+        Start: `<button type="button" popovertarget="hint"><span>Hint</span></button>
+          <div id="hint" popover>Hidden answer</div>
+          <div id="shown" popover style="display: block">Author override</div>
+          <span id="indicator">Popover opened</span>
+          <style>
+          #indicator { display: none }
+          #hint:popover-open ~ #indicator { display: inline }
+          </style>
+          {button "Toggle hint"}{do}document.querySelector('button[popovertarget] span').click();{/do}{/button}`,
+      }),
+    });
+    try {
+      const initial = await session.observe();
+      expect(initial.text).toContain('Author override');
+      expect(initial.text).not.toContain('Hidden answer');
+      expect(initial.text).not.toContain('Popover opened');
+      const toggle = initial.actions.find(
+        ({ label }) => label === 'Toggle hint',
+      )!;
+      const opened = await session.step(toggle.id);
+      expect(opened.text).toContain('Hidden answer');
+      expect(opened.text).toContain('Popover opened');
+      const closed = await session.step(toggle.id);
+      expect(closed.text).not.toContain('Hidden answer');
+      expect(closed.text).not.toContain('Popover opened');
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('keeps nested and manual popovers visible until their own close conditions', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        Start: `<button type="button" popovertarget="first">First</button>
+          <button type="button" popovertarget="second">Second</button>
+          <button type="button" popovertarget="manual">Manual</button>
+          <div id="first" popover>First hint
+            <button type="button" popovertarget="nested">Nested</button>
+          </div>
+          <div id="nested" popover>Nested hint</div>
+          <div id="second" popover>Second hint</div>
+          <div id="manual" popover="manual">Manual hint</div>
+          <dialog open popover>Open dialog</dialog>`,
+        StoryInit: `{do}Story.on('passagerender', (_, element) => {
+          const click = id => element.querySelector('[popovertarget="' + id + '"]').click();
+          const read = () => [...element.querySelectorAll(':popover-open')].map(popover => popover.id);
+          click('manual');
+          click('first');
+          click('nested');
+          const result = [read()];
+          element.querySelector('#first').setAttribute('popover', 'AUTO');
+          result.push(read());
+          click('second');
+          result.push(read());
+          Story.set('result', result);
+        });{/do}`,
+      }),
+    });
+    try {
+      expect(await session.get(['result'])).toEqual({
+        result: [
+          ['first', 'nested', 'manual'],
+          ['first', 'nested', 'manual'],
+          ['second', 'manual'],
+        ],
+      });
+      const { text } = await session.observe();
+      expect(text).toContain('Second hint');
+      expect(text).toContain('Manual hint');
+      expect(text).toContain('Open dialog');
+      expect(text).not.toContain('First hint');
+      expect(text).not.toContain('Nested hint');
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('refreshes indeterminate checkboxes in selectors and observations (#1244)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        Start: `<input type="checkbox" id="check"><span id="mixed">Mixed selection</span>
+          <style>
+          #mixed { display: none }
+          #check:indeterminate + #mixed { display: inline }
+          </style>
+          {button "Mix"}{do}
+            const checkbox = document.getElementById('check');
+            const before = checkbox.matches(':indeterminate');
+            checkbox.indeterminate = true;
+            Story.set('result', [before, checkbox.matches(':indeterminate'),
+              document.querySelector(':indeterminate') === checkbox]);
+          {/do}{/button}
+          {button "Clear"}{do}document.getElementById('check').click();{/do}{/button}`,
+      }),
+    });
+    try {
+      const initial = await session.observe();
+      expect(initial.text).not.toContain('Mixed selection');
+      const mix = initial.actions.find(({ label }) => label === 'Mix')!;
+      const clear = initial.actions.find(({ label }) => label === 'Clear')!;
+      expect((await session.step(mix.id)).text).toContain('Mixed selection');
+      expect(await session.get(['result'])).toEqual({
+        result: [false, true, true],
+      });
+      expect((await session.step(clear.id)).text).not.toContain(
+        'Mixed selection',
+      );
+    } finally {
+      await session.close();
+    }
+  });
+
   it('uses browser option text, selectedness and construction (#1227, #1228, #1233)', async () => {
     const session = await openPlaySession({
       trusted: true,
@@ -1906,7 +2155,7 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
     }
   });
 
-  it('generates ordered direction and encoding entries before formdata (#1114)', async () => {
+  it('generates ordered direction and encoding entries before formdata (#1114, #1247)', async () => {
     const session = await openPlaySession({
       trusted: true,
       html: storyHtml({
@@ -1914,7 +2163,7 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
         StoryInit: `{do}Story.on('passagerender', (name, element) => {
           const form = element.querySelector('form');
           form.addEventListener('formdata', ({ formData }) => Story.set('result', [...formData]));
-          new FormData(form);
+          new FormData(form, form.querySelector('[type=submit]'));
         });{/do}`,
         Start: `<form>
           <input type="hidden" name="_CHARSET_" value="authored">
@@ -1925,6 +2174,7 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           <input dir="auto" name="latin" dirname="latin.dir" value="hello שלום">
           <input disabled name="disabled" dirname="disabled.dir">
           <input type="number" name="number" value="123" dirname="number.dir">
+          <input type="submit" name="go" value="Go" dir="rtl" dirname="go.dir">
         </form>`,
       }),
     });
@@ -1942,6 +2192,8 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           ['latin', 'hello שלום'],
           ['latin.dir', 'ltr'],
           ['number', '123'],
+          ['go.dir', 'rtl'],
+          ['go', 'Go'],
         ],
       });
     } finally {
@@ -2427,12 +2679,14 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
     }
   });
 
-  it('closes dialogs with the image submitter coordinates (#1153)', async () => {
+  it('closes dialogs with the submitter value or image coordinates (#1153, #1245)', async () => {
     const session = await openPlaySession({
       trusted: true,
       html: storyHtml({
         StoryVariables: '$result = []',
-        Start: `<dialog><form method="dialog"><input type="image" name="go"></form></dialog>`,
+        Start: `<dialog><form method="dialog"><input type="image" name="go">
+          <button>Keep</button><input type="submit"><button value="">Clear</button>
+          </form></dialog>`,
         StoryInit: `{do}Story.on('passagerender', (name, element) => {
           const dialog = element.querySelector('dialog');
           const image = dialog.querySelector('input');
@@ -2441,13 +2695,33 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           const first = [dialog.open, dialog.returnValue];
           dialog.show();
           image.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: 4, clientY: 8 }));
-          Story.set('result', [first, dialog.open, dialog.returnValue]);
+          const form = image.form;
+          const result = [first, dialog.open, dialog.returnValue];
+          for (const submitter of form.querySelectorAll('button, input[type=submit]')) {
+            dialog.returnValue = 'previous';
+            dialog.show();
+            submitter.click();
+            result.push([dialog.open, dialog.returnValue]);
+          }
+          dialog.returnValue = 'previous';
+          dialog.show();
+          form.requestSubmit();
+          result.push([dialog.open, dialog.returnValue]);
+          Story.set('result', result);
         });{/do}`,
       }),
     });
     try {
       expect(await session.get(['result'])).toEqual({
-        result: [[false, '0,0'], false, '4,8'],
+        result: [
+          [false, '0,0'],
+          false,
+          '4,8',
+          [false, 'previous'],
+          [false, 'previous'],
+          [false, ''],
+          [false, ''],
+        ],
       });
     } finally {
       await session.close();
