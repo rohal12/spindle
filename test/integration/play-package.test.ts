@@ -91,6 +91,90 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
     }
   });
 
+  it('revalidates a popover after beforetoggle listeners change it (#1251)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        Start:
+          '<div id="first" popover></div><div id="next" popover></div><dialog popover="manual"></dialog>',
+        StoryInit: `{do}Story.on('passagerender', (_, element) => {
+          const first = element.querySelector('#first');
+          const next = element.querySelector('#next');
+          const result = [];
+          const read = callback => {
+            try { result.push(callback()); }
+            catch (error) { result.push(error.name); }
+          };
+          const detached = document.createElement('div');
+          detached.popover = 'auto';
+          read(() => { detached.hidePopover(); return 'hidden'; });
+          read(() => detached.togglePopover(false));
+          read(() => first.togglePopover(0));
+          first.addEventListener('beforetoggle', () => {
+            read(() => first.showPopover());
+            first.popover = 'manual';
+          }, { once: true });
+          read(() => first.togglePopover(true));
+          first.hidePopover();
+          first.popover = 'auto';
+          first.showPopover();
+          first.addEventListener('beforetoggle', () => {
+            const third = document.createElement('div');
+            third.popover = 'auto';
+            element.append(third);
+            read(() => third.togglePopover(true));
+            next.remove();
+          }, { once: true });
+          read(() => next.togglePopover(true));
+          result.push(first.matches(':popover-open'), next.matches(':popover-open'));
+          element.append(next);
+          next.addEventListener('beforetoggle', () => next.removeAttribute('popover'), { once: true });
+          read(() => next.togglePopover(true));
+          result.push(next.matches(':popover-open'));
+          first.showPopover();
+          first.addEventListener('beforetoggle', () => first.removeAttribute('popover'), { once: true });
+          read(() => first.togglePopover(false));
+          result.push(first.matches(':popover-open'));
+          const dialog = element.querySelector('dialog');
+          dialog.show();
+          read(() => dialog.togglePopover(true));
+          dialog.hidePopover();
+          dialog.close();
+          dialog.showModal();
+          read(() => dialog.togglePopover(true));
+          dialog.close();
+          read(() => dialog.togglePopover(true));
+          Story.set('result', result);
+        });{/do}`,
+      }),
+    });
+    try {
+      expect(await session.get(['result'])).toEqual({
+        result: [
+          'hidden',
+          'InvalidStateError',
+          false,
+          'InvalidStateError',
+          true,
+          'InvalidStateError',
+          'InvalidStateError',
+          false,
+          false,
+          'NotSupportedError',
+          false,
+          'NotSupportedError',
+          false,
+          true,
+          'InvalidStateError',
+          true,
+        ],
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
   it('restores empty dropdowns when options become available (#1252)', async () => {
     const session = await openPlaySession({
       trusted: true,

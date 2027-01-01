@@ -44,6 +44,21 @@ export function installPopoverActivation(
   );
 
   const prototype = view.HTMLElement.prototype;
+  const modalDialogs = new WeakSet<HappyDom.HTMLDialogElement>();
+  const dialogPrototype = view.HTMLDialogElement.prototype;
+  const showModal = dialogPrototype.showModal;
+  dialogPrototype.showModal = function () {
+    if (!this.open) modalDialogs.add(this);
+    showModal.call(this);
+  };
+  afterControlAttributeChange(dialogPrototype, symbols, (dialog, attribute) => {
+    if (
+      attribute.namespaceURI === null &&
+      attribute.localName === 'open' &&
+      !dialog.open
+    )
+      modalDialogs.delete(dialog);
+  });
   class ToggleEvent extends view.Event {
     readonly oldState: string;
     readonly newState: string;
@@ -76,13 +91,17 @@ export function installPopoverActivation(
     { oldState: ToggleState; newState: ToggleState; source: PopoverSource }
   >();
   const dispatching = new WeakSet<HappyDom.HTMLElement>();
+  const dispatchingDocuments = new WeakSet<HappyDom.Document>();
   function beforeToggle(
     element: HappyDom.HTMLElement,
     newState: ToggleState,
     source: PopoverSource,
   ) {
     if (dispatching.has(element)) return true;
+    const document = element.ownerDocument;
+    const alreadyDispatching = dispatchingDocuments.has(document);
     dispatching.add(element);
+    dispatchingDocuments.add(document);
     try {
       return element.dispatchEvent(
         new ToggleEvent('beforetoggle', {
@@ -94,6 +113,7 @@ export function installPopoverActivation(
       );
     } finally {
       dispatching.delete(element);
+      if (!alreadyDispatching) dispatchingDocuments.delete(document);
     }
   }
   function queueToggle(
@@ -219,22 +239,45 @@ export function installPopoverActivation(
     }
   }
 
-  function canShow(element: HappyDom.HTMLElement) {
-    return (
-      element.isConnected &&
-      !(element instanceof view.HTMLDialogElement && element.open)
-    );
+  function requirePopover(element: HappyDom.HTMLElement) {
+    if (!element.hasAttribute('popover'))
+      throw new view.DOMException(
+        'The element has no popover attribute',
+        'NotSupportedError',
+      );
   }
-  function show(element: HappyDom.HTMLElement, source: PopoverSource) {
-    if (!canShow(element) || open.has(element)) return;
-    const mode = popoverMode(element.getAttribute('popover'));
-    if (!mode || !beforeToggle(element, 'open', source)) return;
+  function availableMode(element: HappyDom.HTMLElement, scripted: boolean) {
+    if (scripted) requirePopover(element);
     if (
-      !canShow(element) ||
-      open.has(element) ||
-      mode !== popoverMode(element.getAttribute('popover'))
+      element.isConnected &&
+      !(element instanceof view.HTMLDialogElement && modalDialogs.has(element))
     )
+      return popoverMode(element.getAttribute('popover'));
+    if (scripted)
+      throw new view.DOMException(
+        'The popover cannot be shown in its current state',
+        'InvalidStateError',
+      );
+    return null;
+  }
+  function show(
+    element: HappyDom.HTMLElement,
+    source: PopoverSource,
+    scripted = false,
+  ) {
+    if (!availableMode(element, scripted) || open.has(element)) return;
+    if (dispatchingDocuments.has(element.ownerDocument)) {
+      if (scripted)
+        throw new view.DOMException(
+          'A popover is already changing state',
+          'InvalidStateError',
+        );
       return;
+    }
+    if (!beforeToggle(element, 'open', source)) return;
+    const mode = availableMode(element, scripted);
+    if (!mode) return;
+
     if (mode === 'auto' || mode === 'hint') {
       const document = element.ownerDocument;
       let stack = stacks.get(document);
@@ -251,6 +294,15 @@ export function installPopoverActivation(
           break;
       }
       hideAfter(list, ancestor);
+      // Closing another popover can run story code that changes this one.
+      if (availableMode(element, scripted) !== mode) {
+        if (scripted)
+          throw new view.DOMException(
+            'The popover mode changed while opening',
+            'InvalidStateError',
+          );
+        return;
+      }
       list.push({ element, source });
     }
     open.add(element);
@@ -258,26 +310,31 @@ export function installPopoverActivation(
     queueToggle(element, 'open', source);
   }
 
+  function checkSource(source: PopoverSource) {
+    if (source !== null && !(source instanceof view.HTMLElement))
+      throw new view.TypeError('The popover source must be an HTMLElement');
+  }
+
+  function hideScripted(element: HappyDom.HTMLElement, source?: PopoverSource) {
+    requirePopover(element);
+    close(element, source);
+    requirePopover(element);
+  }
+
   function toggle(
     element: HappyDom.HTMLElement,
     force: boolean | undefined,
     source: PopoverSource = null,
   ) {
-    if (source !== null && !(source instanceof view.HTMLElement))
-      throw new view.TypeError('The popover source must be an HTMLElement');
-    if (!element.hasAttribute('popover'))
+    checkSource(source);
+    requirePopover(element);
+    if (!element.isConnected)
       throw new view.DOMException(
-        'The element has no popover attribute',
-        'NotSupportedError',
+        'The popover is disconnected',
+        'InvalidStateError',
       );
-    if (force ?? !open.has(element)) {
-      if (!canShow(element))
-        throw new view.DOMException(
-          'The popover cannot be shown in its current state',
-          'InvalidStateError',
-        );
-      show(element, source);
-    } else close(element, source);
+    if (force ?? !open.has(element)) show(element, source, true);
+    else hideScripted(element, source);
     return open.has(element);
   }
 
@@ -286,25 +343,33 @@ export function installPopoverActivation(
       configurable: true,
       writable: true,
       value(this: HappyDom.HTMLElement, options?: PopoverOptions) {
-        toggle(this, true, options?.source);
+        const source = options?.source ?? null;
+        checkSource(source);
+        show(this, source, true);
       },
     },
     hidePopover: {
       configurable: true,
       writable: true,
       value(this: HappyDom.HTMLElement) {
-        toggle(this, false);
+        hideScripted(this);
       },
     },
     togglePopover: {
       configurable: true,
       writable: true,
       value(this: HappyDom.HTMLElement, options?: boolean | ToggleOptions) {
-        const force = typeof options === 'boolean' ? options : options?.force;
+        const settings =
+          options == null ||
+          typeof options === 'object' ||
+          typeof options === 'function'
+            ? (options as ToggleOptions | null | undefined)
+            : { force: Boolean(options) };
+        const force = settings?.force;
         return toggle(
           this,
           force === undefined ? undefined : Boolean(force),
-          typeof options === 'object' ? options?.source : null,
+          settings?.source,
         );
       },
     },

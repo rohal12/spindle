@@ -373,27 +373,33 @@ it.each(['indexeddb', 'localstorage'])(
             backend: storage.backend,
           };
         });
-      expect(await readStorage(first)).toEqual({
+      const filled = {
         slots,
         count: slots.length,
         backend,
-      });
+      };
+      // The other renderer can receive the last localStorage changes after
+      // the writing tab's save promises have resolved.
+      await expect.poll(() => readStorage(first)).toEqual(filled);
+      await expect.poll(() => readStorage(second)).toEqual(filled);
       await Promise.all([
         first.evaluate(() => window.Story.save('shared-0')),
         second.evaluate(() => window.Story.deleteSave('shared-0')),
       ]);
-      const afterRace = await readStorage(first);
-      expect(afterRace.count).toBe(afterRace.slots.length);
+      await expect
+        .poll(async () => {
+          const { count, slots } = await readStorage(first);
+          return count - slots.length;
+        })
+        .toBe(0);
       await first.evaluate(
         (names) =>
           Promise.all(names.map((name) => window.Story.deleteSave(name))),
         slots,
       );
-      expect(await readStorage(second)).toEqual({
-        slots: [],
-        count: 0,
-        backend,
-      });
+      const empty = { slots: [], count: 0, backend };
+      expect(await readStorage(first)).toEqual(empty);
+      await expect.poll(() => readStorage(second)).toEqual(empty);
     } finally {
       await isolated.close();
     }
