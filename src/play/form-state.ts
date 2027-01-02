@@ -40,7 +40,10 @@ export function invalidateFormState(
 export async function installFormState(
   view: HappyDom.BrowserWindow,
   symbols: Symbols,
-  isPopoverOpen: (element: HappyDom.Element) => boolean,
+  topLayer: {
+    isOpen: (element: HappyDom.Element) => boolean;
+    isModal: (element: HappyDom.Element) => boolean;
+  },
 ) {
   const { default: SelectorItem } =
     await import('happy-dom/lib/query-selector/SelectorItem.js');
@@ -69,7 +72,9 @@ export async function installFormState(
     ignoreErrors,
   ) {
     if (pseudo.name === 'popover-open' && !pseudo.arguments)
-      return isPopoverOpen(element) ? { priorityWeight: 10 } : null;
+      return topLayer.isOpen(element) ? { priorityWeight: 10 } : null;
+    if (pseudo.name === 'modal' && !pseudo.arguments)
+      return topLayer.isModal(element) ? { priorityWeight: 10 } : null;
     if (pseudo.name === 'indeterminate' && !pseudo.arguments) {
       const mixed =
         element instanceof view.HTMLInputElement

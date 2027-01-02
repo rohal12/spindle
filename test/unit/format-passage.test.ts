@@ -416,6 +416,21 @@ describe('formatPassage', () => {
     expect(await fmt(expected)).toBe(expected);
   });
 
+  it.each([
+    '"alpha\nbeta"',
+    '"alpha  \n\tbeta {$value}\n"',
+    '\'alpha\n"beta"\'',
+  ])(
+    'preserves the multiline HTML attribute %j inside a macro (#1280)',
+    async (value) => {
+      const source = `{if true}\n<br\n  title=${value}>\nHello\n{/if}\n`;
+      const output = await fmt(source);
+      expect(output).toContain(`\n  <br title=${value}`);
+      expect(await fmt(output)).toBe(output);
+      expect(await formatPassage(source)).toContain(`title=${value}`);
+    },
+  );
+
   it('uses a macro closer on an HTML closing line to dedent subsequent prose', async () => {
     const input = '{if true}\n<div>a\n b</div>{/if}\n  After macro\n';
     const expected = '{if true}\n<div>a\n b</div>{/if}\nAfter macro\n';
