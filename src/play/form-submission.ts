@@ -656,7 +656,7 @@ export async function installFormSubmission(
       return !this.willValidate || this.validity.valid || reportInvalid(this);
     };
   }
-  const popover = installPopoverActivation(view, symbols);
+  const popover = await installPopoverActivation(view, symbols);
 
   const prototype = view.HTMLFormElement.prototype;
   prototype.checkValidity = function () {
@@ -909,9 +909,9 @@ export async function installFormSubmission(
           if (target === this) break;
           if (
             target === control ||
-            (target instanceof view.HTMLElement &&
+            (target instanceof view.Element &&
               unshadowForm(target).matches(
-                'a[href], audio[controls], button, details, embed, iframe, img[usemap], input:not([type="hidden"]), label, select, textarea, video[controls]',
+                'a[href], a[xlink\\:href], audio[controls], button, details, embed, iframe, img[usemap], input:not([type="hidden"]), label, select, textarea, video[controls]',
               ))
           )
             return dispatchEvent.call(this, event);

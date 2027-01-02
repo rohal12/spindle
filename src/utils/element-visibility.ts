@@ -336,9 +336,10 @@ function isAuthoredInert(el: Element): boolean {
   );
 }
 
-export function hasInertAncestor(el: Element): boolean {
+export function hasInertAncestor(el: Element, root?: Element): boolean {
   for (let at: Element | null = el; at; at = composedParent(at)) {
     if (isAuthoredInert(at)) return true;
+    if (at === root) break;
   }
   return false;
 }

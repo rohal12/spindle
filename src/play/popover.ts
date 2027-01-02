@@ -25,6 +25,7 @@ const popoverCommands = new Set([
 const dialogCommands = new Set(['show-modal', 'close', 'request-close']);
 type PopoverSource = HappyDom.HTMLElement | null;
 type Dialog = HappyDom.HTMLDialogElement;
+type FocusTarget = HappyDom.HTMLElement | HappyDom.SVGElement;
 type ToggleState = 'open' | 'closed';
 type PopoverOptions = { source?: PopoverSource };
 type ToggleOptions = PopoverOptions & { force?: boolean };
@@ -57,10 +58,12 @@ function popoverMode(value: string | null) {
   }
 }
 
-export function installPopoverActivation(
+export async function installPopoverActivation(
   view: HappyDom.BrowserWindow,
   symbols: typeof HappyDom.PropertySymbol,
 ) {
+  const { default: HTMLElementUtility } =
+    await import('happy-dom/lib/nodes/html-element/HTMLElementUtility.js');
   const open = new WeakSet<HappyDom.Element>();
   const previousFocus = new WeakMap<
     HappyDom.HTMLElement,
@@ -90,7 +93,17 @@ export function installPopoverActivation(
 
   const prototype = view.HTMLElement.prototype;
   const modalDialogs = new WeakMap<HappyDom.Document, Dialog[]>();
-  const dialogFocus = new WeakMap<Dialog, HappyDom.HTMLElement>();
+  const dialogFocus = new WeakMap<Dialog, FocusTarget>();
+  function topModal(element: HappyDom.Element) {
+    const stack = modalDialogs.get(element[symbols.ownerDocument]);
+    return stack?.[stack.length - 1];
+  }
+  const blockedByModal = (element: FocusTarget, modal: Dialog) =>
+    !containsComposed(modal, element) ||
+    hasInertAncestor(
+      element as unknown as Element,
+      modal as unknown as Element,
+    );
   const isModal = (element: HappyDom.Element) =>
     element instanceof view.HTMLDialogElement &&
     (modalDialogs.get(element[symbols.ownerDocument])?.includes(element) ??
@@ -118,15 +131,23 @@ export function installPopoverActivation(
     )
       forgetDialog(dialog);
   });
-  for (const element of [prototype, view.SVGElement.prototype]) {
-    const focus = element.focus;
-    element.focus = function (
-      this: HappyDom.HTMLElement | HappyDom.SVGElement,
-    ) {
-      const stack = modalDialogs.get(this[symbols.ownerDocument]);
-      const modal = stack?.[stack.length - 1];
-      if (!modal || containsComposed(modal, this)) focus.call(this);
-    };
+  const nativeInert: unknown = Reflect.get(HTMLElementUtility, 'isInert');
+  if (typeof nativeInert === 'function') {
+    // A top-layer modal escapes inertness inherited from outside the dialog.
+    Reflect.set(HTMLElementUtility, 'isInert', (element: FocusTarget) => {
+      const modal = topModal(element);
+      return modal
+        ? blockedByModal(element, modal)
+        : nativeInert.call(HTMLElementUtility, element);
+    });
+  } else {
+    for (const element of [prototype, view.SVGElement.prototype]) {
+      const focus = element.focus;
+      element.focus = function (this: FocusTarget) {
+        const modal = topModal(this);
+        if (!modal || !blockedByModal(this, modal)) focus.call(this);
+      };
+    }
   }
   class ToggleEvent extends view.Event {
     readonly oldState: string;
@@ -246,28 +267,33 @@ export function installPopoverActivation(
   >();
   const dispatching = new WeakSet<HappyDom.HTMLElement>();
   const dispatchingDocuments = new WeakSet<HappyDom.Document>();
-  const canFocus = (element: HappyDom.HTMLElement) => {
+  const canFocus = (element: FocusTarget) => {
     const raw = unshadowForm(element);
-    const dom = raw as unknown as HTMLElement;
+    const dom = raw as unknown as Element;
+    const modal = topModal(raw);
     return (
       raw.isConnected &&
       (raw instanceof view.HTMLDialogElement ||
         raw.matches(FOCUSABLE_SELECTOR)) &&
       !raw.matches(':disabled') &&
-      !hasInertAncestor(dom) &&
+      !(modal ? blockedByModal(raw, modal) : hasInertAncestor(dom)) &&
       isRendered(dom)
     );
   };
   function focusOnOpen(element: HappyDom.HTMLElement) {
     const raw = unshadowForm(element);
     const dialog = raw instanceof view.HTMLDialogElement;
-    let first: HappyDom.HTMLElement | undefined;
-    let autofocus =
+    let first: FocusTarget | undefined;
+    let autofocus: FocusTarget | undefined =
       raw.hasAttribute('autofocus') && canFocus(raw) ? raw : undefined;
     if (!autofocus) {
       for (const child of composedElements(raw as unknown as Element)) {
-        const candidate = child as unknown as HappyDom.HTMLElement;
-        if (!(candidate instanceof view.HTMLElement)) continue;
+        const candidate = child as unknown as FocusTarget;
+        if (
+          !(candidate instanceof view.HTMLElement) &&
+          !(candidate instanceof view.SVGElement)
+        )
+          continue;
         const preferred = unshadowForm(candidate).hasAttribute('autofocus');
         if ((preferred || (dialog && !first)) && canFocus(candidate)) {
           first ??= candidate;
@@ -278,8 +304,13 @@ export function installPopoverActivation(
         }
       }
     }
-    const target = autofocus ?? (dialog ? (first ?? raw) : undefined);
-    if (target) unshadowForm(target).focus();
+    const target = autofocus ?? first;
+    if (target) {
+      unshadowForm(target).focus();
+    } else if (dialog && raw.isConnected) {
+      if (canFocus(raw)) raw.focus();
+      else raw[symbols.ownerDocument][symbols.activeElement]?.blur();
+    }
   }
   function beforeToggle(
     element: HappyDom.HTMLElement,
@@ -337,7 +368,7 @@ export function installPopoverActivation(
     if (modal && (!dialog.isConnected || open.has(dialog))) return;
     const document = dialog[symbols.ownerDocument];
     const active = document[symbols.activeElement];
-    if (active instanceof view.HTMLElement) dialogFocus.set(dialog, active);
+    if (active) dialogFocus.set(dialog, active);
     dialog.open = true;
     if (modal) {
       let stack = modalDialogs.get(document);
@@ -364,19 +395,19 @@ export function installPopoverActivation(
     if (!dialog.open) return;
     const document = dialog[symbols.ownerDocument];
     const previous = dialogFocus.get(dialog);
-    const restore =
-      isModal(dialog) ||
-      containsComposed(dialog, document[symbols.activeElement]);
+    const active = document[symbols.activeElement];
+    const focusInside = containsComposed(dialog, active);
+    const restore = isModal(dialog) || focusInside;
     dialog.open = false;
     if (value !== undefined) dialog.returnValue = value;
     queueToggle(dialog, 'closed', source);
     view.setTimeout(() => dialog.dispatchEvent(new view.Event('close')), 0);
-    if (
-      restore &&
-      previous?.[symbols.ownerDocument] === document &&
-      canFocus(previous)
-    )
-      unshadowForm(previous).focus();
+    if (restore && previous) {
+      if (previous[symbols.ownerDocument] === document && canFocus(previous))
+        unshadowForm(previous).focus();
+    } else if (active && focusInside) {
+      unshadowForm(active).blur();
+    }
   }
   function requestDialogClose(
     dialog: Dialog,

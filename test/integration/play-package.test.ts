@@ -66,6 +66,7 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
         StoryVariables: '$result = []',
         Start:
           '<button id="opener">Open</button><button id="outside">Outside</button>' +
+          '<svg><a id="svg-opener" href="#open"><text>Open</text></a></svg>' +
           '<dialog><input id="first"><input id="preferred" autofocus></dialog>' +
           '<dialog id="empty">Empty</dialog>',
         StoryInit: `{do}Story.on('passagerender', (_, element) => {
@@ -75,6 +76,17 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           const result = [];
           const read = () => result.push([document.activeElement.id,
             dialog.matches(':modal'), element.querySelector(':modal') === dialog]);
+          for (const method of ['show', 'showModal']) {
+            document.activeElement.blur();
+            dialog[method]();
+            read();
+            dialog.close();
+            result.push(document.activeElement === document.body);
+          }
+          element.querySelector('#svg-opener').focus();
+          dialog.showModal();
+          dialog.close();
+          read();
           opener.focus();
           dialog.showModal();
           read();
@@ -99,6 +111,17 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           read();
           dialog.close();
           read();
+          dialog.style.display = 'none';
+          for (const method of ['show', 'showModal']) {
+            opener.focus();
+            dialog[method]();
+            result.push(document.activeElement === document.body);
+            dialog.close();
+            result.push(document.activeElement === (method === 'showModal' ? opener : document.body));
+          }
+          const detached = document.createElement('dialog');
+          detached.show();
+          result.push(document.activeElement === opener);
           Story.set('result', result);
         });{/do}`,
       }),
@@ -106,6 +129,11 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
     try {
       expect(await session.get(['result'])).toEqual({
         result: [
+          ['preferred', false, false],
+          true,
+          ['preferred', true, true],
+          true,
+          ['svg-opener', false, false],
           ['preferred', true, true],
           ['preferred', true, true],
           'empty',
@@ -117,6 +145,11 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           ['opener', false, false],
           ['first', false, false],
           ['opener', false, false],
+          true,
+          true,
+          true,
+          true,
+          true,
         ],
       });
     } finally {
@@ -162,6 +195,41 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           [true, false, true],
           [false, false, true],
         ],
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('focuses SVG content in a modal inside an inert ancestor (#1281, #1282)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        Start:
+          '<button id="outside">Outside</button><section inert><dialog>' +
+          '<div inert><input id="blocked"></div>' +
+          '<svg><a id="inside" href="#inside"><text>Inside</text></a></svg>' +
+          '</dialog></section>',
+        StoryInit: `{do}Story.on('passagerender', (_, element) => {
+          const outside = element.querySelector('#outside');
+          const dialog = element.querySelector('dialog');
+          outside.focus();
+          dialog.showModal();
+          const result = [document.activeElement.id];
+          element.querySelector('#blocked').focus();
+          result.push(document.activeElement.id);
+          outside.focus();
+          result.push(document.activeElement.id);
+          dialog.close();
+          result.push(document.activeElement.id);
+          Story.set('result', result);
+        });{/do}`,
+      }),
+    });
+    try {
+      expect(await session.get(['result'])).toEqual({
+        result: ['inside', 'inside', 'inside', 'outside'],
       });
     } finally {
       await session.close();
@@ -282,7 +350,9 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
       html: storyHtml({
         StoryVariables: '$result = []',
         Start:
-          '<form><label><input type="checkbox"><span>Accept</span> <a href="#terms"><em>Terms</em></a></label>' +
+          '<form><label><input type="checkbox"><span>Accept</span> <a href="#terms"><em>Terms</em></a>' +
+          '<svg><a href="#terms"><text>Terms</text></a>' +
+          '<a xlink:href="#terms"><text>More terms</text></a></svg></label>' +
           '<label for="other"><span>Enable</span> <button type="button"><strong>Help</strong></button></label>' +
           '<input id="other" type="checkbox"></form>',
         StoryInit: `{do}Story.on('passagerender', (_, element) => {
@@ -291,6 +361,12 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           element.querySelector('button').addEventListener('click', () => result.push('help'));
           for (const selector of ['em', 'strong', 'label span', 'label[for] span']) {
             element.querySelector(selector).click();
+            result.push(boxes.map(box => box.checked));
+          }
+          for (const text of element.querySelectorAll('text')) {
+            text.dispatchEvent(new MouseEvent('click', {
+              bubbles: true, cancelable: true, composed: true
+            }));
             result.push(boxes.map(box => box.checked));
           }
           Story.set('result', result);
@@ -304,6 +380,8 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           'help',
           [false, false],
           [true, false],
+          [true, true],
+          [true, true],
           [true, true],
         ],
       });
