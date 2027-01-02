@@ -1432,7 +1432,9 @@ export function findCodeEnd(
   });
   if (end < 0 || verifyStop) {
     const parsed = parsedCodeEnd(src, start, goal, stop);
-    if (parsed >= 0) return parsed;
+    // A syntax error on a nested closer can look like the parser's end.
+    // Keep the scanned boundary if verification only finds an earlier brace.
+    if (parsed >= 0 && (stop || parsed >= end)) return parsed;
   }
   return end;
 }
@@ -1442,7 +1444,7 @@ export function findCodeEnd(
  * stops at (or the `{` matching `stop`), or -1. The token scan of
  * `findCodeEnd` guesses whether a `/` opens a regex from the tokens before
  * it, and class fields inside template literals can mislead it. The parser
- * knows the context. Asked when the scan finds no end or a stop that might
+ * knows the context. Asked when the scan finds no end or a brace that might
  * still be template text.
  */
 export function parsedCodeEnd(
@@ -1571,7 +1573,10 @@ function scanCodeEnd(
       } else if (t === tt.braceR) {
         const k = Math.max(stack.lastIndexOf('{'), stack.lastIndexOf('${'));
         if (k >= 0) stack.length = k;
-        else if (!stop) return tok.start;
+        else if (!stop) {
+          if (interpolated) onTemplateStop();
+          return tok.start;
+        }
       }
     }
     from = resumeAt;

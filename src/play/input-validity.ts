@@ -12,7 +12,7 @@ import {
   formatTemporalStep,
   sanitizeTemporalValue,
   temporalInput,
-  weekTimestamp,
+  temporalTimestamp,
 } from './temporal-input';
 
 type Input = HappyDom.HTMLInputElement;
@@ -62,8 +62,11 @@ function sanitizeAddress(text: string, email: boolean, list: boolean): string {
 
 function sanitizeColor(text: string): string {
   if (/^#[0-9a-f]{6}$/i.test(text)) return text.toLowerCase();
-  // Chromium parses bare color names and hex values as exact tokens.
-  if (!text.includes('(') && text !== text.trim()) return '#000000';
+  const trimmed = text.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '');
+  // The browser accepts padded hex colors, but rejects padded color names.
+  if (/^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}(?:[0-9a-f]{2})?)$/i.test(trimmed))
+    text = trimmed;
+  else if (!text.includes('(') && text !== text.trim()) return '#000000';
   try {
     return new Color(text)
       .to('srgb')
@@ -400,9 +403,10 @@ function installValueConversions(view: HappyDom.BrowserWindow): void {
     valueAsNumber: {
       ...number,
       get(this: Input) {
-        if (this.type === 'week') return weekTimestamp(this.value);
-        if (this.type === 'month' || this.type === 'datetime-local')
-          return Number(temporalInput(this.type)!.parse(this.value));
+        if (this.type === 'month')
+          return Number(temporalInput('month')!.parse(this.value));
+        if (['date', 'datetime-local', 'week'].includes(this.type))
+          return temporalTimestamp(this.type, this.value);
         return number.get!.call(this);
       },
       set(this: Input, next: number) {
@@ -430,9 +434,10 @@ function installValueConversions(view: HappyDom.BrowserWindow): void {
     valueAsDate: {
       ...date,
       get(this: Input) {
-        if (this.type !== 'week') return date.get!.call(this);
-        const monday = new view.Date(weekTimestamp(this.value));
-        return Number.isFinite(monday.getTime()) ? monday : null;
+        if (!['date', 'month', 'week'].includes(this.type))
+          return date.get!.call(this);
+        const timestamp = temporalTimestamp(this.type, this.value);
+        return Number.isNaN(timestamp) ? null : new view.Date(timestamp);
       },
       set(this: Input, next: Date | null) {
         if (this.type !== 'time') return date.set!.call(this, next);

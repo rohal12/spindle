@@ -218,6 +218,32 @@ describe('findCodeEnd', () => {
       .map((d) => ({ code: render(d, 'sigil'), g: 'statements' as const })),
   );
 
+  test('finds the brace after statements containing a class field inside a template (#1278)', () => {
+    const code = [
+      'switch (`${(class {',
+      '  class',
+      '  x',
+      '})}`) {',
+      '  case 0:',
+      '    ({',
+      '      x() {',
+      '        for (p/**/of/*`*/{//',
+      '        });',
+      '      }',
+      '    } ? /]/ : 0);',
+      '}',
+    ].join('\n');
+    expect(compiles(code)).toBe(true);
+    expect(findCodeEnd(code + '\n}', 0, { goal: 'statements' })).toBe(
+      code.length + 1,
+    );
+  });
+
+  test('keeps the scanned closer when parsing fails on a nested brace', () => {
+    const code = '`a${1}` + ({ bad: })';
+    expect(findCodeEnd(code + '}', 0)).toBe(code.length);
+  });
+
   test.prop([validCode, anyText], fcOptions)(
     'finds the } closing valid code, whatever its literals and comments hold',
     ({ code, g }, tail) => {

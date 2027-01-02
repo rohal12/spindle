@@ -39,11 +39,12 @@ function date(value: string): bigint | undefined {
   const offset = monthOffsets[index]!;
   const days = monthOffsets[index + 1]! - offset + Number(leap && index === 1);
   if (day < 1 || day > days) return;
-  return (
+  const daysSinceEpoch =
     yearStart(year) -
     epoch +
-    BigInt(offset + day - 1 + Number(leap && index > 1))
-  );
+    BigInt(offset + day - 1 + Number(leap && index > 1));
+  if (daysSinceEpoch <= lastDate) return daysSinceEpoch;
+  return undefined;
 }
 
 function time(value: string): bigint | undefined {
@@ -67,6 +68,7 @@ function firstWeek(year: bigint): bigint {
 const epochWeek = firstWeek(1970n);
 const firstDate = -epoch;
 const lastDate = 100_000_000n;
+const lastDateTime = lastDate * dayMilliseconds;
 const lastYear = 275760n;
 const lastMonth = (lastYear - 1970n) * 12n + 8n;
 const lastWeek = (epoch + lastDate - epochWeek) / 7n;
@@ -123,14 +125,15 @@ const temporalTypes = new Map([
         if (!clock || extra !== undefined) return;
         const days = date(day!);
         const milliseconds = time(clock);
-        if (days !== undefined && milliseconds !== undefined)
-          return days * dayMilliseconds + milliseconds;
+        if (days === undefined || milliseconds === undefined) return;
+        const timestamp = days * dayMilliseconds + milliseconds;
+        if (timestamp <= lastDateTime) return timestamp;
         return undefined;
       },
       step: 60,
       scale: 1000,
       min: firstDate * dayMilliseconds,
-      max: lastDate * dayMilliseconds,
+      max: lastDateTime,
     },
   ],
 ]);
@@ -139,11 +142,16 @@ export function temporalInput(type: string) {
   return temporalTypes.get(type);
 }
 
-export function weekTimestamp(value: string): number {
-  const week = temporalTypes.get('week')!.parse(value);
-  return week === undefined
-    ? NaN
-    : Number((epochWeek + week * 7n - epoch) * dayMilliseconds);
+export function temporalTimestamp(type: string, value: string): number {
+  if (type === 'date' || type === 'month') {
+    const days = date(type === 'month' ? `${value}-01` : value);
+    return days === undefined ? NaN : Number(days * dayMilliseconds);
+  }
+  const parsed = temporalTypes.get(type)!.parse(value);
+  if (parsed === undefined) return NaN;
+  if (type === 'week')
+    return Number((epochWeek + parsed * 7n - epoch) * dayMilliseconds);
+  return Number(parsed);
 }
 
 export function formatInputTime(milliseconds: number): string {

@@ -407,6 +407,22 @@ describe('formatPassage', () => {
     expect(result).toBe('<div>\n  <span>{$name}</span>\n</div>\n');
   });
 
+  it('indents HTML and subsequent prose inside macro branches on the first pass (#1272)', async () => {
+    const input =
+      '{if true}\n<div>a\n b</div>\n{else}\n<div>\n<span>b</span>\n</div>\nAfter HTML\n{/if}\n';
+    const expected =
+      '{if true}\n  <div>a b</div>\n{else}\n  <div>\n    <span>b</span>\n  </div>\n  After HTML\n{/if}\n';
+    expect(await fmt(input)).toBe(expected);
+    expect(await fmt(expected)).toBe(expected);
+  });
+
+  it('uses a macro closer on an HTML closing line to dedent subsequent prose', async () => {
+    const input = '{if true}\n<div>a\n b</div>{/if}\n  After macro\n';
+    const expected = '{if true}\n<div>a\n b</div>{/if}\nAfter macro\n';
+    expect(await fmt(input)).toBe(expected);
+    expect(await fmt(expected)).toBe(expected);
+  });
+
   it('preserves Spindle links inside HTML', async () => {
     expect(await fmt('<div>\n<span>[[Home]]</span>\n</div>\n')).toContain(
       '[[Home]]',
