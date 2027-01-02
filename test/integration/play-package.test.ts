@@ -59,6 +59,133 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
     }
   });
 
+  it('honors dialog toggle and cancel events and preserves scripted results (#1269, #1270, #1276)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        Start:
+          '<dialog id="panel">Panel</dialog><button commandfor="panel" command="show-modal">Open</button>',
+        StoryInit: `{do}Story.on('passagerender', (_, element) => {
+          const panel = element.querySelector('dialog');
+          const button = element.querySelector('button');
+          const result = [];
+          for (const type of ['beforetoggle', 'toggle', 'cancel', 'close']) {
+            panel.addEventListener(type, event => {
+              result.push([type, event.oldState ?? null, event.newState ?? null,
+                event.cancelable, event.source === button, panel.open, panel.returnValue]);
+              if (type === 'beforetoggle' && (event.source === button || event.newState === 'closed'))
+                event.preventDefault();
+            });
+          }
+          button.click();
+          result.push(panel.open);
+          panel.showModal();
+          panel.addEventListener('cancel', event => event.preventDefault(), { once: true });
+          panel.requestClose('ignored');
+          result.push(panel.open, panel.returnValue);
+          panel.requestClose('confirmed');
+          result.push(panel.open, panel.returnValue);
+          panel.show();
+          panel.close();
+          panel.close('ignored');
+          result.push(panel.open, panel.returnValue);
+          panel.requestClose('ignored again');
+          result.push('sync');
+          setTimeout(() => Story.set('result', result), 0);
+        });{/do}`,
+      }),
+    });
+    try {
+      await expect
+        .poll(() => session.get(['result']))
+        .toEqual({
+          result: [
+            ['beforetoggle', 'closed', 'open', true, true, false, ''],
+            false,
+            ['beforetoggle', 'closed', 'open', true, false, false, ''],
+            ['cancel', null, null, true, false, true, ''],
+            true,
+            '',
+            ['cancel', null, null, true, false, true, ''],
+            ['beforetoggle', 'open', 'closed', false, false, true, ''],
+            false,
+            'confirmed',
+            ['beforetoggle', 'closed', 'open', true, false, false, 'confirmed'],
+            ['beforetoggle', 'open', 'closed', false, false, true, 'confirmed'],
+            false,
+            'confirmed',
+            'sync',
+            ['toggle', 'closed', 'closed', false, false, false, 'confirmed'],
+            ['close', null, null, false, false, false, 'confirmed'],
+            ['close', null, null, false, false, false, 'confirmed'],
+          ],
+        });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('reports at-target phases and retargets form events through shadow hosts (#1271, #1273)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        Start: '<form><input></form><div id="host"></div>',
+        StoryInit: `{do}Story.on('passagerender', (_, element) => {
+          const phases = [];
+          const lightInput = element.querySelector('input');
+          const logPhase = event => phases.push(event.eventPhase);
+          lightInput.addEventListener('sample', logPhase, true);
+          lightInput.addEventListener('sample', logPhase);
+          lightInput.dispatchEvent(new Event('sample', { bubbles: true }));
+          lightInput.removeEventListener('sample', logPhase, true);
+          lightInput.dispatchEvent(new Event('sample'));
+          const host = element.querySelector('#host');
+          const root = host.attachShadow({ mode: 'open' });
+          root.innerHTML = '<div></div>';
+          const innerHost = root.querySelector('div');
+          const innerRoot = innerHost.attachShadow({ mode: 'closed' });
+          innerRoot.innerHTML = '<form><input></form>';
+          const input = innerRoot.querySelector('input');
+          const seen = [];
+          for (const [name, node, target] of [
+            ['outer', element, host], ['host', host, host],
+            ['innerHost', innerHost, innerHost], ['input', input, input],
+          ]) {
+            for (const capture of [true, false]) {
+              node.addEventListener('change', event => seen.push([
+                name, capture, event.target === target, event.eventPhase,
+                event.composedPath()[0] === (name === 'input' ? input : innerHost),
+              ]), capture);
+            }
+          }
+          input.dispatchEvent(new Event('change', { composed: true }));
+          Story.set('result', [phases, seen]);
+        });{/do}`,
+      }),
+    });
+    try {
+      expect((await session.observe()).errors).toEqual([]);
+      expect(await session.get(['result'])).toEqual({
+        result: [
+          [2, 2, 2],
+          [
+            ['outer', true, true, 1, true],
+            ['host', true, true, 2, true],
+            ['innerHost', true, true, 2, true],
+            ['input', true, true, 2, true],
+            ['input', false, true, 2, true],
+            ['innerHost', false, true, 2, true],
+            ['host', false, true, 2, true],
+          ],
+        ],
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
   it('dispatches and cancels button commands before applying native actions (#1260)', async () => {
     const session = await openPlaySession({
       trusted: true,
@@ -1723,6 +1850,61 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           1,
           [-1, [], true],
           ['yes', 'three'],
+        ],
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('validates calendar bounds and reads calendar and padded color values (#1274, #1275, #1277)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        Start: `<form>
+          <input required type="date" value="275760-09-14">
+          <input required type="datetime-local" value="275760-09-13T00:01">
+          <input type="date" value="00001-01-01">
+          <input type="month" value="00001-01">
+          <input name="color" type="color" value=" #abc ">
+        </form>`,
+        StoryInit: `{do}Story.on('passagerender', (_, element) => {
+          const form = element.querySelector('form');
+          const [largeDate, largeTime, date, month, color] = form.querySelectorAll('input');
+          const invalid = [largeDate, largeTime].map(input => [
+            input.value, input.validity.valueMissing, Number.isNaN(input.valueAsNumber),
+          ]);
+          largeDate.value = '275760-09-13';
+          largeTime.value = '275760-09-13T00:00';
+          const valid = [largeDate, largeTime].map(input => [
+            input.value, input.validity.valueMissing, input.valueAsNumber,
+          ]);
+          const authored = [color.value, new FormData(form).get('color')];
+          color.value = '\\t#1A2B3C\\n';
+          Story.set('result', [invalid, valid, date.valueAsNumber, date.valueAsDate.toISOString(),
+            month.valueAsNumber, month.valueAsDate.toISOString(), authored, new FormData(form).get('color')]);
+        });{/do}`,
+      }),
+    });
+    try {
+      expect((await session.observe()).errors).toEqual([]);
+      expect(await session.get(['result'])).toEqual({
+        result: [
+          [
+            ['', true, true],
+            ['', true, true],
+          ],
+          [
+            ['275760-09-13', false, 8640000000000000],
+            ['275760-09-13T00:00', false, 8640000000000000],
+          ],
+          -62135596800000,
+          '0001-01-01T00:00:00.000Z',
+          -23628,
+          '0001-01-01T00:00:00.000Z',
+          ['#aabbcc', '#aabbcc'],
+          '#1a2b3c',
         ],
       });
     } finally {

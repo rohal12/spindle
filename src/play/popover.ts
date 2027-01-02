@@ -23,6 +23,7 @@ const popoverCommands = new Set([
 ]);
 const dialogCommands = new Set(['show-modal', 'close', 'request-close']);
 type PopoverSource = HappyDom.HTMLElement | null;
+type Dialog = HappyDom.HTMLDialogElement;
 type ToggleState = 'open' | 'closed';
 type PopoverOptions = { source?: PopoverSource };
 type ToggleOptions = PopoverOptions & { force?: boolean };
@@ -61,19 +62,8 @@ export function installPopoverActivation(
   );
 
   const prototype = view.HTMLElement.prototype;
-  const modalDialogs = new WeakSet<HappyDom.HTMLDialogElement>();
+  const modalDialogs = new WeakSet<Dialog>();
   const dialogPrototype = view.HTMLDialogElement.prototype;
-  const showModal = dialogPrototype.showModal;
-  dialogPrototype.showModal = function () {
-    if (modalDialogs.has(this) && this.open) return;
-    if (!this.isConnected || this.open || open.has(this))
-      throw new view.DOMException(
-        'The dialog cannot be shown modally in its current state',
-        'InvalidStateError',
-      );
-    showModal.call(this);
-    if (this.open) modalDialogs.add(this);
-  };
   afterControlConnection(
     dialogPrototype,
     symbols.disconnectedFromDocument,
@@ -263,6 +253,58 @@ export function installPopoverActivation(
       unshadowForm(element).dispatchEvent(new ToggleEvent('toggle', change));
     }, 0);
   }
+
+  function showDialog(dialog: Dialog, modal: boolean, source: PopoverSource) {
+    if (dialog.open && modalDialogs.has(dialog) === modal) return;
+    if (dialog.open || (modal && (!dialog.isConnected || open.has(dialog))))
+      throw new view.DOMException(
+        'The dialog cannot be shown in its current state',
+        'InvalidStateError',
+      );
+    if (!beforeToggle(dialog, 'open', source) || dialog.open) return;
+    if (modal && (!dialog.isConnected || open.has(dialog))) return;
+    dialog.open = true;
+    if (modal) modalDialogs.add(dialog);
+    queueToggle(dialog, 'open', source);
+  }
+  function closeDialog(
+    dialog: Dialog,
+    value?: string,
+    source: PopoverSource = null,
+  ) {
+    if (!dialog.open) return;
+    beforeToggle(dialog, 'closed', source);
+    if (!dialog.open) return;
+    dialog.open = false;
+    if (value !== undefined) dialog.returnValue = value;
+    queueToggle(dialog, 'closed', source);
+    view.setTimeout(() => dialog.dispatchEvent(new view.Event('close')), 0);
+  }
+  function requestDialogClose(
+    dialog: Dialog,
+    value?: string,
+    source: PopoverSource = null,
+  ) {
+    if (!dialog.open || !dialog.isConnected) return;
+    if (dialog.dispatchEvent(new view.Event('cancel', { cancelable: true })))
+      closeDialog(dialog, value, source);
+  }
+  dialogPrototype.show = function () {
+    showDialog(this, false, null);
+  };
+  dialogPrototype.showModal = function () {
+    showDialog(this, true, null);
+  };
+  dialogPrototype.close = function (value) {
+    closeDialog(this, value === undefined ? undefined : String(value));
+  };
+  Object.defineProperty(dialogPrototype, 'requestClose', {
+    configurable: true,
+    writable: true,
+    value(this: Dialog, value?: string) {
+      requestDialogClose(this, value === undefined ? undefined : String(value));
+    },
+  });
   const hide = (element: HappyDom.HTMLElement, source: PopoverSource) => {
     if (!open.has(element)) return;
     if (element[symbols.isConnected]) beforeToggle(element, 'closed', source);
@@ -378,20 +420,11 @@ export function installPopoverActivation(
       if (!allowed || !target[symbols.isConnected]) return;
       if (target instanceof view.HTMLDialogElement) {
         if (command === 'show-modal' && !target.open && !open.has(target))
-          target.showModal();
-        else if (
-          target.open &&
-          (command === 'close' || command === 'request-close')
-        ) {
-          const value = invoker.getAttribute('value');
-          if (
-            command === 'request-close' &&
-            !target.dispatchEvent(
-              new view.Event('cancel', { cancelable: true }),
-            )
-          )
-            return;
-          if (target.open) target.close(value ?? target.returnValue);
+          showDialog(target, true, invoker);
+        else if (command === 'close' || command === 'request-close') {
+          const value = invoker.getAttribute('value') ?? undefined;
+          if (command === 'close') closeDialog(target, value, invoker);
+          else requestDialogClose(target, value, invoker);
         }
       }
       if (target instanceof view.HTMLElement)

@@ -322,6 +322,37 @@ async function formatLf(
     /(?:^|[\n>])[ \t]*(?:[-+*]|\d{1,9}[.)])(?=[ \t\n]|$)/.test(protectedBody)
       ? markdownLines(protectedBody, isBlock, LIST_CONTAINERS, regionLines)
       : new Set<number>();
+  // Compute macro indentation over the passage. A separate formatting
+  // region occupies its opening line in the surrounding macro body, while
+  // its own formatter controls the indentation of the remaining lines.
+  const regionAnchor = 'x';
+  const markupLines = protectedBody
+    .split('\n')
+    .map((line, i) =>
+      !regionLines.has(i) &&
+      mixedListLines.has(i) &&
+      line.trim() &&
+      !literalMarkers.has(line.trim())
+        ? protectLine(line)
+        : line,
+    );
+  let regionStart = 0;
+  for (const region of regions) {
+    const end = regionStart + region.lines.length;
+    if (region.type !== 'spindle') {
+      markupLines.fill('', regionStart, end);
+      markupLines[regionStart] =
+        (region.lines[0]!.match(/^[ \t]*/)?.[0] ?? '') + regionAnchor;
+    }
+    regionStart = end;
+  }
+  const indentedLines = indentMacros(
+    markupLines,
+    isBlock,
+    isDedenting,
+    indent,
+    literalMarkers,
+  );
   lineNumber = 0;
   let authoredBreaks: Set<number> | undefined;
   let originalLineAt: ReturnType<typeof sourceLines> | undefined;
@@ -429,8 +460,9 @@ async function formatLf(
         tokens.map((t) => replaceAll(t, '\n', sentinel)),
         svgTokens,
       );
+      const prefix = indentedLines[startLine]!.slice(0, -regionAnchor.length);
       for (const fLine of restored.split('\n')) {
-        lines.push(fLine);
+        lines.push(fLine ? prefix + fLine : fLine);
       }
       continue;
     }
@@ -438,36 +470,19 @@ async function formatLf(
     // Spindle/markdown region — apply macro indentation
     // The next line may be in a separate formatting region while still
     // belonging to the same Markdown paragraph.
-    let breakAtBoundary = false;
-    if (
-      regions[index + 1] &&
-      region.lines[region.lines.length - 1]?.endsWith('  ')
-    ) {
+    let indented = indentedLines.slice(startLine, lineNumber);
+    if (regions[index + 1] && indented[indented.length - 1]?.endsWith('  ')) {
       authoredBreaks ??= markdownLines(
         text,
         isBlock,
         new Set(['hardBreakTrailing']),
       );
       originalLineAt ??= sourceLines(replaceAll(protectedBody, sentinel, '\n'));
-      breakAtBoundary = authoredBreaks.has(originalLineAt(offset - 1));
+      if (!authoredBreaks.has(originalLineAt(offset - 1)))
+        indented[indented.length - 1] = trimLineEnd(
+          indented[indented.length - 1]!,
+        );
     }
-    const spindleLines = mixedListLines.size
-      ? region.lines.map((line, i) =>
-          mixedListLines.has(startLine + i) &&
-          line.trim() &&
-          !literalMarkers.has(line.trim())
-            ? protectLine(line)
-            : line,
-        )
-      : region.lines;
-    let indented = indentMacros(
-      spindleLines,
-      isBlock,
-      isDedenting,
-      indent,
-      literalMarkers,
-      breakAtBoundary,
-    );
     if (options.maxLineLength) {
       indented = wrapLines(
         indented,
@@ -672,7 +687,6 @@ function indentMacros(
   isDedenting: (name: string) => boolean,
   indent: string,
   literalMarkers: ReadonlySet<string>,
-  breakAtBoundary: boolean,
 ): string[] {
   const macrosOnLine = macroTokensByLine(lines);
   // Pass 1: assign each line to the body (Markdown document) it belongs to.
@@ -789,11 +803,7 @@ function indentMacros(
           ' '.repeat(relative);
     }
     prefixes.push(prefix);
-    const hardBreak =
-      lines[i]!.endsWith('  ') &&
-      (i + 1 === info.length ? breakAtBoundary : info[i + 1])
-        ? '  '
-        : '';
+    const hardBreak = lines[i]!.endsWith('  ') && info[i + 1] ? '  ' : '';
     let text = line.text;
     let quote = QUOTE_PREFIX.exec(text)?.[0] ?? '';
     const formattedCol = indentColumn(prefix);

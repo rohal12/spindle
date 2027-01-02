@@ -24,6 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Packaged dialogs honor toggle events, support scripted `requestClose()`, and preserve return values on argumentless or repeated closes (#1269, #1270, #1276).
+- Packaged form events report the at-target phase to capture listeners and retarget across shadow boundaries (#1271, #1273).
+- Passage formatting keeps macro indentation across multiline HTML (#1272).
+- Packaged inputs enforce the upper date limit, read leading-zero calendar years correctly, and normalize padded hex colors (#1274, #1275, #1277).
+
 - Passage formatting preserves whitespace when an interpolated inline style can control it (#1257).
 - Slot pickers read localStorage saves directly. Renaming and deleting playthroughs preserve newer checkpoints written by other tabs (#1258, #1266, #1267).
 - Packaged forms expose named controls even when their names shadow inherited properties, submit the default submit-input label, and expose fieldset validity (#1259, #1264, #1265).
