@@ -191,7 +191,7 @@ export function installPopoverActivation(
 
   const pending = new WeakMap<
     HappyDom.HTMLElement,
-    { oldState: ToggleState; newState: ToggleState; source: PopoverSource }
+    { oldState: ToggleState; timer: NodeJS.Timeout }
   >();
   const dispatching = new WeakSet<HappyDom.HTMLElement>();
   const dispatchingDocuments = new WeakSet<HappyDom.Document>();
@@ -237,21 +237,19 @@ export function installPopoverActivation(
     source: PopoverSource,
   ) {
     const queued = pending.get(element);
-    if (queued) {
-      queued.newState = newState;
-      queued.source = source;
-      return;
-    }
+    // Coalescing keeps the original state and queues a fresh task, so
+    // intervening toggles on other elements dispatch first.
+    if (queued) view.clearTimeout(queued.timer);
     const change = {
-      oldState: newState === 'open' ? 'closed' : 'open',
+      oldState: queued?.oldState ?? (newState === 'open' ? 'closed' : 'open'),
       newState,
       source,
     } as const;
-    pending.set(element, change);
-    view.setTimeout(() => {
+    const timer = view.setTimeout(() => {
       pending.delete(element);
       unshadowForm(element).dispatchEvent(new ToggleEvent('toggle', change));
     }, 0);
+    pending.set(element, { oldState: change.oldState, timer });
   }
 
   function showDialog(dialog: Dialog, modal: boolean, source: PopoverSource) {

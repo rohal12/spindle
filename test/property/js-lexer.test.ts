@@ -239,6 +239,11 @@ describe('findCodeEnd', () => {
     );
   });
 
+  test('keeps the scanned closer when parsing fails on a nested brace', () => {
+    const code = '`a${1}` + ({ bad: })';
+    expect(findCodeEnd(code + '}', 0)).toBe(code.length);
+  });
+
   test.prop([validCode, anyText], fcOptions)(
     'finds the } closing valid code, whatever its literals and comments hold',
     ({ code, g }, tail) => {

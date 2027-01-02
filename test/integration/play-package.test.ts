@@ -65,14 +65,20 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
       html: storyHtml({
         StoryVariables: '$result = []',
         Start:
-          '<dialog id="panel">Panel</dialog><button commandfor="panel" command="show-modal">Open</button>',
+          '<dialog id="panel">Panel</dialog><dialog id="other">Other</dialog><button commandfor="panel" command="show-modal">Open</button>',
         StoryInit: `{do}Story.on('passagerender', (_, element) => {
-          const panel = element.querySelector('dialog');
+          const panel = element.querySelector('#panel');
+          const other = element.querySelector('#other');
           const button = element.querySelector('button');
           const result = [];
+          const closes = [];
+          other.addEventListener('toggle', event => {
+            result.push(['other toggle', event.oldState, event.newState]);
+          });
           for (const type of ['beforetoggle', 'toggle', 'cancel', 'close']) {
             panel.addEventListener(type, event => {
-              result.push([type, event.oldState ?? null, event.newState ?? null,
+              const events = type === 'close' ? closes : result;
+              events.push([type, event.oldState ?? null, event.newState ?? null,
                 event.cancelable, event.source === button, panel.open, panel.returnValue]);
               if (type === 'beforetoggle' && (event.source === button || event.newState === 'closed'))
                 event.preventDefault();
@@ -86,13 +92,14 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
           result.push(panel.open, panel.returnValue);
           panel.requestClose('confirmed');
           result.push(panel.open, panel.returnValue);
+          other.show();
           panel.show();
           panel.close();
           panel.close('ignored');
           result.push(panel.open, panel.returnValue);
           panel.requestClose('ignored again');
-          result.push('sync');
-          setTimeout(() => Story.set('result', result), 0);
+          result.push('sync', closes.length);
+          setTimeout(() => Story.set('result', [...result, ...closes]), 0);
         });{/do}`,
       }),
     });
@@ -116,6 +123,8 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
             false,
             'confirmed',
             'sync',
+            0,
+            ['other toggle', 'closed', 'open'],
             ['toggle', 'closed', 'closed', false, false, false, 'confirmed'],
             ['close', null, null, false, false, false, 'confirmed'],
             ['close', null, null, false, false, false, 'confirmed'],

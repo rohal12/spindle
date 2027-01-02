@@ -325,7 +325,6 @@ async function formatLf(
   // Compute macro indentation over the passage. A separate formatting
   // region occupies its opening line in the surrounding macro body, while
   // its own formatter controls the indentation of the remaining lines.
-  const regionAnchor = 'x';
   const markupLines = protectedBody
     .split('\n')
     .map((line, i) =>
@@ -336,18 +335,23 @@ async function formatLf(
         ? protectLine(line)
         : line,
     );
+  const macrosOnLine = macroTokensByLine(markupLines);
   let regionStart = 0;
   for (const region of regions) {
     const end = regionStart + region.lines.length;
     if (region.type !== 'spindle') {
-      markupLines.fill('', regionStart, end);
-      markupLines[regionStart] =
-        (region.lines[0]!.match(/^[ \t]*/)?.[0] ?? '') + regionAnchor;
+      for (let i = regionStart; i < end; i++) {
+        // A macro can cross the HTML boundary, including a closer after the
+        // last tag. Keep those tokens in the passage-wide indentation pass.
+        if (region.type !== 'html') macrosOnLine[i] = [];
+        if (i !== regionStart && !macrosOnLine[i]!.length) markupLines[i] = '';
+      }
     }
     regionStart = end;
   }
   const indentedLines = indentMacros(
     markupLines,
+    macrosOnLine,
     isBlock,
     isDedenting,
     indent,
@@ -414,10 +418,21 @@ async function formatLf(
 
     if (region.type === 'html') {
       const htmlText = region.lines.join('\n');
+      const closingLine = lineNumber - 1;
+      // Prettier can move an inline macro closer to its own line, where
+      // Spindle would indent it differently on the next formatting pass.
+      const closesAfterTag = macrosOnLine[closingLine]!.some(
+        (macro) =>
+          macro.isClose &&
+          markupLines[closingLine]!.slice(0, macro.start)
+            .trimEnd()
+            .endsWith('>'),
+      );
       // Whitespace that renders as written: the runtime keeps a line break
       // Prettier puts after `<pre>` (a browser's parser drops it), and
       // Prettier cannot see a `white-space` style. Leave such HTML as written.
       if (
+        closesAfterTag ||
         WHITESPACE_AS_WRITTEN.test(htmlText) ||
         region.lines.some((line) => literalLines.has(line.trim())) ||
         hasMarkdownBoundaries(htmlText, isBlock)
@@ -455,15 +470,17 @@ async function formatLf(
         continue;
       }
       // A token's line breaks are its payload: keep them out of the line steps below
+      const prefix = indentedLines[startLine]!.match(/^[ \t]*/)?.[0] ?? '';
       const restored = restoreHtmlTokens(
-        formatted.trim(),
+        formatted
+          .trim()
+          .split('\n')
+          .map((line) => (line ? prefix + line : line))
+          .join('\n'),
         tokens.map((t) => replaceAll(t, '\n', sentinel)),
         svgTokens,
       );
-      const prefix = indentedLines[startLine]!.slice(0, -regionAnchor.length);
-      for (const fLine of restored.split('\n')) {
-        lines.push(fLine ? prefix + fLine : fLine);
-      }
+      for (const line of restored.split('\n')) lines.push(line);
       continue;
     }
 
@@ -683,12 +700,12 @@ interface MacroBody {
  */
 function indentMacros(
   lines: string[],
+  macrosOnLine: MacroToken[][],
   isBlock: (name: string) => boolean,
   isDedenting: (name: string) => boolean,
   indent: string,
   literalMarkers: ReadonlySet<string>,
 ): string[] {
-  const macrosOnLine = macroTokensByLine(lines);
   // Pass 1: assign each line to the body (Markdown document) it belongs to.
   const bodies: MacroBody[] = [
     { openLine: -1, minCol: Infinity, keepRelative: false },

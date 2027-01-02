@@ -1432,7 +1432,9 @@ export function findCodeEnd(
   });
   if (end < 0 || verifyStop) {
     const parsed = parsedCodeEnd(src, start, goal, stop);
-    if (parsed >= 0) return parsed;
+    // A syntax error on a nested closer can look like the parser's end.
+    // Keep the scanned boundary if verification only finds an earlier brace.
+    if (parsed >= 0 && (stop || parsed >= end)) return parsed;
   }
   return end;
 }
