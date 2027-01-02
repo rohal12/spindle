@@ -3,7 +3,9 @@ import type {
   EventTarget,
   Node,
   PropertySymbol,
+  ShadowRoot,
 } from 'happy-dom';
+import { renderedSlot } from '../utils/element-visibility';
 import { unshadowForm } from '../utils/unshadow-form';
 
 const installed = Symbol.for('spindle.formEventDispatch');
@@ -62,19 +64,42 @@ export function installFormEventDispatch(
     }
     return removeListener.call(this, type, listener);
   };
-  type Entry = { current: EventTarget; target: EventTarget; atTarget: boolean };
+  type Entry = {
+    current: EventTarget;
+    target: EventTarget;
+    atTarget: boolean;
+    closedRoot: boolean;
+    closedSlot: boolean;
+  };
   const paths = new WeakMap<Event, Entry[] | null>();
+  const treeRoot = (node: EventTarget) =>
+    node instanceof view.Node ? unshadowForm(node).getRootNode() : null;
   eventPrototype.composedPath = function () {
     const path = paths.get(this);
     if (path === undefined) return nativePath.call(this);
     if (!path) return [];
-    let visibleStart = 0;
-    for (const [index, { current }] of path.entries()) {
-      if (current === this.currentTarget) break;
-      if (current instanceof view.ShadowRoot && current.mode === 'closed')
-        visibleStart = index + 1;
+    const index = path.findIndex(
+      ({ current }) => current === this.currentTarget,
+    );
+    if (index < 0) return [];
+    const visible: EventTarget[] = [];
+    // A closed root hides its internals, but the light DOM on the other
+    // side of an assigned slot stays visible. Walk both ways from the listener.
+    for (const step of [-1, 1]) {
+      let hidden = 0;
+      for (let i = index + step; i >= 0 && i < path.length; i += step) {
+        const { current, closedRoot, closedSlot } = path[i]!;
+        if (step < 0 ? closedRoot : closedSlot) hidden++;
+        if (hidden === 0) visible.push(current);
+        if (step < 0 ? closedSlot : closedRoot)
+          hidden = Math.max(0, hidden - 1);
+      }
+      if (step < 0) {
+        visible.reverse();
+        visible.push(path[index]!.current);
+      }
     }
-    return path.slice(visibleStart).map(({ current }) => current);
+    return visible;
   };
 
   prototype.dispatchEvent = function (event) {
@@ -86,28 +111,49 @@ export function installFormEventDispatch(
       return dispatch.call(this, event);
 
     const target = (this as Node)[symbols.proxy] ?? this;
+    const originRoot = treeRoot(target);
     const path: Entry[] = [];
     let retargeted = target;
+    let closedSlot = false;
     let hasForm = false;
     for (let current: EventTarget | null = target; current;) {
+      const shadow: ShadowRoot | null =
+        current instanceof view.ShadowRoot ? current : null;
       path.push({
         current,
         target: retargeted,
         atTarget: current === retargeted,
+        closedRoot: shadow?.mode === 'closed',
+        closedSlot,
       });
       if (!(current instanceof view.Node)) break;
       hasForm ||= current instanceof view.HTMLFormElement;
-      if (current instanceof view.ShadowRoot) {
-        const host: EventTarget | null = event.composed ? current.host : null;
-        if (host) retargeted = host;
-        current = host;
-      } else {
-        current =
-          current[symbols.parentNode] ??
-          (current[symbols.nodeType] === 9 && event.type !== 'load'
-            ? current[symbols.window]
-            : null);
+      closedSlot = false;
+      if (shadow) {
+        if (!event.composed && shadow === originRoot) break;
+        if (shadow.host && treeRoot(retargeted) === shadow)
+          retargeted = shadow.host;
+        current = shadow.host;
+        continue;
       }
+      const parent: Node | null = current[symbols.parentNode];
+      const slot: Node | null =
+        parent instanceof view.Element &&
+        parent[symbols.shadowRoot] &&
+        (current instanceof view.Element || current instanceof view.Text)
+          ? (renderedSlot(
+              current as unknown as Element | Text,
+            ) as unknown as Node | null)
+          : null;
+      const slotRoot = slot && treeRoot(slot);
+      closedSlot =
+        slotRoot instanceof view.ShadowRoot && slotRoot.mode === 'closed';
+      current =
+        slot ??
+        parent ??
+        (current[symbols.nodeType] === 9 && event.type !== 'load'
+          ? current[symbols.window]
+          : null);
     }
     if (!hasForm) {
       paths.delete(event);
@@ -148,6 +194,8 @@ export function installFormEventDispatch(
       event[symbols.target] =
         last.current instanceof view.ShadowRoot ? null : last.target;
       event[symbols.dispatching] = false;
+      event[symbols.propagationStopped] = false;
+      event[symbols.immediatePropagationStopped] = false;
       capturingAtTarget.delete(event);
       // Happy DOM reconstructs the path from public DOM properties after
       // dispatch, where a form's parentNode can be a named control.

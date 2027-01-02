@@ -24,6 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Passage formatting preserves multiline HTML attribute values (#1280).
+- Packaged dialogs move and restore focus, apply modal focus restrictions and `:modal`, and dismiss unrelated auto popovers (#1281–#1283).
+- Packaged form events follow assigned shadow slots and reset propagation flags after dispatch. Links and buttons inside labels preserve the associated control's state (#1284–#1286).
+
 - Packaged dialogs honor toggle events, support scripted `requestClose()`, and preserve return values on argumentless or repeated closes (#1269, #1270, #1276).
 - Packaged form events report the at-target phase to capture listeners and retarget across shadow boundaries (#1271, #1273).
 - Passage formatting keeps macro indentation across multiline HTML (#1272).

@@ -11,10 +11,11 @@ function isHTMLSlot(node: ParentNode | null): node is HTMLSlotElement {
 }
 
 /** Closed roots hide assignedSlot, and some DOM shims omit the property. */
-function renderedSlot(node: Element | Text): HTMLSlotElement | null {
-  const assigned = node.assignedSlot;
+export function renderedSlot(node: Element | Text): HTMLSlotElement | null {
+  const raw = unshadowForm(node);
+  const assigned = raw.assignedSlot;
   if (assigned) return assigned;
-  const host = node.parentElement;
+  const host = raw.parentElement;
   if (!host || (host.shadowRoot && assigned === null)) return null;
   const root = attachedShadowRoot(host);
   for (const slot of root?.querySelectorAll('slot') ?? []) {
@@ -25,11 +26,11 @@ function renderedSlot(node: Element | Text): HTMLSlotElement | null {
 
 /** The parent in the rendered tree, including slots and shadow hosts. */
 export function composedParent(el: Element | Text): Element | null {
-  el = unshadowForm(el);
+  const raw = unshadowForm(el);
   return (
     renderedSlot(el) ??
-    el.parentElement ??
-    (el.getRootNode() as ShadowRoot).host ??
+    raw.parentElement ??
+    (raw.getRootNode() as ShadowRoot).host ??
     null
   );
 }

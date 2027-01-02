@@ -6,8 +6,8 @@ export interface TokenMatch {
   start: number;
   end: number;
   token: string;
-  /** Set for a token in the value of an HTML attribute (else absent). */
-  inAttribute?: true;
+  /** True for an attribute fragment, or its delimiter for an entire value. */
+  inAttribute?: true | '"' | "'";
 }
 
 /** A `{do}…{/do}` block: its body is JavaScript, run as written. */
@@ -36,19 +36,25 @@ export interface MarkupScan {
  * HTML attribute value is reported too, with the attribute-safe placeholder
  * it needs, because it must not be reformatted either.
  */
-export function scanSpindleMarkup(text: string): MarkupScan {
+export function scanSpindleMarkup(
+  text: string,
+  protectMultilineAttributes = false,
+): MarkupScan {
   const tokens: TokenMatch[] = [];
   const tags: HtmlToken[] = [];
   const doBlocks: DoBlock[] = [];
   let open: Token | undefined;
 
-  const push = (t: { start: number; end: number }, inAttribute?: true) => {
+  const push = (
+    t: { start: number; end: number },
+    inAttribute?: TokenMatch['inAttribute'],
+  ) => {
     const match: TokenMatch = {
       start: t.start,
       end: t.end,
       token: text.slice(t.start, t.end),
     };
-    if (inAttribute) match.inAttribute = true;
+    if (inAttribute) match.inAttribute = inAttribute;
     tokens.push(match);
   };
 
@@ -62,6 +68,17 @@ export function scanSpindleMarkup(text: string): MarkupScan {
         )
           continue;
         const value = text.slice(attribute.valueStart, attribute.valueEnd);
+        if (
+          protectMultilineAttributes &&
+          attribute.quote &&
+          value.includes('\n')
+        ) {
+          push(
+            { start: attribute.valueStart - 1, end: attribute.valueEnd + 1 },
+            attribute.quote,
+          );
+          continue;
+        }
         if (!value.includes('{')) continue;
         for (const inner of tokenizeMarkupTolerant(value, { text: true })
           .tokens) {
@@ -155,9 +172,12 @@ export const SVG_PLACEHOLDERS: PlaceholdersOf = (i) => [`<!--SVG:${i}-->`];
 export const SPINDLE_PLACEHOLDERS: PlaceholdersOf = (i) => [
   `<!--SP:${i}-->`,
   `__SP${i}__`,
+  `"__SPA${i}__"`,
+  `'__SPA${i}__'`,
 ];
 
-const PLACEHOLDER_PATTERN = /<!--(?:SP|SVG):\d+-->|__SP\d+__/g;
+const PLACEHOLDER_PATTERN =
+  /<!--(?:SP|SVG):\d+-->|__SP\d+__|(["'])__SPA\d+__\1/g;
 
 /**
  * Whether `text` (what a formatter made of the placeholdered text) holds
@@ -239,6 +259,8 @@ export function restoreSvgBlocks(text: string, tokens: string[]): string {
 /**
  * Replace Spindle tokens with placeholders.
  * Uses <!--SP:N--> in HTML content and __SPN__ in attribute values.
+ * Multiline attributes use a quoted __SPAN__ marker so Prettier can change
+ * the delimiter without introducing unescaped quotes when we restore it.
  *
  * Lines that contain Spindle tokens but no HTML tags are replaced as a
  * single whole-line placeholder so Prettier cannot split them. A token that
@@ -248,7 +270,7 @@ export function restoreSvgBlocks(text: string, tokens: string[]): string {
  * not re-indent or re-flow.
  */
 export function replaceSpindleTokens(html: string): PlaceholderResult {
-  const { tokens: found, tags, doBlocks } = scanSpindleMarkup(html);
+  const { tokens: found, tags, doBlocks } = scanSpindleMarkup(html, true);
   // The units to protect, in source order: a do block whole, else each token
   const units: TokenMatch[] = [];
   const pushDoBlock = (block: DoBlock) =>
@@ -313,9 +335,13 @@ export function replaceSpindleTokens(html: string): PlaceholderResult {
       for (const u of lineUnits) {
         const idx = tokens.length;
         tokens.push(u.token);
-        replaced +=
-          html.slice(last, u.start) +
-          (u.inAttribute ? `__SP${idx}__` : `<!--SP:${idx}-->`);
+        const marker =
+          u.inAttribute === true
+            ? `__SP${idx}__`
+            : u.inAttribute
+              ? `${u.inAttribute}__SPA${idx}__${u.inAttribute}`
+              : `<!--SP:${idx}-->`;
+        replaced += html.slice(last, u.start) + marker;
         last = u.end;
       }
       resultLines.push(replaced + html.slice(last, lineEnd));

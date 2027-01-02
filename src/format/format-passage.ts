@@ -301,6 +301,12 @@ async function formatLf(
   /** Indices in lines whose trailing two spaces are a hard line break. */
   const hardBreakLines = new Set<number>();
   const preservedLines = new Set<number>();
+  function preserve(regionLines: string[]) {
+    for (const line of regionLines) {
+      preservedLines.add(lines.length);
+      lines.push(line);
+    }
+  }
 
   // Segment into regions. Multiline tokens are joined onto
   // one line first, so their inner lines are never taken for markup.
@@ -370,10 +376,7 @@ async function formatLf(
       // Their text is verbatim, JS or HTML (protected by placeholders): undo the joining
       region.lines = region.lines.map((l) => replaceAll(l, sentinel, '\n'));
       if (region.lines.some((_, i) => mixedListLines.has(startLine + i))) {
-        for (const line of region.lines) {
-          preservedLines.add(lines.length);
-          lines.push(line);
-        }
+        preserve(region.lines);
         continue;
       }
     }
@@ -437,9 +440,7 @@ async function formatLf(
         region.lines.some((line) => literalLines.has(line.trim())) ||
         hasMarkdownBoundaries(htmlText, isBlock)
       ) {
-        for (let i = 0; i < region.lines.length; i++)
-          preservedLines.add(lines.length + i);
-        for (const line of region.lines) lines.push(line);
+        preserve(region.lines);
         continue;
       }
       // HTML block — placeholder substitution + Prettier
@@ -448,7 +449,7 @@ async function formatLf(
       // A later whole-line Spindle token may hide an SVG marker. Check
       // before that pass so a literal marker cannot stand in for it.
       if (!placeholdersIntact(svgPlaceholdered, svgTokens, SVG_PLACEHOLDERS)) {
-        for (const line of region.lines) lines.push(line);
+        preserve(region.lines);
         continue;
       }
       const { text: placeholdered, tokens } =
@@ -466,7 +467,7 @@ async function formatLf(
         !placeholdersIntact(formatted, tokens, SPINDLE_PLACEHOLDERS) ||
         !placeholdersIntact(formatted, svgTokens, SVG_PLACEHOLDERS)
       ) {
-        for (const line of region.lines) lines.push(line);
+        preserve(region.lines);
         continue;
       }
       // A token's line breaks are its payload: keep them out of the line steps below

@@ -59,6 +59,259 @@ describe('package: @rohal12/spindle/play (dist/pkg/play.js)', () => {
     }
   });
 
+  it('focuses native dialogs, restores focus and applies modal state (#1281, #1282)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        Start:
+          '<button id="opener">Open</button><button id="outside">Outside</button>' +
+          '<dialog><input id="first"><input id="preferred" autofocus></dialog>' +
+          '<dialog id="empty">Empty</dialog>',
+        StoryInit: `{do}Story.on('passagerender', (_, element) => {
+          const [opener, outside] = element.querySelectorAll('button');
+          const [dialog, empty] = element.querySelectorAll('dialog');
+          const preferred = element.querySelector('#preferred');
+          const result = [];
+          const read = () => result.push([document.activeElement.id,
+            dialog.matches(':modal'), element.querySelector(':modal') === dialog]);
+          opener.focus();
+          dialog.showModal();
+          read();
+          outside.focus();
+          read();
+          empty.showModal();
+          preferred.focus();
+          result.push(document.activeElement.id, empty.matches(':modal'));
+          empty.close();
+          read();
+          dialog.close();
+          read();
+          outside.focus();
+          read();
+          dialog.show();
+          read();
+          opener.focus();
+          dialog.close();
+          read();
+          preferred.removeAttribute('autofocus');
+          dialog.show();
+          read();
+          dialog.close();
+          read();
+          Story.set('result', result);
+        });{/do}`,
+      }),
+    });
+    try {
+      expect(await session.get(['result'])).toEqual({
+        result: [
+          ['preferred', true, true],
+          ['preferred', true, true],
+          'empty',
+          true,
+          ['preferred', true, true],
+          ['opener', false, false],
+          ['outside', false, false],
+          ['preferred', false, false],
+          ['opener', false, false],
+          ['first', false, false],
+          ['opener', false, false],
+        ],
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('dismisses unrelated auto and hint popovers when opening dialogs (#1283)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        Start:
+          '<div popover><dialog>Nested</dialog></div><div popover="hint">Hint</div>' +
+          '<div popover="manual">Manual</div><dialog>Sibling</dialog>',
+        StoryInit: `{do}Story.on('passagerender', (_, element) => {
+          const popovers = [...element.querySelectorAll('[popover]')];
+          const [auto, hint, manual] = popovers;
+          const [nested, sibling] = element.querySelectorAll('dialog');
+          const result = [];
+          const read = () => result.push(popovers.map(item => item.matches(':popover-open')));
+          manual.showPopover();
+          for (const method of ['show', 'showModal']) {
+            auto.showPopover();
+            hint.showPopover();
+            nested[method]();
+            read();
+            nested.close();
+            hint.showPopover();
+            sibling[method]();
+            read();
+            sibling.close();
+          }
+          Story.set('result', result);
+        });{/do}`,
+      }),
+    });
+    try {
+      expect(await session.get(['result'])).toEqual({
+        result: [
+          [true, false, true],
+          [false, false, true],
+          [true, false, true],
+          [false, false, true],
+        ],
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('dispatches through form and control slots with listener-specific paths (#1284)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        Start: '<div></div>',
+        StoryInit: `{do}Story.on('passagerender', (_, element) => {
+          const result = [];
+          for (const [mode, slottedForm] of [['open', true], ['closed', true], ['closed', false]]) {
+            const host = document.createElement('div');
+            element.append(host);
+            host.innerHTML = slottedForm ? '<form><input name="parentNode"></form>' : '<input>';
+            const root = host.attachShadow({ mode });
+            root.innerHTML = slottedForm ? '<section><slot></slot></section>' : '<form><slot></slot></form>';
+            const input = host.querySelector('input');
+            for (const node of [root.querySelector('slot'), root.querySelector('*'), root, host]) {
+              node.addEventListener('change', event => {
+                result.push([event.target === input,
+                  event.composedPath().slice(0, event.composedPath().indexOf(host) + 1)
+                    .map(item => item === root ? '#shadow-root' : item.nodeName)]);
+              });
+            }
+            input.dispatchEvent(new Event('change', { bubbles: true, composed: mode === 'open' }));
+          }
+          Story.set('result', result);
+        });{/do}`,
+      }),
+    });
+    try {
+      const slottedForm = [
+        'INPUT',
+        'FORM',
+        'SLOT',
+        'SECTION',
+        '#shadow-root',
+        'DIV',
+      ];
+      const slottedInput = ['INPUT', 'SLOT', 'FORM', '#shadow-root', 'DIV'];
+      expect(await session.get(['result'])).toEqual({
+        result: [
+          ...Array.from({ length: 4 }, () => [true, slottedForm]),
+          ...Array.from({ length: 3 }, () => [true, slottedForm]),
+          [true, ['INPUT', 'FORM', 'DIV']],
+          ...Array.from({ length: 3 }, () => [true, slottedInput]),
+          [true, ['INPUT', 'DIV']],
+        ],
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('clears both propagation flags on redispatch while preserving cancellation (#1285)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        Start: '<form><input></form>',
+        StoryInit: `{do}Story.on('passagerender', (_, element) => {
+          const input = element.querySelector('input');
+          const form = element.querySelector('form');
+          const result = [];
+          for (const type of ['stopPropagation', 'stopImmediatePropagation']) {
+            const event = new Event(type, { bubbles: true, cancelable: true });
+            input.addEventListener(type, event => {
+              event[type]();
+              event.preventDefault();
+              result.push('stop');
+            }, { once: true });
+            input.addEventListener(type, () => result.push('input'));
+            form.addEventListener(type, () => result.push('form'));
+            for (let i = 0; i < 2; i++) {
+              result.push(input.dispatchEvent(event), event.cancelBubble, event.defaultPrevented);
+            }
+          }
+          Story.set('result', result);
+        });{/do}`,
+      }),
+    });
+    try {
+      expect(await session.get(['result'])).toEqual({
+        result: [
+          'stop',
+          'input',
+          false,
+          false,
+          true,
+          'input',
+          'form',
+          false,
+          false,
+          true,
+          'stop',
+          false,
+          false,
+          true,
+          'input',
+          'form',
+          false,
+          false,
+          true,
+        ],
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('activates label controls from label text and leaves links and buttons independent (#1286)', async () => {
+    const session = await openPlaySession({
+      trusted: true,
+      html: storyHtml({
+        StoryVariables: '$result = []',
+        Start:
+          '<form><label><input type="checkbox"><span>Accept</span> <a href="#terms"><em>Terms</em></a></label>' +
+          '<label for="other"><span>Enable</span> <button type="button"><strong>Help</strong></button></label>' +
+          '<input id="other" type="checkbox"></form>',
+        StoryInit: `{do}Story.on('passagerender', (_, element) => {
+          const result = [];
+          const boxes = [...element.querySelectorAll('input')];
+          element.querySelector('button').addEventListener('click', () => result.push('help'));
+          for (const selector of ['em', 'strong', 'label span', 'label[for] span']) {
+            element.querySelector(selector).click();
+            result.push(boxes.map(box => box.checked));
+          }
+          Story.set('result', result);
+        });{/do}`,
+      }),
+    });
+    try {
+      expect(await session.get(['result'])).toEqual({
+        result: [
+          [false, false],
+          'help',
+          [false, false],
+          [true, false],
+          [true, true],
+        ],
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
   it('honors dialog toggle and cancel events and preserves scripted results (#1269, #1270, #1276)', async () => {
     const session = await openPlaySession({
       trusted: true,

@@ -894,18 +894,35 @@ export async function installFormSubmission(
   const label = view.HTMLLabelElement.prototype;
   const dispatchLabel = label.dispatchEvent;
   label.dispatchEvent = function (event) {
-    // Happy DOM forwards clicks from button descendants back to the button.
-    // The original click already activates that button.
     if (
       event instanceof view.MouseEvent &&
-      clickTargets.get(event) === this.control
-    )
-      return dispatchEvent.call(this, event);
+      event.type === 'click' &&
+      (event.eventPhase === EventPhaseEnum.atTarget ||
+        event.eventPhase === EventPhaseEnum.bubbling)
+    ) {
+      const control = this.control;
+      if (control) {
+        // The clicked interactive element handles its own activation.
+        if (clickTargets.get(event) === control)
+          return dispatchEvent.call(this, event);
+        for (const target of event.composedPath()) {
+          if (target === this) break;
+          if (
+            target === control ||
+            (target instanceof view.HTMLElement &&
+              unshadowForm(target).matches(
+                'a[href], audio[controls], button, details, embed, iframe, img[usemap], input:not([type="hidden"]), label, select, textarea, video[controls]',
+              ))
+          )
+            return dispatchEvent.call(this, event);
+        }
+      }
+    }
     return dispatchLabel.call(this, event);
   };
 
   // Length validity wraps input dispatch and form-state tracking wraps value setters.
   await installInputValidity(view, symbols);
-  await installFormState(view, symbols, popover.isOpen);
+  await installFormState(view, symbols, popover);
   return popover.stylesheet;
 }
